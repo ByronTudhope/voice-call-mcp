@@ -10,7 +10,7 @@ Thanks for helping. Bug reports, docs fixes and small focused pull requests are 
 
 ## Development
 
-Requirements: Node 24 (the bridge runs TypeScript directly with type stripping), Docker for full-stack tests.
+Use Node 24 for the offline checks. Full-stack tests use the Node version in the [bridge Dockerfile](bridge/Dockerfile).
 
 ```bash
 cd bridge
@@ -19,13 +19,22 @@ npm run typecheck
 npm test                 # offline checks: callers, privacy rules, screening, webhooks, handoff, outbound gate, call_ended webhook, say tool, stdio wrapper
 ```
 
+To run the same Docker and SIP tests as CI on Linux, start from the repository root with Docker Compose v2,
+`jq`, Perl and OpenSSL installed. The script creates a temporary Asterisk instance, mock voice service and
+test phone on an isolated loopback network. It uses the production image and removes the test stack on exit.
+
+```bash
+docker build --pull --tag voice-call-mcp:ci ./bridge
+./scripts/ci-mock-calls.sh voice-call-mcp:ci
+```
+
 Use a [disposable mock stack](docs/setup.md#isolated-end-to-end-check) for the following checks.
 They register a test phone, place calls and modify local state. Keep them off your personal PBX.
 
 ```bash
 node test/e2e.ts
 node test/inbound-hangup.ts
-DELAY_MS=5000 node test/inbound-delay.ts
+node test/inbound-delay.ts
 ```
 
 Asterisk templates: after editing `asterisk/templates/*.tmpl`, render into a temp folder and load the result in a
