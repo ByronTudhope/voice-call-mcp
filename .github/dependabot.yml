@@ -11,6 +11,8 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+      npm-major:
+        update-types: [major]
 
   - package-ecosystem: docker
     directory: /bridge
@@ -19,6 +21,9 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    groups:
+      bridge-images:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -27,3 +32,6 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
