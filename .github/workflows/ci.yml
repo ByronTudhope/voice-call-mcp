@@ -117,3 +117,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Semgrep
         run: pipx run --spec semgrep==1.189.0 semgrep scan --config p/default --metrics=off --error --quiet --exclude node_modules .
+
+  docker-calls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build production bridge image
+        run: docker build --pull --tag voice-call-mcp:ci ./bridge
+      - name: Test SIP registration, echo, mock calls and hang-ups in the built image
+        run: ./scripts/ci-mock-calls.sh voice-call-mcp:ci

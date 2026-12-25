@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Exercise the image built from this checkout. No host ports, phone lines or live credentials.
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")/.." && pwd)
+image=${1:?Pass the local bridge image to test}
+work=$(mktemp -d)
+pbx= mock= bridge=
+cleanup() {
+  local result=$? id
+  if (( result != 0 )); then
+    for id in "$bridge" "$mock"; do
+      if [[ -n "$id" ]]; then docker logs --tail 40 "$id" 2>&1 || true; fi
+    done
+  fi
+  for id in "$bridge" "$mock" "$pbx"; do
+    if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null || true; fi
+  done
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+# Only seed a disposable installation from shipped templates. Never load a local .env.
+cd "$work"
+mkdir scripts prompts asterisk
+cp "$root"/scripts/{init-env,render-config}.sh scripts/
+cp "$root"/prompts/{base,operator-rules}.md prompts/
+cp -R "$root/asterisk/templates" asterisk/
+cp "$root"/{.env.example,docker-compose.yml} .
+./scripts/init-env.sh
+sed -i -e 's/^HOST_LAN_IP=.*/HOST_LAN_IP=127.0.0.2/' \
+       -e 's/^E2E_ISOLATED=.*/E2E_ISOLATED=true/' .env
+for setting in GROK_MODE=mock ENABLE_REAL_WORLD_DIALLING=false ANDROID_GW_ENABLED=false \
+               HT813_GW_ENABLED=false SIPERB_ENABLED=false XAI_API_KEY= CALL_WEBHOOK_URL=; do
+  grep -Fxq "$setting" .env || { echo "Unsafe test configuration: ${setting%%=*}" >&2; exit 1; }
+done
+./scripts/render-config.sh
+docker compose --profile mock config --format json |
+  jq -r '.services.bridge.environment | to_entries[] | "\(.key)=\(.value)"' > bridge.env
+
+# All four containers share one loopback interface with no route to the internet.
+pbx=$(docker create --network none --entrypoint /bin/sh andrius/asterisk:22.12.0_debian-trixie -ec '
+  mkdir -p /var/lib/asterisk/db
+  chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk/db
+  exec /usr/local/bin/entrypoint.sh /usr/sbin/asterisk -f -U asterisk -p')
+docker cp asterisk/etc/. "$pbx:/etc/asterisk/"
+docker start "$pbx" >/dev/null
+network="container:$pbx"
+shared=(--network "$network" --user "$(id -u):$(id -g)" -v "$work/data:/data")
+mock=$(docker run -d --network "$network" -e MOCK_HOST=127.0.0.1 "$image" node src/mock-grok.ts)
+bridge=$(docker run -d "${shared[@]}" --env-file bridge.env -v "$work/prompts:/prompts:ro" "$image")
+
+# Wait for ARI registration, not just a running process.
+docker exec "$bridge" node --input-type=module -e '
+  for (let i = 0; i < 30; i++) {
+    try {
+      const response = await fetch("http://127.0.0.1:8790/healthz", {signal: AbortSignal.timeout(1000)});
+      if (response.ok && (await response.json()).ari) process.exit(0);
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw Error("Bridge did not connect to Asterisk");
+'
+
+# Mount only tests, never the checkout's source or node_modules over the built image.
+docker run --rm "${shared[@]}" -v "$root/bridge/test:/app/test:ro" -v "$work/.env:/.env:ro" "$image" sh -ec '
+  node --version
+  node test/sip-ua.ts register
+  node test/sip-ua.ts echo
+  node test/e2e.ts
+  node test/inbound-hangup.ts
+  node test/inbound-delay.ts
+'
+channels=$(docker exec "$pbx" asterisk -rx 'core show channels count')
+echo "$channels"
+grep -q '^0 active channels' <<< "$channels"
