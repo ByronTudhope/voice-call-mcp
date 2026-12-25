@@ -1,6 +1,6 @@
 # Voice Call MCP
 
-**[Beta (v0.1.0-beta)](docs/release-notes.md).** Give an AI agent a real phone line. Connect an Android phone or an
+**[Beta (v0.1.0-beta)](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta).** Give an AI agent a real phone line. Connect an Android phone or an
 analog telephone adapter so your agent can make calls, answer incoming calls and put callers through to you.
 Voice Call MCP is a self-hosted bridge between [Asterisk](https://www.asterisk.org/) and the
 Grok Voice realtime API. You can start with a [SIP app](docs/devices.md#softphones) on your local network.

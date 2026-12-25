@@ -1,6 +1,6 @@
 # Voice Call MCP 0.1.0-beta
 
-Draft · Unpublished
+[GitHub prerelease](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 25 December 2026
 
 This first beta connects an MCP client to a phone line through a self-hosted bridge,
 Asterisk and Grok Voice. Start with a softphone and the local mock service, then

@@ -3,9 +3,11 @@
 All notable changes are listed here. The project uses [semantic versioning](https://semver.org/); before 1.0,
 minor versions may include breaking changes.
 
-## 0.1.0-beta (unreleased)
+## Unreleased
 
-[Draft beta release notes](docs/release-notes.md)
+## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
+
+[Beta release notes](docs/release-notes.md)
 
 ### Distribution
 - The [Voice Call MCP repository](https://github.com/ByronTudhope/voice-call-mcp) uses `main`.
