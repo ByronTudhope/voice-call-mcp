@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Call MCP | Give an AI agent a real phone line</title>
+<meta name="description" content="Give your AI agent a real phone line with an Android phone or an analog telephone adapter. Host Voice Call MCP yourself and connect Asterisk to Grok Voice.">
+<meta name="theme-color" content="#f8f6ed">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body id="top">
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="phone" viewBox="0 0 32 32"><path d="M3 6Q1 9 5 16Q10 25 21 29Q26 31 29 26L30 23Q30 22 28 21L22 18Q21 18 20 19L18 22Q12 19 10 14L13 12Q14 11 13 9L10 3Q9 1 7 2Z" fill="currentColor"/></symbol>
+  <symbol id="waves" viewBox="0 0 32 32"><path d="M3 13v6m6-12v18m7-23v28m7-20v12m6-9v6" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"/></symbol>
+  <symbol id="rack" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="4" width="28" height="10" rx="2"/><rect x="2" y="18" width="28" height="10" rx="2"/><path d="M6 9h3m-3 14h3m6-14h11m-11 14h11"/></g></symbol>
+  <symbol id="headset" viewBox="0 0 32 32"><g stroke="currentColor" stroke-width="2.6" fill="none"><path d="M3 21v-6a13 13 0 0 1 26 0v6q0 8-12 8"/><rect x="3" y="14" width="6" height="10" rx="2"/><rect x="23" y="14" width="6" height="10" rx="2"/><path d="M13 29h6"/></g></symbol>
+  <symbol id="brand" viewBox="0 0 40 40"><use href="#phone" width="39" height="39" y="1"/><path d="M19 12h2m2-5v10m5-15v20m5-16v12m5-9v6" fill="none" stroke="currentColor" stroke-width="2.7"/></symbol>
+</svg>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#brand"/></svg>Voice Call MCP</a>
+    <nav aria-label="Main">
+      <a href="#how" aria-label="How it works">How<span> it works</span></a>
+      <a href="#start">Quick start</a>
+      <a href="#operator" aria-label="Call Operator"><span>Call </span>Operator</a>
+      <a href="#safe">Security</a>
+      <a href="#docs">Docs</a>
+    </nav>
+    <a class="git" href="../">GitHub <span aria-hidden="true">↗</span></a>
+  </div>
+</header>
+<main>
+<section class="hero wrap">
+  <div class="intro">
+    <div class="label edition"><i></i>Self-hosted <b>/</b> Open source <b>/</b> MIT</div>
+    <h1>Give an AI<br>agent a <em>real</em><br>phone line<span>.</span></h1>
+    <p>Connect an Android phone or an analog telephone adapter. Your agent can make calls from your number, answer incoming calls and put people through to you.</p>
+    <div class="actions"><a class="button" href="#start">Get started <span>↓</span></a><a class="textlink" href="#hardware">Connect a number ↓</a></div>
+  </div>
+  <div class="art" aria-hidden="true">
+    <img src="handset.webp" alt="" width="1254" height="1254" fetchpriority="high">
+    <svg viewBox="0 0 500 500" fill="none" stroke="currentColor" class="print">
+      <g stroke-width="10"><path d="M118 111 75 71M152 85 134 24M87 151 22 139"/></g>
+      <g class="signal" stroke-width="7" transform="translate(365 210) rotate(12)">
+        <path d="M-27 0 Q0 22 27 0"/><path d="M-44 16 Q0 52 44 16"/><path d="M-62 32 Q0 85 62 32"/>
+      </g>
+    </svg>
+  </div>
+</section>
+<section id="how" class="blue">
+  <div class="wrap">
+    <div class="kicker"><span>01 / How it works</span><a href="../docs/architecture.md">Architecture guide ↗</a></div>
+    <div class="row"><h2>Follow a call.</h2>
+      <div class="switch" hidden role="group" aria-label="Call direction">
+        <button aria-pressed="true" data-route="outgoing">Outgoing</button>
+        <button aria-pressed="false" data-route="incoming">Incoming</button>
+      </div>
+    </div>
+    <figure class="flow outgoing">
+      <div class="network" role="img" aria-label="An Android phone, analog adapter or SIP app connects to Asterisk via SIP and RTP. Asterisk connects to Voice Call MCP over ARI and a media WebSocket. Voice Call MCP exchanges audio with Grok Voice or a local mock. A webhook wakes the optional operator, who uses MCP to supervise the call.">
+        <div class="node caller"><svg><use href="#phone"/></svg><strong>Phone</strong><small>Android phone, analog adapter or SIP app</small></div>
+        <div class="wire"><span>SIP / RTP</span></div>
+        <div class="node pbx"><svg><use href="#rack"/></svg><strong>Asterisk</strong><small>Your PBX</small></div>
+        <div class="wire"><span>ARI + audio</span></div>
+        <div class="node hub"><svg><use href="#brand"/></svg><strong>Voice Call MCP</strong><small>Runs on your server</small></div>
+        <div class="wire"><span>WebSocket</span></div>
+        <div class="node voice"><svg><use href="#waves"/></svg><strong>Grok Voice</strong><small>Or local mock</small></div>
+        <div class="vertical"><span>Webhook</span><span>MCP</span></div>
+        <div class="node bot"><svg><use href="#headset"/></svg><strong>Call Operator</strong><small>Grok Bot or MCP client</small></div>
+      </div>
+      <figcaption aria-live="polite">
+        <div data-caption="outgoing">
+          <div class="label">Outgoing call</div>
+          <p>Tell your agent who to call and what you need. Once you approve, your agent sends the request over MCP. Asterisk dials the number and Grok Voice starts the conversation when someone answers.</p>
+        </div>
+        <div data-caption="incoming" hidden>
+          <div class="label">Incoming call</div>
+          <p>Someone calls your number. Asterisk routes the call to Voice Call MCP. Grok Voice answers and can check details with your Call Operator while the caller stays on the line.</p>
+        </div>
+      </figcaption>
+    </figure>
+  </div>
+</section>
+<section id="features" class="wrap block">
+  <div class="kicker"><span>02 / Call controls</span><a href="../docs/mcp.md">MCP tools ↗</a></div>
+  <div class="columns">
+    <div>
+      <h2>Stay in the<br> conversation<span>.</span></h2>
+      <p class="lead">“Call the restaurant and move our table to Friday. Anything after seven works.”</p>
+      <a class="textlink" href="#examples">More examples ↓</a>
+    </div>
+    <div class="ledger">
+      <article>
+        <h3>Give your agent a job</h3>
+        <p>Tell it who to call, what you want and how much time to spend. Once you approve the call, your agent can dial and handle the conversation.</p>
+      </article>
+      <article>
+        <h3>Change plans mid-call</h3>
+        <p>One more guest? Send a quick update while your agent is still on the phone. You can even give it the exact words to say.</p>
+      </article>
+      <article>
+        <h3>Get through phone menus</h3>
+        <p>When a recorded greeting says “Press two for reservations,” your agent can press two. You can also send keypad tones yourself.</p>
+      </article>
+      <article>
+        <h3>Get the result</h3>
+        <p>See what was agreed, read the transcript and catch any follow-ups. Call records stay private on your host. You choose whether to forward transcripts to your agent.</p>
+      </article>
+    </div>
+  </div>
+</section>
+<section id="hardware" class="ink">
+  <div class="wrap">
+    <div class="kicker"><span>03 / Your line</span><a href="../docs/devices.md">Compatible devices ↗</a></div>
+    <h2>Connect a <em>real</em> phone number<span>.</span></h2>
+    <p class="lead">Keep the number people already know. Your agent can pick up when they ring and call them back from the same line.</p>
+    <div class="pair">
+      <article>
+        <svg class="device" viewBox="0 0 100 72" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <g transform="rotate(-12 44 36)"><rect x="27" y="5" width="34" height="62" rx="6"/><path d="M38 11h12M38 61h12"/><use href="#phone" x="35" y="27" width="18" height="18" stroke="none"/></g>
+          <path class="rays" d="m63 13 6-9m0 16 12-6m-10 15 14 2"/>
+        </svg>
+        <h3>Use an Android phone</h3>
+        <p>Put a spare Android phone and its SIM to work. With Voice SIP Agent, your AI can answer incoming calls and dial out on your mobile plan.</p>
+        <a href="../docs/devices.md#android-gateway">Connect an Android phone ↗</a>
+      </article>
+      <article>
+        <svg class="device" viewBox="0 0 100 72" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 34 25 14h67L72 34H5v22h67V34m20-20v22L72 56M12 43h12v7H12zm18 0h12v7H30z"/>
+          <path class="rays" d="M49 45h4m3 0h4m3 0h4"/>
+          <path d="M18 50v9q0 8 9 8h18"/>
+        </svg>
+        <h3>Use a landline</h3>
+        <p>Plug your line into an analog telephone adapter like the Grandstream HT813. Your agent can answer incoming calls and dial out on the same line.</p>
+        <a href="../docs/devices.md#landline-ata-grandstream-ht813">Connect a landline ↗</a>
+      </article>
+    </div>
+  </div>
+</section>
+<section id="start" class="tint">
+  <div class="wrap">
+    <div class="kicker"><span>04 / Quick start</span><a href="../docs/setup.md">Setup guide ↗</a></div>
+    <h2>Start with a softphone<span>.</span></h2>
+    <p class="lead">Try your first call with a SIP app on your own network. You can test the audio before connecting a SIM or a landline.</p>
+    <div class="install">
+      <div>
+        <h3>Have your agent set this up</h3>
+        <p>Give your agent the install guide. It walks through preparing the host, connecting Asterisk and testing the line with a local call.</p>
+      </div>
+      <a class="button" href="../agent-install.md">Agent install guide <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="steps">
+      <h3>Set it up yourself</h3>
+      <article>
+        <h4>Start Voice Call MCP</h4>
+        <p>Run Voice Call MCP on a Linux machine with Docker Compose and Asterisk. Use mock mode for your first call.</p>
+        <details class="commands"><summary>Get the code</summary>
+<pre><code>git clone "$REPO_URL" &amp;&amp;
+  cd "$REPO_DIR" &amp;&amp;
+  ./scripts/init-env.sh</code></pre>
+          <p>Follow the <a href="../docs/setup.md">installation steps</a> to configure your line, load the Asterisk dialplan and start Voice Call MCP.</p>
+        </details>
+      </article>
+      <article>
+        <h4>Make a test call</h4>
+        <p>Connect a <a href="../docs/devices.md#softphones">SIP softphone</a> to Asterisk. Try the echo test to hear your own voice, then dial the agent’s extension to hear the test tones.</p>
+      </article>
+      <article id="siperb">
+        <h4>Ring your mobile with Siperb</h4>
+        <p>To take calls away from home, create a registration in <a href="../docs/devices.md#siperb">Siperb</a> and connect Asterisk to it. You can then call your agent and pick up transfers in the mobile app.</p>
+      </article>
+      <article>
+        <h4>Talk to Grok Voice</h4>
+        <p>Already have Voice API usage included in your Grok or xAI plan? Use it for phone calls. <a href="../docs/setup.md#6-go-live-with-the-grok-api">Switch to live mode</a> and call your agent again to hear it answer.</p>
+      </article>
+    </div>
+  </div>
+</section>
+<section id="operator" class="wrap block">
+  <div class="kicker"><span>05 / Grok Bot</span><a href="../docs/setup.md#7-connect-grok-bot-or-another-mcp-client">Operator setup ↗</a></div>
+  <h2>Set up a Call Operator<span>.</span></h2>
+  <p class="lead">Grok Voice talks to the caller. Your Grok Bot can check your calendar, ask you a question or pass along a change of plan.</p>
+  <div class="columns operator">
+    <aside>
+      <div class="label">Incoming call / Example</div>
+      <dl>
+        <dt>Restaurant</dt><dd>“We have a table at eight on Friday. Does that work?”</dd>
+        <dt>Voice agent to operator</dt><dd>“Is Friday at eight still free?”</dd>
+        <dt>Call Operator</dt><dd>“Yes, please confirm for four.”</dd>
+      </dl>
+    </aside>
+    <div class="ledger">
+      <article>
+        <h3>Give the bot its role</h3>
+        <p>Create a Call Operator in Grok Bot. Start with the <a href="../prompts/call-operator.md">operator prompt</a>, add your preferences and connect the bot to Voice Call MCP over a private network. You can also use <a href="../resources">another MCP client</a>.</p>
+      </article>
+      <article>
+        <h3>Wake it when the phone rings</h3>
+        <p>Set up a <a href="https://docs.grok.com/grok-bot/routine-triggers#webhooks">webhook routine</a> and add its URL and key to Voice Call MCP. When a call comes in, Voice Call MCP can wake your bot and tell it who’s calling before the voice agent picks up.</p>
+      </article>
+      <article>
+        <h3>Pass an answer back</h3>
+        <p>The operator follows that call over MCP. When the voice agent needs a decision, the bot can ask you or check a calendar you’ve connected. It can send back just the answer, keeping the rest of your schedule private.</p>
+      </article>
+    </div>
+  </div>
+</section>
+<section id="handoff" class="wrap block">
+  <div class="kicker"><span>06 / Handoff</span><a href="../docs/handoff.md">Transfer settings ↗</a></div>
+  <div class="columns">
+    <div>
+      <h2>Take the call<br> yourself<span>.</span></h2>
+      <p class="lead">Let your agent wait on hold. When there’s someone ready to talk, it can ring you and put you through.</p>
+    </div>
+    <div class="ledger">
+      <article><h3>Warm transfer</h3><p>Your agent tells you who’s on the line and what you’ve missed. Only you hear that part. Then it puts you through and hangs up.</p></article>
+      <article><h3>Cold transfer</h3><p>Already know what the call is about? Pick up and you’re talking directly to the other person.</p></article>
+      <article><h3>Monitored transfer</h3><p>Your agent catches you up in private, then stays on mute and transcribes the conversation so you can look back at it later.</p></article>
+    </div>
+  </div>
+</section>
+<section id="safe" class="tint">
+  <div class="wrap">
+    <div class="kicker"><span>07 / Privacy</span><a href="../docs/security.md">Security guide ↗</a></div>
+    <h2>Security and Context Management<span>.</span></h2>
+    <p class="lead">You stay in control of the call context. Choose what your agent knows before it picks up and what it needs to check with you first.</p>
+    <figure class="context">
+      <h3>What goes into a call?</h3>
+      <p>Ask your Grok Bot to move an appointment. It sends Voice Call MCP a small <strong>context pack</strong> with the details for that call. The voice agent can ask follow-up questions without having direct access to your calendar, inbox or chat history.</p>
+      <div class="exchange">
+        <div class="exchange-row participants">
+          <div>
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
+              <rect x="5" y="11" width="50" height="44" rx="5"/>
+              <path d="M5 23h50M17 4v13M43 4v13M14 33h5m6 0h5m6 0h5M14 43h5m6 0h5"/>
+              <circle cx="49" cy="48" r="13" fill="currentColor"/>
+              <path d="m42 47 5 5 9-10" stroke="var(--paper)"/>
+            </svg>
+            <strong>Your Grok Bot</strong>
+            <span>Private context</span>
+          </div>
+          <div>
+            <svg aria-hidden="true"><use href="#brand"/></svg>
+            <strong>Voice Call MCP</strong>
+            <span>This call only</span>
+          </div>
+        </div>
+        <div class="exchange-row pack">
+          <div>
+            <span class="label">Before the call</span>
+            Your bot finds the confirmation in your inbox and checks your schedule.
+          </div>
+          <span class="crossing" aria-hidden="true">→</span>
+          <div>
+            <span class="label">Context pack</span>
+            <dl>
+              <dt>Booking</dt><dd>A42</dd>
+              <dt>New time</dt><dd>Friday afternoon</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="exchange-row">
+          <div>Your bot checks whether that slot is still free.</div>
+          <span class="crossing" aria-hidden="true">←</span>
+          <div>
+            <span class="label">During the call</span>
+            <q>Is Friday at three free?</q>
+          </div>
+        </div>
+        <div class="exchange-row">
+          <div>
+            <span class="label">Your bot replies</span>
+            <q>Yes, three works.</q>
+          </div>
+          <span class="crossing" aria-hidden="true">→</span>
+          <div>The voice agent confirms the new time with the receptionist.</div>
+        </div>
+      </div>
+      <figcaption>
+        <strong>You decide what crosses that line.</strong>
+        <p>The receptionist hears that three works. The rest of your calendar stays with your bot. For incoming landline calls, use <a href="../docs/configuration.md#trusted-callers">trusted numbers</a> to choose who gets through. Use the <a href="../prompts/call-operator.md">Call Operator instructions</a> to decide what your bot can share. Having it check with you before a caller changes the task helps guard against prompt injection, even when the number looks familiar.</p>
+      </figcaption>
+    </figure>
+    <div class="columns trust">
+      <div>
+        <h3>Who gets through?</h3>
+        <p>Keep a list of <a href="../docs/configuration.md#trusted-callers">trusted numbers</a> so your agent can greet people by name. Add a note for a familiar caller or mark your own number.</p>
+        <p>Turn on call screening for your landline to put trusted callers straight through to your agent. For everyone else, choose whether to ring another phone or play a busy signal.</p>
+      </div>
+      <div class="ledger">
+        <article>
+          <h3>Give each call its own brief</h3>
+          <p>For a dinner booking, share the name, party size and a time that works. Those details belong to that conversation. You can change them while the call is in progress.</p>
+        </article>
+        <article>
+          <h3>Choose what carries over</h3>
+          <p>Set instructions for every call or just for incoming calls. You can also save a personal profile for when the agent calls you. The operator chooses when to include it by marking you as the recipient.</p>
+        </article>
+        <article>
+          <h3>Look up a call later</h3>
+          <p>Forgot the pickup time? Ask your agent to look it up in the transcript saved on your server. You can also have Voice Call MCP send your agent a copy after each call.</p>
+        </article>
+      </div>
+    </div>
+    <details>
+      <summary>What does Voice Call MCP share with my bot?</summary>
+      <p>When someone calls you, Voice Call MCP can wake your Grok Bot and tell it who’s calling. This optional webhook also lets a bot follow a call it didn’t place.</p>
+      <p>Once the call ends, your bot can look up the result or get the outcome, summary and transcript automatically through a second webhook.</p>
+      <p>For live calls, Voice Call MCP passes audio and instructions to Grok Voice. Apps you connect over MCP can read the call history on your server.</p>
+    </details>
+    <details>
+      <summary>Who can use the line and where can my agent call?</summary>
+      <p>Choose which apps can connect over your <a href="../docs/networking.md">private network</a>. Keep calls between your own devices or let your agent dial outside numbers. Voice Call MCP blocks emergency short codes on outside calls. You can block premium-rate numbers by prefix and limit how long your agent talks and how many calls it handles at once.</p>
+    </details>
+    <details>
+      <summary>How does my agent introduce itself?</summary>
+      <p>Write separate greetings for incoming and outgoing calls. You can have the agent introduce itself as AI and tell people the call is being transcribed.</p>
+      <p>Check the consent, recording and automated calling laws in your jurisdiction and wherever the other person is located.</p>
+    </details>
+  </div>
+</section>
+<section id="examples" class="ink">
+  <div class="wrap">
+    <div class="kicker"><span>08 / Examples</span><a href="#start">Get started ↑</a></div>
+    <h2>What can I ask my agent<span>?</span></h2>
+    <dl class="requests">
+      <div>
+        <dt><span aria-hidden="true">↗</span> Make a call</dt>
+        <dd>“Call the bike shop and ask if my repair is ready. Find out how late they’re open tonight.”</dd>
+      </div>
+      <div>
+        <dt><span aria-hidden="true">↙</span> Answer a call</dt>
+        <dd>“If the courier calls, tell them they can leave the parcel at reception.”</dd>
+      </div>
+      <div>
+        <dt><span aria-hidden="true">↪</span> Put me through</dt>
+        <dd>“Call my internet provider about the outage. Get through the phone menu and ring me when you reach a person.”</dd>
+      </div>
+    </dl>
+  </div>
+</section>
+<section id="docs" class="wrap block">
+  <div class="kicker"><span>09 / Documentation</span><a href="../README.md#documentation">All documentation ↗</a></div>
+  <h2>Field guide<span>.</span></h2>
+  <div class="links">
+    <a href="../docs/setup.md">Setup</a>
+    <a href="../docs/devices.md">Phones and gateways</a>
+    <a href="../docs/troubleshooting.md">Troubleshooting</a>
+  </div>
+</section>
+</main>
+<footer class="blue">
+  <div class="wrap">
+    <div class="row"><a class="brand" href="#top"><svg aria-hidden="true"><use href="#brand"/></svg>Voice Call MCP</a><a href="#top">Back to top ↑</a></div>
+    <p><a href="../README.md">Voice Call MCP v0.1.0-beta</a> · <a href="../LICENSE">MIT licence</a> · Asterisk is a separate GPLv2 program.</p>
+    <p>All third-party names, logos and trademarks mentioned on this page belong to their respective owners. Voice Call MCP claims no ownership of these marks and is not affiliated with, sponsored by or endorsed by their owners.</p>
+  </div>
+</footer>
+<script>
+const directions = document.querySelectorAll('[data-route]')
+const captions = document.querySelectorAll('[data-caption]')
+document.querySelector('.switch').hidden = false
+for (const button of directions) {
+  button.addEventListener('click', () => {
+    for (const item of directions) item.setAttribute('aria-pressed', String(item === button))
+    for (const caption of captions) caption.hidden = caption.dataset.caption !== button.dataset.route
+    document.querySelector('.flow').classList.toggle('outgoing', button.dataset.route === 'outgoing')
+  })
+}
+</script>
+</body>
+</html>

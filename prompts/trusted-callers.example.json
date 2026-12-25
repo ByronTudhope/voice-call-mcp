@@ -1,0 +1,21 @@
+{
+  "callers": [
+    {
+      "number": "1001",
+      "name": "Alex",
+      "is_owner": true,
+      "note": "local test extension (owner's softphone)"
+    },
+    {
+      "number": "+447700900000",
+      "name": "Alex (mobile)",
+      "is_owner": true
+    },
+    {
+      "number": "+447700900001",
+      "name": "Sam",
+      "is_owner": false,
+      "note": "family"
+    }
+  ]
+}

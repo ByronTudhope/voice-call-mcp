@@ -1,0 +1,12 @@
+# secrets and local state: never commit
+.env
+.env.*
+!.env.example
+*.bak
+*.log
+data/
+asterisk/etc/
+asterisk/moh/
+asterisk/db/
+prompts/trusted-callers.json
+node_modules/

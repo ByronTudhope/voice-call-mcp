@@ -1,0 +1,33 @@
+{
+  "name": "mcp-voice-calls",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "mock": "node src/mock-grok.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test:register": "node test/sip-ua.ts register",
+    "test:echo": "node test/sip-ua.ts echo",
+    "test:e2e": "node test/e2e.ts",
+    "test": "node test/runtime-check.ts && node test/callers-check.ts && node test/privacy-check.ts && node test/screening-check.ts && node test/webhook-check.ts && node test/handoff-check.ts && node test/outbound-gate-check.ts && node test/call-ended-check.ts && node test/say-check.ts && node test/stdio-check.ts",
+    "stdio": "node src/stdio.ts"
+  },
+  "engines": {
+    "node": ">=23.6"
+  },
+  "version": "0.1.0-beta",
+  "license": "MIT",
+  "bin": {
+    "mcp-voice-calls-stdio": "src/stdio.ts"
+  }
+}

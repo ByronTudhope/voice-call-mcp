@@ -1,0 +1,69 @@
+# Contributing
+
+Thanks for helping. Bug reports, docs fixes and small focused pull requests are the most useful.
+
+## Before you start
+
+- For anything larger than a bug fix, [open an issue](https://github.com/ByronTudhope/voice-call-mcp/issues/new/choose) first so we can agree on the approach.
+- Never include real phone numbers, transcripts, `.env` contents, API keys or tokens in issues, PRs, logs or tests.
+  Use documentation numbers such as `+447700900123` or `+14155550123`.
+
+## Development
+
+Requirements: Node 24 (the bridge runs TypeScript directly with type stripping), Docker for full-stack tests.
+
+```bash
+cd bridge
+npm ci
+npm run typecheck
+npm test                 # offline checks: callers, privacy rules, screening, webhooks, handoff, outbound gate, call_ended webhook, say tool, stdio wrapper
+```
+
+Use a [disposable mock stack](docs/setup.md#isolated-end-to-end-check) for the following checks.
+They register a test phone, place calls and modify local state. Keep them off your personal PBX.
+
+```bash
+node test/e2e.ts
+node test/inbound-hangup.ts
+DELAY_MS=5000 node test/inbound-delay.ts
+```
+
+Asterisk templates: after editing `asterisk/templates/*.tmpl`, render into a temp folder and load the result in a
+throwaway Asterisk container before opening a PR:
+
+```bash
+ENV_FILE=.env OUT_DIR=/tmp/ast-etc ./scripts/render-config.sh
+```
+
+## Pull requests
+
+- One change per PR, with a short description of what and why, and how you tested it.
+- Add or update a test in `bridge/test` when you change call logic.
+- Update the docs and `.env.example` when you add or change a setting, and add a line to `CHANGELOG.md` under
+  "Unreleased".
+- Keep secrets out of logs. Phone numbers in logs must go through `maskNumber`.
+
+## Style
+
+- TypeScript, ES modules, no build step. Keep dependencies to a minimum.
+- Plain, short comments that explain why, not what.
+
+By contributing you agree that your contributions are licensed under the MIT licence.
+
+## Landing page
+
+Use Python 3.9+ from the repository root and choose a new output directory outside the checkout.
+For a fork or another branch, substitute its repository name and branch in the build command.
+
+```bash
+python3 scripts/build-site.py ByronTudhope/voice-call-mcp main ../voice-site-preview
+python3 -m http.server 4173 --bind 127.0.0.1 --directory ../voice-site-preview
+```
+
+Open `http://127.0.0.1:4173/`. Stop the server with Ctrl+C and remove the generated preview
+directory when finished. The HTML in `site/` is a template. The build checks page anchors,
+repository targets and linked headings, then writes only the HTML, stylesheet and handset illustration.
+
+To publish, set the Pages source to GitHub Actions and run the [Pages workflow](https://github.com/ByronTudhope/voice-call-mcp/actions/workflows/pages.yml)
+from `main`. The default project URL after deployment is `https://byrontudhope.github.io/voice-call-mcp/`.
+The build uses the selected repository and branch for GitHub links and the clone command.

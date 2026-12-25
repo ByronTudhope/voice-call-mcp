@@ -1,0 +1,125 @@
+// All configuration comes from environment variables (docker compose env_file: .env).
+const env = process.env;
+const bool = (v: string | undefined, d = false) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
+const int = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Math.trunc(Number(v)) : d);
+const num = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Number(v) : d);
+const str = (v: string | undefined, d: string) => (v === undefined || v === '' ? d : v);
+export type HandoffMode = 'off' | 'warm' | 'cold' | 'monitored';
+export const HANDOFF_MODES: HandoffMode[] = ['off', 'warm', 'cold', 'monitored'];
+const handoffMode = (v: string | undefined, d: HandoffMode): HandoffMode => { const m = (v ?? '').trim().toLowerCase(); return (HANDOFF_MODES as string[]).includes(m) ? m as HandoffMode : d; };
+
+export const config = {
+  mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
+  xaiKey: env.XAI_API_KEY ?? '',
+  liveUrl: str(env.XAI_REALTIME_URL, 'wss://api.x.ai/v1/realtime'),
+  mockUrl: str(env.MOCK_GROK_URL, 'ws://127.0.0.1:8091/v1/realtime'),
+  model: str(env.GROK_MODEL, 'grok-voice-latest'),
+  voice: str(env.GROK_VOICE, 'eve'),
+  outboundGreetWaitMs: Number(env.OUTBOUND_GREET_WAIT_MS ?? 2500),
+  languageHint: str(env.GROK_LANGUAGE_HINT, 'en'),
+  toolFormat: (str(env.GROK_TOOL_FORMAT, 'flat') === 'nested' ? 'nested' : 'flat') as 'flat' | 'nested',
+  bargeInCancel: bool(env.BARGE_IN_SEND_CANCEL),
+
+  ariUrl: str(env.ARI_URL, 'http://127.0.0.1:8088'),
+  ariUser: str(env.ARI_USER, 'grokbridge'),
+  ariPassword: env.ARI_PASSWORD ?? '',
+  ariApp: 'grok-bridge',
+  mediaPort: int(env.MEDIA_PORT, 9099),
+  // Listen addresses. Loopback by default (host networking, Asterisk on the same machine).
+  mediaHost: str(env.MEDIA_LISTEN_HOST, '127.0.0.1'),
+  mediaUser: 'asterisk',
+  mediaPassword: env.MEDIA_WS_PASSWORD ?? '',
+
+  mcpPort: int(env.MCP_LISTEN_PORT, 8790),
+  mcpHost: str(env.MCP_LISTEN_HOST, '127.0.0.1'),
+  mcpToken: env.MCP_TOKEN ?? '',
+  dataDir: str(env.DATA_DIR, '/data'),
+
+  ownerName: str(env.OWNER_NAME, 'the owner'),
+  allowedExtensions: str(env.ALLOWED_EXTENSIONS, '1001').split(',').map((s) => s.trim()).filter(Boolean),
+  // Real-world numbers: ONE gate = make_call(confirm=true), which only the assistant calls after the owner asks.
+  // Any well-formed E.164 number is allowed (with the two flags below) EXCEPT these premium/short-code prefixes.
+  deniedPrefixes: str(env.DENIED_PREFIXES, '+1900,+1976,+449,+4470,+971900,+881,+882,+883,+979').split(',').map((x) => x.trim()).filter(Boolean),
+  siperbEnabled: bool(env.SIPERB_ENABLED),
+  androidGwEnabled: bool(env.ANDROID_GW_ENABLED),
+  realWorldDialling: bool(env.ENABLE_REAL_WORLD_DIALLING),
+  gwEndpoint: str(env.ANDROID_GW_ENDPOINT, 'android-gw'),
+  // Home country calling code (digits, e.g. 44). Used to normalise national-format numbers (0...) and for pstn dialling.
+  homeCountryCode: str(env.HOME_COUNTRY_CODE, '').replace(/\D/g, ''),
+  pstnNationalPrefix: env.PSTN_NATIONAL_PREFIX ?? '0',
+  pstnInternationalPrefix: str(env.PSTN_INTERNATIONAL_PREFIX, '00'),
+  gwDialFormat: str(env.GW_DIAL_FORMAT, 'e164'),                 // e164 | pstn (landline trunk wants national/00 dialling)
+  inboundLandlineScreening: bool(env.INBOUND_LANDLINE_SCREENING, true),
+  // Unknown/withheld landline callers ring this extension instead of 486 Busy. Empty = old reject.
+  screenedRingExtension: (() => { const s = str(env.SCREENED_RING_EXTENSION, '').trim(); return /^\d{3,7}$/.test(s) ? s : ''; })(),
+  callerIdName: str(env.AI_CALLER_ID_NAME, 'Grok AI'),
+  callerIdNum: str(env.AI_CALLER_ID_NUM, '1002'),
+  agentName: str(env.AGENT_NAME, 'Ava'),
+  // Forced spoken AI-disclosure line at the start of calls. OFF by default (set DISCLOSURE_GREETING=on to restore it).
+  disclosureGreeting: bool(env.DISCLOSURE_GREETING, false),
+  disclosure: str(env.DISCLOSURE_TEXT, "Hi, this is an AI assistant. Just so you know, I'm an automated AI voice and this call is transcribed."),
+  inboundDisclosure: str(env.INBOUND_DISCLOSURE_TEXT, "Hi, you've reached an AI assistant. I'm an automated AI voice and this call is transcribed."),
+  defaultCallSeconds: int(env.DEFAULT_CALL_SECONDS, 300),
+  maxCallSeconds: int(env.MAX_CALL_SECONDS, 900),
+  ringTimeout: int(env.RING_TIMEOUT_SECONDS, 30),
+  // Inbound calls ring this long (ARI ringing indication) before the bridge answers. 0 = answer immediately.
+  inboundAnswerDelayMs: Math.max(0, int(env.INBOUND_ANSWER_DELAY_MS, 5000)),
+  maxConcurrent: int(env.MAX_CONCURRENT_CALLS, 2),
+  costPerMinute: num(env.COST_PER_MINUTE_USD, 0.08),
+  costPerTextItem: num(env.COST_PER_TEXT_ITEM_USD, 0.004),
+  timezone: str(env.OWNER_TIMEZONE, 'UTC'),
+  promptFile: str(env.PROMPT_FILE, '/prompts/base.md'),
+  trustedCallersFile: str(env.TRUSTED_CALLERS_FILE, '/prompts/trusted-callers.json'),
+  operatorRulesFile: str(env.OPERATOR_RULES_FILE, '/prompts/operator-rules.md'),
+  // Optional call-start wake-up webhook. Unset = disabled. The URL and secret are never logged.
+  callWebhookUrl: str(env.CALL_WEBHOOK_URL, ''),
+  callWebhookSecret: str(env.CALL_WEBHOOK_SECRET, ''),
+  callWebhookTimeoutMs: int(env.CALL_WEBHOOK_TIMEOUT_MS, 3000),
+  // Also POST a call_ended event (with the full transcript) to CALL_WEBHOOK_URL when a call finishes. Off by default.
+  callEndedWebhook: bool(env.CALL_ENDED_WEBHOOK),
+  // Coalesce repeat screened calls from the same number into one webhook (default 2 minutes).
+  screenedCallDebounceMs: Math.max(0, int(env.SCREENED_CALL_DEBOUNCE_MS, 120_000)),
+  waitDefaultSec: int(env.WAIT_DEFAULT_SECONDS, 20),
+  waitMaxSec: int(env.WAIT_MAX_SECONDS, 25),
+  maxPackChars: int(env.MAX_CONTEXT_PACK_CHARS, 200000),
+  operatorQuestionTimeoutSec: int(env.OPERATOR_QUESTION_TIMEOUT_SECONDS, 300),
+  // Handoff to the owner mid-call (the agent's handoff_to_owner tool / MCP handoff_call). off | warm | cold | monitored.
+  handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE, 'off'),   // outbound make_call when no handoff param is given
+  handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE, 'off'),    // inbound calls answered by the agent
+  handoffTarget: (() => { const s = str(env.HANDOFF_TARGET, '1006').trim(); return /^\d{3,7}$/.test(s) ? s : '1006'; })(), // from-internal extension
+  handoffRingSeconds: Math.max(5, int(env.HANDOFF_RING_SECONDS, 30)),
+  handoffBriefMaxSec: Math.max(5, int(env.HANDOFF_BRIEF_MAX_SECONDS, 30)),     // warm/monitored: connect anyway after this
+  handoffMonitorMaxSec: Math.max(60, int(env.HANDOFF_MONITOR_MAX_SECONDS, 3600)), // monitored: stop monitoring (call continues) after this
+};
+
+/** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
+export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling;
+
+export function validateConfig(): void {
+  for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
+    'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
+    if (env[key] && !/^(1|0|true|false|yes|no|on|off)$/i.test(env[key])) throw new Error('Invalid ' + key);
+  }
+  if (env.GROK_MODE && !/^(mock|live)$/i.test(env.GROK_MODE)) throw new Error('Invalid GROK_MODE');
+  if (!['e164', 'pstn'].includes(config.gwDialFormat)) throw new Error('Invalid GW_DIAL_FORMAT');
+  try { new Intl.DateTimeFormat('en', { timeZone: config.timezone }); }
+  catch { throw new Error('Invalid OWNER_TIMEZONE'); }
+  if (!/^\d{0,5}$/.test(config.pstnNationalPrefix) || !/^\d{1,5}$/.test(config.pstnInternationalPrefix)) {
+    throw new Error('Invalid PSTN dialling prefix');
+  }
+  for (const key of ['DEFAULT_CALL_SECONDS', 'MAX_CALL_SECONDS', 'RING_TIMEOUT_SECONDS',
+    'HANDOFF_RING_SECONDS', 'HANDOFF_BRIEF_MAX_SECONDS', 'HANDOFF_MONITOR_MAX_SECONDS',
+    'WAIT_DEFAULT_SECONDS', 'WAIT_MAX_SECONDS', 'OPERATOR_QUESTION_TIMEOUT_SECONDS',
+    'CALL_WEBHOOK_TIMEOUT_MS', 'MAX_CONCURRENT_CALLS', 'INBOUND_ANSWER_DELAY_MS']) {
+    if (!env[key]) continue;
+    const value = Number(env[key]);
+    const min = key === 'INBOUND_ANSWER_DELAY_MS' ? 0 : 1;
+    const max = key.endsWith('_MS') ? 2147483647 : 2147483;
+    if (!Number.isInteger(value) || value < min || value > max) throw new Error('Invalid ' + key);
+  }
+}
+
+export function log(scope: string, msg: string, extra?: Record<string, unknown>): void {
+  const line = `${new Date().toISOString()} [${scope}] ${msg}`;
+  console.log(extra ? `${line} ${JSON.stringify(extra)}` : line);
+}

@@ -1,0 +1,19 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "mcp-voice-calls-token",
+      "description": "mcp-voice-calls MCP_TOKEN",
+      "password": true
+    }
+  ],
+  "servers": {
+    "mcp-voice-calls": {
+      "type": "http",
+      "url": "https://YOUR_HOST:8443/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:mcp-voice-calls-token}"
+      }
+    }
+  }
+}

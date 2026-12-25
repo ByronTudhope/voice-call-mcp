@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mcp-voice-calls": {
+      "type": "http",
+      "url": "https://YOUR_HOST:8443/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_MCP_TOKEN"
+      }
+    }
+  }
+}

@@ -1,0 +1,58 @@
+// Offline regression checks for media backpressure and MCP state.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { WebSocket } from 'ws';
+import type { Ari } from '../src/ari.ts';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-runtime-'));
+process.env.DATA_DIR = dir;
+process.env.MAX_CONTEXT_PACK_CHARS = '10';
+const { MediaConn } = await import('../src/media.ts');
+const frames: (Buffer | string)[] = [];
+const socket = Object.assign(new EventEmitter(), {
+  readyState: 1, send: (frame: Buffer | string) => frames.push(frame),
+});
+const media = new MediaConn(socket as unknown as WebSocket, 'mock');
+const control = (event: string) => socket.emit('message', JSON.stringify({ event }), false);
+control('MEDIA_XOFF');
+media.command('START_MEDIA_BUFFERING');
+media.sendAudio(Buffer.from([1]));
+media.command('STOP_MEDIA_BUFFERING');
+assert.equal(frames.length, 0);
+control('MEDIA_XON');
+assert.deepEqual(frames, [
+  JSON.stringify({ command: 'START_MEDIA_BUFFERING' }), Buffer.from([1]),
+  JSON.stringify({ command: 'STOP_MEDIA_BUFFERING' }),
+]);
+frames.length = 0;
+control('MEDIA_XOFF');
+media.sendAudio(Buffer.from([2]));
+media.command('STOP_MEDIA_BUFFERING');
+media.flush();
+control('MEDIA_XON');
+assert.deepEqual(frames, [JSON.stringify({ command: 'FLUSH_MEDIA' })]);
+
+try {
+  const { CallManager } = await import('../src/calls.ts');
+  const calls = new CallManager(new EventEmitter() as Ari);
+  calls.setDefaultContext({ profile: 'original' });
+  assert.throws(() => calls.setDefaultContext({ profile: 'too much', append: true }));
+  assert.equal(calls.defaults.profile, 'original');
+  fs.mkdirSync(path.join(dir, 'calls'), { recursive: true });
+  assert.equal(calls.get('../default-context'), undefined);
+  const opts = { wake: 'any' as const, timeoutMs: 1000 };
+  const reset = await calls.waitForEvents({ ...opts, sinceSeq: 20 });
+  assert.ok(reset.cursor_reset && !reset.timed_out);
+  const controller = new AbortController();
+  const wait = calls.waitForEvents({ ...opts, signal: controller.signal });
+  assert.equal(calls.listenerCount('event'), 1);
+  controller.abort();
+  await wait;
+  assert.equal(calls.listenerCount('event'), 0);
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+console.log('PASS media buffering, context validation and MCP event cleanup');

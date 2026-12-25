@@ -1,0 +1,33 @@
+; Android cellular gateway trunk (an Android phone running a SIP-to-cellular gateway app).
+; Only rendered with content when ANDROID_GW_ENABLED=true. The phone registers to ${HOST_LAN_IP}:5070
+; (transport-gw / transport-gw-tcp in pjsip.conf). Inbound cellular calls go to [from-android-gw].
+; The gateway passes the caller number in P-Asserted-Identity, so trust_id_inbound=yes.
+
+[android-gw]
+type=endpoint
+; no transport= here: outbound requests follow the registered Contact (UDP or TCP)
+context=from-android-gw
+disallow=all
+allow=ulaw,alaw
+auth=android-gw-auth
+aors=android-gw
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+dtmf_mode=rfc4733
+media_address=${HOST_LAN_IP}
+bind_rtp_to_media_address=yes
+trust_id_inbound=yes
+
+[android-gw-auth]
+type=auth
+auth_type=userpass
+username=${ANDROID_GW_USERNAME}
+password=${ANDROID_GW_PASSWORD}
+
+[android-gw]
+type=aor
+max_contacts=1
+remove_existing=yes
+qualify_frequency=30

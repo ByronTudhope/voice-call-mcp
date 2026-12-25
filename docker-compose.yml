@@ -1,0 +1,42 @@
+name: mcp-voice-calls
+
+# The bridge, on host networking so it can reach Asterisk ARI (127.0.0.1:8088) and Asterisk can reach
+# its media endpoint (127.0.0.1:9099). Asterisk is not included: run your own on the same host (docs/asterisk.md).
+# Linux only for now (network_mode: host).
+# mock-grok (a local stand-in for the Grok realtime API, no key or cost) runs with:  --profile mock
+# Nothing here listens on 0.0.0.0. Share the MCP endpoint over a private network (e.g. `tailscale serve`).
+
+services:
+  bridge:
+    build: ./bridge
+    image: mcp-voice-calls-bridge:local
+    # Prebuilt image instead of building here (once one is published, see docs/setup.md#prebuilt-image):
+    # comment out the two lines above and use
+    # image: ghcr.io/byrontudhope/voice-call-mcp:latest
+    container_name: mcp-voice-calls-bridge
+    user: "${BRIDGE_UID:?Run scripts/init-env.sh}:${BRIDGE_GID:?Run scripts/init-env.sh}"
+    command: ["node", "src/main.ts"]
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      PROMPT_FILE: /data/prompts/base.md
+      OPERATOR_RULES_FILE: /data/prompts/operator-rules.md
+      TRUSTED_CALLERS_FILE: /prompts/trusted-callers.json
+    volumes:
+      - ./data:/data          # call records and transcripts
+      - ./prompts:/prompts:ro # trusted callers and shipped examples
+
+  mock-grok:
+    profiles: [mock]
+    build: ./bridge
+    image: mcp-voice-calls-bridge:local
+    # image: ghcr.io/byrontudhope/voice-call-mcp:latest   # see the bridge service above
+    container_name: mcp-voice-calls-mock-grok
+    command: ["node", "src/mock-grok.ts"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      MOCK_PORT: "8091"
+      MOCK_HOST: 127.0.0.1

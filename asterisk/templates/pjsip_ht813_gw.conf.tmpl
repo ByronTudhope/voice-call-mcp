@@ -1,0 +1,37 @@
+; Grandstream HT813 (or similar FXO ATA) landline trunk. Only rendered with content when HT813_GW_ENABLED=true.
+; The ATA registers to ${HOST_LAN_IP}:5070 (transport-gw / transport-gw-tcp in pjsip.conf), LAN only.
+; The HT813 sends the landline caller ID as the From user, so it can't be identified by From user name:
+; it is identified by its digest auth username (unidentified INVITEs are challenged, then matched on retry).
+; The AOR caps the registration expiry at a few minutes, so after an Asterisk restart the ATA re-registers
+; quickly instead of waiting out a long timer.
+
+[ht813-gw]
+type=endpoint
+context=from-ht813-gw
+disallow=all
+allow=ulaw,alaw
+auth=ht813-gw-auth
+aors=ht813-gw
+identify_by=username,auth_username
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+dtmf_mode=rfc4733
+media_address=${HOST_LAN_IP}
+bind_rtp_to_media_address=yes
+trust_id_inbound=yes
+
+[ht813-gw-auth]
+type=auth
+auth_type=userpass
+username=${HT813_GW_USERNAME}
+password=${HT813_GW_PASSWORD}
+
+[ht813-gw]
+type=aor
+max_contacts=1
+remove_existing=yes
+qualify_frequency=30
+default_expiration=120
+maximum_expiration=180

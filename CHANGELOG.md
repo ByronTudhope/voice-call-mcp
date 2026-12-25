@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes are listed here. The project uses [semantic versioning](https://semver.org/); before 1.0,
+minor versions may include breaking changes.
+
+## 0.1.0-beta (unreleased)
+
+[Draft beta release notes](docs/release-notes.md)
+
+### Distribution
+- The [Voice Call MCP repository](https://github.com/ByronTudhope/voice-call-mcp) uses `main`.
+  Existing Compose service names and the `mcp-voice-calls-stdio` command stay the same.
+- The runtime image uses updated Alpine packages and leaves npm in the build stage.
+
+### Upgrade notes
+- Run `scripts/init-env.sh` as the non-root project owner before Compose. It seeds private Markdown in
+  `data/prompts/` and records the numeric UID and GID. Review trusted callers and remove example entries.
+- Only outbound calls explicitly marked as owner calls receive the profile. Global instructions remain shared.
+- Handoff now requires a confirmed mute before callers rejoin. Interrupted private briefings end the call.
+- Use Asterisk 22.8 or later in the 22 series. Re-render the templates for configurable PSTN prefixes.
+- The end-to-end script requires an isolated mock stack. See [setup](docs/setup.md#isolated-end-to-end-check).
+
+### Added
+- `say` MCP tool: the voice agent speaks exact text on a live call (xAI `force_message`), with optional `interrupt`.
+- `call_ended` webhook with outcome, duration and transcript, opt-in with `CALL_ENDED_WEBHOOK=true`.
+- `resources/`: MCP client templates (Cursor, Claude Code, Claude Desktop, VS Code, generic HTTP) and a
+  curl check.
+- stdio MCP wrapper (`bridge/src/stdio.ts`, `npm run stdio`, bin `mcp-voice-calls-stdio`) for clients that can't use
+  HTTP, such as Claude Desktop. Forwards to the running bridge using `MCP_URL` and `MCP_TOKEN`.
+- Semgrep scan in CI.
+- Docker image workflow for ghcr.io (manual only for now) and a commented-out `image:` line in `docker-compose.yml`.
+- Landing page in `site/` and a Pages workflow (manual only for now).
+- Hardware link for the Grandstream HT813 in `docs/devices.md`.
+- Call handoff to the owner: `warm`, `cold` and `monitored` modes, set per call with `make_call`'s `handoff`
+  argument or mid-call with the `handoff_call` MCP tool. The voice agent gets `handoff_to_owner` and `take_message`.
+  Unanswered handoffs return the caller to the agent, who takes a message, and fire a `handoff_unanswered` webhook
+  and `handoff` event. Off by default (`HANDOFF_DEFAULT_MODE=off`).
+- Music on hold during handoffs (`scripts/get-moh.sh`, install the WAV files on the Asterisk host).
+- Siperb support (extension 1006): outbound TLS registration for push and CallKit, with direct media.
+- Grandstream HT813 (FXO) landline trunk with caller screening, screened-ring extension and `missed_call_screened`
+  webhook. Short registration expiry so the ATA recovers quickly after an Asterisk restart.
+- astdb persistence (`asterisk.conf` `astdbdir`, keep `/var/lib/asterisk/db` on persistent storage) so registrations survive restarts.
+- `HOME_COUNTRY_CODE` for national number matching and PSTN dialling.
+- `npm test` runs the offline checks.
+- Docs: setup, Asterisk, architecture, configuration, devices (including Android gateway over USB), networking, MCP,
+  handoff, security, troubleshooting. `agent-install.md` for AI-agent installs and a Call Operator setup prompt.
+
+### Fixed
+- Unknown landline callers who hang up while the fallback phone rings now generate a missed call.
+  Re-render and install both screening contexts to enable this.
+
+### Changed
+- Split playback, handoff, screening and call storage out of `calls.ts`. Existing call records and transcripts keep their format.
+- Asterisk is not bundled: `docker-compose.yml` runs the bridge (and optional mock-grok) only. The Asterisk templates,
+  render script and [docs/asterisk.md](docs/asterisk.md) cover configuring your own.
+- All containers use host networking. Bridge and mock-grok listen on `127.0.0.1` by default; mock-grok moved to
+  port 8091 and runs under the `mock` compose profile.
+- One set of Asterisk templates (the old per-host profiles were merged). Gateway transports moved into `pjsip.conf`.
+- Neutral defaults: `OWNER_NAME="the owner"`, `AGENT_NAME=Ava`, `OWNER_TIMEZONE=UTC`. Gender-neutral wording for
+  the owner in tool descriptions and prompts.
+- Project and package renamed to mcp-voice-calls. `scripts/ast.sh` works with native Asterisk or `AST_CONTAINER`.
+
+### Removed
+- Hard-coded country-specific dialling and per-host device entries.

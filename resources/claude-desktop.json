@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "mcp-voice-calls": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/voice-call-mcp/bridge/src/stdio.ts"],
+      "env": {
+        "MCP_URL": "https://YOUR_HOST:8443/mcp",
+        "MCP_TOKEN": "YOUR_MCP_TOKEN"
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+[general]
+rtpstart=10000
+rtpend=10099
+; Don't lock onto the first RTP source address (helps with NATed and mobile clients).
+strictrtp=no
+; ICE is needed for the Siperb WebRTC endpoint (other endpoints do not offer ICE). stunaddr lets Asterisk learn
+; the current public IP (works with a dynamic IP) for ICE server-reflexive candidates.
+icesupport=yes
+stunaddr=stun.l.google.com:19302

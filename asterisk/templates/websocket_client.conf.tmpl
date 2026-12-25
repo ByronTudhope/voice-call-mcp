@@ -1,0 +1,12 @@
+; chan_websocket media connections from Asterisk to the bridge (per call).
+[media_bridge]
+type=websocket_client
+connection_type=per_call_config
+uri=ws://127.0.0.1:9099/media
+protocols=media
+username=asterisk
+password=${MEDIA_WS_PASSWORD}
+connection_timeout=2000
+reconnect_interval=500
+reconnect_attempts=3
+tls_enabled=no

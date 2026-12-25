@@ -1,0 +1,61 @@
+# Security
+
+Voice Call MCP can make phone calls that cost money and can speak on your behalf. Treat its endpoints as sensitive.
+
+## Checklist
+
+- [ ] `.env` is chmod 600 and never committed. `asterisk/etc/` (rendered, contains passwords) is git-ignored.
+- [ ] ARI (8088), the media websocket (9099) and MCP (8790) listen on `127.0.0.1` only.
+- [ ] MCP is reachable only over a private network (Tailscale Serve or a VPN), never Tailscale Funnel or a public proxy.
+- [ ] No router port forwards for SIP (5060, 5070). Forward the RTP range only if you need audio for remote Siperb calls.
+- [ ] Real-world dialling stays off until you need it (`ANDROID_GW_ENABLED`, `ENABLE_REAL_WORLD_DIALLING`).
+- [ ] `DENIED_PREFIXES` covers premium-rate ranges for your country.
+- [ ] `MAX_CALL_SECONDS` and `MAX_CONCURRENT_CALLS` are set to limits you're comfortable paying for.
+- [ ] `trusted-callers.json` lists only numbers you trust with personal details; `is_owner` only for your own numbers.
+- [ ] Webhooks use `CALL_WEBHOOK_SECRET`. The receiver verifies the HMAC signature or, for a
+  [Grok Bot routine](setup.md#7-connect-grok-bot-or-another-mcp-client), the bearer token.
+- [ ] fail2ban or similar, if used, exempts your LAN and VPN ranges.
+
+## Secrets
+
+`init-env.sh` generates `ARI_PASSWORD`, `MEDIA_WS_PASSWORD`, `MCP_TOKEN` and SIP passwords with
+`openssl rand -hex 24` and never prints them. `set-xai-key.sh` and `set-webhook-secret.sh` read values with hidden
+input. To rotate a secret, clear it in `.env`, run `./scripts/init-env.sh`, re-render, reload Asterisk and restart
+the bridge, then update any device or client that uses it.
+
+Treat logs as sensitive. Caller numbers are masked in routine call logs, but provider errors and PBX diagnostics
+may include identifying details. Review and redact logs before sharing them.
+
+## Guard rails in the bridge
+
+- `make_call` needs `confirm=true`. Your agent should only set it after you approve that specific call.
+- Local extensions are limited to `ALLOWED_EXTENSIONS`.
+- Real-world numbers must be full `+E.164` (8 to 15 digits); malformed numbers and `DENIED_PREFIXES` are refused.
+- Caller ID can be spoofed. Treat trusted caller matches as routing hints. Verify sensitive requests separately.
+- Only explicit outbound owner calls receive the standing profile. Global instructions, inbound defaults,
+  trusted caller notes and per-call context can still reach the model. Keep secrets out of those fields.
+
+## Data
+
+Call records, transcripts and operator Q&A are stored unencrypted in `data/`. They contain real conversations and
+phone numbers. Restrict access to this directory and decide how long to keep it. There is no automatic expiry.
+An MCP client with the bridge token can read other calls. A call ID selects a conversation and does not limit
+the client's permissions.
+
+Live mode sends audio and session instructions to xAI. The start webhook includes call instructions
+and the context pack. Opting in to `call_ended` can send operator messages, handoff notes and DTMF
+digits in the transcript. Avoid collecting PINs or other credentials. Use the receiver's final URL
+over HTTPS or loopback. Redirects fail and delivery is best effort.
+
+## Consent and local rules
+
+You are responsible for following the law where you and the people you call are:
+
+- Some places require telling people they're speaking to an AI, or that a call is recorded or transcribed. Set
+  `DISCLOSURE_GREETING=on` to speak `DISCLOSURE_TEXT` / `INBOUND_DISCLOSURE_TEXT` at the start of each call.
+- Automated or unsolicited calls are restricted in many countries.
+- Transcripts are recordings of a kind. Tell callers where that's required.
+
+## Reporting a vulnerability
+
+See [SECURITY.md](../SECURITY.md).

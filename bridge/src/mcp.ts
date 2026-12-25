@@ -1,0 +1,247 @@
+// Phase 3: authenticated Streamable HTTP MCP server so Grok Bot can drive calls.
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { z } from 'zod';
+import { config, log, realWorldEnabled, HANDOFF_MODES } from './config.ts';
+import type { CallManager } from './calls.ts';
+import { readOperatorRules } from './operator.ts';
+import type { Ari } from './ari.ts';
+
+const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] });
+const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: `Error: ${(e as Error).message ?? String(e)}` }] });
+const wrap = <A>(fn: (a: A, signal?: AbortSignal) => Promise<unknown> | unknown) => async (a: A, extra?: { signal: AbortSignal }) => { try { return ok(await fn(a, extra?.signal)); } catch (e) { return fail(e); } };
+
+function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): McpServer {
+  const s = new McpServer({ name: 'mcp-voice-calls', version: '0.1.0-beta' });
+
+  s.registerTool('make_call', {
+    title: 'Place a phone call with the Grok voice agent',
+    description: `Dial a destination and let the Grok voice agent hold the conversation. ONLY local test extensions in the allowlist (${config.allowedExtensions.join(', ')}) can be called; real-world numbers are ${realWorldEnabled() ? `ENABLED via the Android gateway: pass the number in full E.164 with a leading + (e.g. +14155550123), still only with confirm=true; malformed and premium-rate numbers are refused` : 'disabled'}. Get explicit user approval for this specific call first, then pass confirm=true. Returns a call_id. Then loop wait_for_question(call_id, since_seq) to receive the agent's questions within ~100 ms and answer_question immediately.`,
+    inputSchema: {
+      destination: z.string().describe('Local extension ("1001") or, real-world numbers in full E.164 with a leading +, e.g. "+14155550123"'),
+      objective: z.string().describe('What the call should achieve'),
+      instructions: z.string().optional().describe('How the voice agent should behave / what it may say'),
+      conversation_context: z.string().optional().describe('Background facts the voice agent may use'),
+      callee_is_owner: z.boolean().optional().describe('true ONLY when the person being called is the owner themselves. Default false: the voice agent then shares no personal information about the owner beyond what the objective explicitly requires.'),
+      contact: z.string().optional().describe('APPROVED contact details the voice agent may give when explicitly asked, e.g. "Phone: +1...; Email: ...; Surname: ...". She gives one item at a time, only on request, with no ask_operator round trip. Needed for bookings. Include only what you are happy to share with this callee.'),
+      context_pack: z.string().optional().describe('PRIVATE reference for THIS call, loaded into the voice session from the start. Include ONLY what the objective needs (minimum necessary: e.g. just the one fact or time slot, not a full calendar or message). The agent is told never to recite it, but anything you put here can leak, so keep it minimal. Up to ~200k chars.'),
+      maximum_duration: z.number().int().optional().describe(`Seconds, default ${config.defaultCallSeconds}, max ${config.maxCallSeconds}`),
+      handoff: z.enum(HANDOFF_MODES as [string, ...string[]]).optional().describe(`Whether the voice agent may put the call through to ${config.ownerName} on their phone (extension ${config.handoffTarget}) when she needs them (her handoff_to_owner tool). Default "${config.handoffDefaultMode}" (HANDOFF_DEFAULT_MODE). "warm": other party on hold, she briefs ${config.ownerName} in a sentence or two, connects them and leaves. "cold": connected as soon as they answer, no brief, she leaves. "monitored": like warm, but she stays on the line completely silent, transcribing; the call ends for everyone when either side hangs up. "off": no handoff. If they don't answer within ~${config.handoffRingSeconds} s (or is busy/unavailable) the other party goes back to her, she takes a message, and a handoff_unanswered webhook + event is sent.`),
+      confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
+    },
+  }, wrap(async (a: any) => {
+    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
+    return { call_id: r.id, status: r.status, mode: r.mode, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+  }));
+
+  s.registerTool('get_call_status', {
+    title: 'Get call status',
+    description: 'Status of a call: queued, ringing, answered, completed, failed, busy, no_answer or rejected (screened landline), plus timing, end_reason, screened_count and pending operator questions.',
+    inputSchema: { call_id: z.string() },
+  }, wrap((a: any) => {
+    const r = calls.get(a.call_id);
+    if (!r) throw new Error(`Unknown call ${a.call_id}`);
+    return { call_id: r.id, status: r.status, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff: r.handoff, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
+  }));
+
+  s.registerTool('get_call_transcript', {
+    title: 'Get call transcript',
+    description: 'Transcript so far (works during and after the call). Roles: assistant (AI), caller (other party), operator, dtmf_in, dtmf_out, event.',
+    inputSchema: { call_id: z.string(), since_index: z.number().int().optional().describe('Only entries from this index on') },
+  }, wrap((a: any) => {
+    const r = calls.get(a.call_id);
+    if (!r) throw new Error(`Unknown call ${a.call_id}`);
+    const from = a.since_index ?? 0;
+    return { call_id: r.id, status: r.status, next_index: r.transcript.length, entries: r.transcript.slice(from) };
+  }));
+
+  s.registerTool('update_call_context', {
+    title: 'Steer an active call',
+    description: 'Give the voice agent new instructions or facts mid-call. Send only what it needs for this call (minimal), nothing more. mode "session" rewrites its system prompt (session.update), "inject" adds a tagged [OPERATOR MESSAGE] to the conversation, "both" (default) does both. respond_now (default true) makes the agent speak it right away, after finishing its current sentence.',
+    inputSchema: {
+      call_id: z.string(),
+      instructions: z.string().optional(),
+      additional_context: z.string().optional(),
+      mode: z.enum(['session', 'inject', 'both']).optional(),
+      respond_now: z.boolean().optional(),
+    },
+  }, wrap((a: any) => {
+    const r = calls.updateContext(a.call_id, { instructions: a.instructions, additionalContext: a.additional_context, mode: a.mode, respondNow: a.respond_now });
+    return { call_id: r.id, status: r.status, live_updates: r.liveUpdates.length };
+  }));
+
+  s.registerTool('handoff_call', {
+    title: `Put an active call through to ${config.ownerName}`,
+    description: `Hand an answered call to ${config.ownerName}'s phone (extension ${config.handoffTarget}) now, without waiting for the voice agent to ask. She tells the other party to hold, then: "warm" she briefs ${config.ownerName} and leaves; "cold" straight through; "monitored" she briefs, then stays silent on the line transcribing until either side hangs up. mode defaults to the call's handoff mode (make_call handoff / HANDOFF_DEFAULT_MODE). Progress arrives as "handoff" events on wait_for_call_event (ringing, briefing, connected, failed, unanswered_message). If they don't answer she takes a message and a handoff_unanswered webhook is fired. Only when ${config.ownerName} asked for it.`,
+    inputSchema: {
+      call_id: z.string(),
+      mode: z.enum(['warm', 'cold', 'monitored']).optional(),
+      brief: z.string().optional().describe(`One or two sentences for the voice agent to brief ${config.ownerName} with (warm/monitored)`),
+    },
+  }, wrap(async (a: any) => { const h = await calls.handoff(a.call_id, { mode: a.mode, brief: a.brief }); return { call_id: a.call_id, handoff: h }; }));
+
+  s.registerTool('send_dtmf', {
+    title: 'Press keypad keys on the call',
+    description: 'Send DTMF digits (0-9, *, #) on an answered call, e.g. to navigate a phone menu.',
+    inputSchema: { call_id: z.string(), digits: z.string() },
+  }, wrap(async (a: any) => { await calls.sendDtmf(a.call_id, a.digits, 'operator'); return { call_id: a.call_id, sent: a.digits }; }));
+
+  s.registerTool('say', {
+    title: 'Make the voice agent say exact words',
+    description: `Make the voice agent speak exactly the given text on an answered call, word for word (text-to-speech of the literal string, no model rewrite). Use when wording matters (a number, a name, a confirmation, a correction); for steering her behaviour use update_call_context instead. By default she finishes what she is saying first; interrupt=true cuts her off at once. The line is recorded in the transcript as an operator entry. Not available while a handoff to ${config.ownerName} is in progress.`,
+    inputSchema: {
+      call_id: z.string(),
+      text: z.string().describe('Exact words to speak, max 1000 characters'),
+      interrupt: z.boolean().optional().describe('Cut off whatever she is saying right now and speak this instead. Default false: wait until she has finished.'),
+      interruptible: z.boolean().optional().describe('Whether the other party may talk over this line. Default true; false drops their audio until the line has finished.'),
+    },
+  }, wrap(async (a: any) => { const r = await calls.say(a.call_id, a.text, { interrupt: a.interrupt, interruptible: a.interruptible }); return { call_id: a.call_id, said: a.text.trim(), interrupted: r.interrupted }; }));
+
+  s.registerTool('hang_up', {
+    title: 'Hang up a call',
+    description: 'Terminate an active (or still ringing) call.',
+    inputSchema: { call_id: z.string() },
+  }, wrap(async (a: any) => { const r = await calls.hangUp(a.call_id); return { call_id: r.id, status: 'hanging_up' }; }));
+
+  s.registerTool('get_call_result', {
+    title: 'Get call result',
+    description: 'Outcome, summary, transcript, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
+    inputSchema: { call_id: z.string() },
+  }, wrap((a: any) => calls.result(a.call_id)));
+
+  s.registerTool('get_pending_questions', {
+    title: 'Questions from the voice agent',
+    description: 'Snapshot (no waiting; prefer wait_for_question). Questions the voice agent asked the operator (via its ask_operator function) that still need an answer. Answer them with answer_question.',
+    inputSchema: { call_id: z.string().optional() },
+  }, wrap((a: any) => { const rules = readOperatorRules(); return { questions: calls.pendingQuestions(a.call_id).map((q) => calls.serveQuestion(q, rules)) }; }));
+
+  s.registerTool('answer_question', {
+    title: 'Answer the voice agent',
+    description: 'Answer a pending ask_operator question. The answer text is spoken to the other person as given, with nothing added, so answer ONLY what was asked, as minimally as possible (e.g. just the balance figure, not the whole SMS or message; just the time slot, not the calendar). No extra personal details.',
+    inputSchema: { question_id: z.string(), answer: z.string() },
+  }, wrap((a: any) => { const q = calls.answerQuestion(a.question_id, a.answer); return { question_id: q.id, call_id: q.callId, status: q.status }; }));
+
+  const waitArgs = {
+    call_id: z.string().optional().describe('Limit to one call; omit to watch all calls'),
+    since_seq: z.number().int().optional().describe('next_seq from the previous response; passing it makes the loop gap-free'),
+    timeout_s: z.number().optional().describe(`Seconds to wait, default ${config.waitDefaultSec}, max ${config.waitMaxSec}. Keep it under your MCP client timeout.`),
+  };
+  const toMs = (t?: number) => Math.round(Math.min(Math.max(t ?? config.waitDefaultSec, 0.1), config.waitMaxSec) * 1000);
+
+  s.registerTool('wait_for_question', {
+    title: 'Long-poll for a question from the voice agent',
+    description: 'Blocks until the voice agent queues an ask_operator question (returned within ~100 ms of being asked), or the call is answered / ends, or timeout_s passes (then timed_out=true). Returns immediately if a question is already pending. Loop: call again with since_seq=next_seq. Answer each question at once with answer_question.',
+    inputSchema: { ...waitArgs, ignore_question_ids: z.array(z.string()).optional().describe('Pending questions you already handled or decided to skip') },
+  }, wrap((a: any, signal) => calls.waitForEvents({ signal: signal ? AbortSignal.any([disconnected, signal]) : disconnected, callId: a.call_id, sinceSeq: a.since_seq, timeoutMs: toMs(a.timeout_s), wake: 'question', ignoreQuestionIds: a.ignore_question_ids })));
+
+  s.registerTool('wait_for_call_event', {
+    title: 'Long-poll for any call event',
+    description: 'Like wait_for_question but wakes on EVERY event: status changes (ringing, answered), questions, handoff progress (type "handoff": ringing, briefing, connected, failed, unanswered_message with the message taken), and the call ending (status completed/failed/busy/no_answer, with end_reason). Use it to wait for the call to end. wait_for_question also wakes on handoff failed / unanswered_message.',
+    inputSchema: waitArgs,
+  }, wrap((a: any, signal) => calls.waitForEvents({ signal: signal ? AbortSignal.any([disconnected, signal]) : disconnected, callId: a.call_id, sinceSeq: a.since_seq, timeoutMs: toMs(a.timeout_s), wake: 'any' })));
+
+  s.registerTool('get_call_context', {
+    title: 'Call context (same payload as the call-start webhook)',
+    description: 'call_id, direction, caller (inbound) / callee (outbound), objective, instructions, context_pack, started_at. Questions only carry call_id and operator_rules, so fetch this when you need the call background.',
+    inputSchema: { call_id: z.string() },
+  }, wrap((a: any) => { const r = calls.get(a.call_id); if (!r) throw new Error(`Unknown call ${a.call_id}`); return calls.callContext(r); }));
+
+  s.registerTool('set_default_context', {
+    title: 'Set owner profile and global instructions',
+    description: `Profile is only sent on outbound calls marked callee_is_owner=true. Instructions apply to all calls, so keep them free of private data. Omit both fields to read the current values. append=true adds to the existing text instead of replacing it.`,
+    inputSchema: { profile: z.string().optional(), instructions: z.string().optional(), append: z.boolean().optional() },
+  }, wrap((a: any) => (a.profile === undefined && a.instructions === undefined ? calls.defaults : calls.setDefaultContext(a))));
+
+  s.registerTool('get_base_prompt', {
+    title: 'Read the base prompt',
+    description: 'The agent\'s persona and rules (the editable markdown file, read fresh at the start of every call). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
+    inputSchema: {},
+  }, wrap(() => calls.getBasePrompt()));
+
+  s.registerTool('set_base_prompt', {
+    title: 'Replace the base prompt',
+    description: 'Overwrite the base prompt file atomically (one .bak kept). Applies from the next call, no restart. Keep the {{...}} placeholders so call context still lands where you want it (any dropped section is appended at the end). reset=true restores the built-in default.',
+    inputSchema: { text: z.string().optional(), reset: z.boolean().optional() },
+  }, wrap((a: any) => calls.setBasePrompt(a.text, a.reset)));
+
+  s.registerTool('list_calls', {
+    title: 'List recent calls',
+    description: 'Recent calls, newest first, inbound and outbound. Includes screened (rejected) landline calls that were never answered.',
+    inputSchema: { limit: z.number().int().optional() },
+  }, wrap((a: any) => ({ calls: calls.list(a.limit ?? 20).map((r) => ({ call_id: r.id, direction: r.direction, remote_party: r.remoteParty, status: r.status, outcome: r.outcome, created_at: r.createdAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount })) })));
+
+  s.registerTool('set_inbound_context', {
+    title: 'Set context for inbound calls',
+    description: 'Standing instructions and context the voice agent uses when it answers calls to extension 1002 (and, later, the cellular gateway). Omit both to just read the current values.',
+    inputSchema: { instructions: z.string().optional(), context: z.string().optional() },
+  }, wrap((a: any) => (a.instructions === undefined && a.context === undefined ? calls.inbound : calls.setInboundContext(a))));
+
+  s.registerTool('get_system_status', {
+    title: 'Telephony system status',
+    description: 'Health of Asterisk/ARI, voice mode (mock or live), allowlist, real-world dialling flag and active calls.',
+    inputSchema: {},
+  }, wrap(async () => {
+    let ext1001: unknown = 'unknown';
+    try { const e = await ari.endpoint('PJSIP', '1001'); ext1001 = e.state; } catch { /* ignore */ }
+    return {
+      e2e_isolated: process.env.E2E_ISOLATED === 'true' && config.mode === 'mock'
+        && config.mockUrl === 'ws://127.0.0.1:8091/v1/realtime'
+        && !config.callWebhookUrl && !config.androidGwEnabled && !config.realWorldDialling
+        && config.handoffDefaultMode === 'off' && config.handoffInboundMode === 'off',
+      ari_connected: ari.connected, voice_mode: config.mode, model: config.model, live_key_present: !!config.xaiKey, agent_name: config.agentName, disclosure_greeting: config.disclosureGreeting,
+      allowed_extensions: config.allowedExtensions, real_world_dialling: realWorldEnabled(), real_world_gate: 'make_call confirm=true; E.164 only; premium ranges refused', extension_1001_state: ext1001,
+      active_calls: calls.activeCount(), pending_questions: calls.pendingQuestions().length, event_seq: calls.eventSeq, server_time: new Date().toISOString(), default_context_chars: calls.defaults.profile.length + calls.defaults.instructions.length,
+    };
+  }));
+
+  return s;
+}
+
+export function startMcp(calls: CallManager, ari: Ari): http.Server {
+  const expected = Buffer.from(`Bearer ${config.mcpToken}`);
+  const server = http.createServer(async (req, res) => {
+    const pathname = req.url?.split('?', 1)[0];
+    if (pathname === '/healthz') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ari: ari.connected })); return; }
+    if (pathname !== '/mcp') { res.writeHead(404); res.end(); return; }
+    const got = Buffer.from(req.headers.authorization ?? '');
+    if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) {
+      res.writeHead(401, { 'content-type': 'application/json', 'www-authenticate': 'Bearer' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed (stateless server: POST only)' }, id: null })); return; }
+    let body = '';
+    let bytes = 0;
+    req.setEncoding('utf8');
+    try {
+      for await (const chunk of req) {
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > 1_000_000) { res.writeHead(413); res.end(); return; }
+        body += chunk;
+      }
+    } catch {
+      // A client may disconnect mid-upload. Keep serving other calls.
+      res.destroy();
+      return;
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(body); } catch { res.writeHead(400); res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null })); return; }
+    // Stateless: new server + transport per request (state lives in CallManager).
+    const disconnected = new AbortController();
+    const mcp = buildServer(calls, ari, disconnected.signal);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => { disconnected.abort(); void transport.close(); void mcp.close(); });
+    try {
+      await mcp.connect(transport);
+      await transport.handleRequest(req, res, parsed);
+    } catch (e: any) {
+      log('mcp', `request error: ${e.message}`);
+      if (!res.headersSent) { res.writeHead(500); res.end(); }
+    }
+  });
+  server.requestTimeout = 30_000; server.keepAliveTimeout = 65_000; // cap request uploads only, allow long-poll responses; single JSON response (no SSE) so proxies never buffer
+  server.listen(config.mcpPort, config.mcpHost, () => log('mcp', `MCP (Streamable HTTP) on ${config.mcpHost}:${config.mcpPort}/mcp - bearer auth required`));
+  return server;
+}

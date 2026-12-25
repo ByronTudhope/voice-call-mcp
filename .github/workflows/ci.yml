@@ -1,0 +1,104 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bridge
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: bridge/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check Pages links after a repository or branch rename
+        run: |
+          python3 scripts/build-site.py example/voice-demo stable "$RUNNER_TEMP/site"
+          test -s "$RUNNER_TEMP/site/handset.webp"
+          test -s "$RUNNER_TEMP/site/styles.css"
+          grep -Fq 'href="https://github.com/example/voice-demo/tree/stable"' "$RUNNER_TEMP/site/index.html"
+          grep -Fq 'https://github.com/example/voice-demo/blob/stable/docs/devices.md#android-gateway' "$RUNNER_TEMP/site/index.html"
+          grep -Fq 'https://github.com/example/voice-demo/tree/stable/resources' "$RUNNER_TEMP/site/index.html"
+          grep -Fq 'git clone --branch stable https://github.com/example/voice-demo.git' "$RUNNER_TEMP/site/index.html"
+          grep -Fq 'cd "voice-demo"' "$RUNNER_TEMP/site/index.html"
+      - name: Check fresh install and preservation of local settings
+        run: |
+          ./scripts/init-env.sh
+          grep -qx "BRIDGE_UID=$(id -u)" .env
+          grep -qx "BRIDGE_GID=$(id -g)" .env
+          grep -qx 'GROK_MODE=mock' .env
+          grep -Fqx '{"callers":[]}' prompts/trusted-callers.json
+          printf 'custom prompt for CI\n' > data/prompts/base.md
+          ./scripts/init-env.sh
+          grep -qx 'custom prompt for CI' data/prompts/base.md
+          docker compose --profile mock config --quiet
+          git diff --exit-code -- prompts
+      - name: Render Asterisk config with every option enabled
+        run: |
+          sed -e 's/^HOST_LAN_IP=.*/HOST_LAN_IP=127.0.0.2/' \
+              -e 's/^\(ANDROID_GW_ENABLED\|HT813_GW_ENABLED\|SIPERB_ENABLED\|ENABLE_REAL_WORLD_DIALLING\)=.*/\1=true/' \
+              -e 's/^SIPERB_HOST=.*/SIPERB_HOST=sbc.example.com/' -e 's/^SIPERB_SBC_IP=.*/SIPERB_SBC_IP=192.0.2.1/' \
+              -e 's/^SIPERB_USERNAME=.*/SIPERB_USERNAME=user/' -e 's/^SIPERB_PASSWORD=.*/SIPERB_PASSWORD=ci/' \
+              -e 's/^HOME_COUNTRY_CODE=.*/HOME_COUNTRY_CODE=44/' .env.example > /tmp/ci.env
+          for k in ARI_PASSWORD MEDIA_WS_PASSWORD SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD ANDROID_GW_PASSWORD HT813_GW_PASSWORD; do
+            sed -i "s/^$k=$/$k=ci/" /tmp/ci.env
+          done
+          ENV_FILE=/tmp/ci.env OUT_DIR=/tmp/ast-etc ./scripts/render-config.sh
+      - name: Check literal env values and PSTN prefixes
+        run: |
+          cp /tmp/ci.env /tmp/literal.env
+          cat >> /tmp/literal.env <<'ENV'
+          CALL_WEBHOOK_URL=https://example.invalid/hook?a=1&b=2
+          OWNER_NAME=$(touch /tmp/should-not-execute)
+          PSTN_INTERNATIONAL_PREFIX=011
+          SIPERB_ENABLED=yes
+          ENV
+          ENV_FILE=/tmp/literal.env OUT_DIR=/tmp/literal-etc ./scripts/render-config.sh
+          test ! -e /tmp/should-not-execute
+          grep -Fq 'Set(NUM=011${ARG1})' /tmp/literal-etc/extensions.conf
+          grep -Fxq 'from_user=user' /tmp/literal-etc/pjsip_siperb.conf
+          grep -Fq 'sbc.example.com' /tmp/literal-etc/pjsip_siperb.conf
+      - name: Load it in Asterisk
+        run: |
+          chmod 755 /tmp/ast-etc && chmod 644 /tmp/ast-etc/*
+          # asterisk.conf sets astdbdir to /var/lib/asterisk/db; Asterisk exits at start if it can't open it
+          mkdir -p /tmp/ast-db && chmod 777 /tmp/ast-db
+          vols="-v /tmp/ast-db:/var/lib/asterisk/db"
+          for f in /tmp/ast-etc/*.conf; do vols="$vols -v $f:/etc/asterisk/$(basename $f):ro"; done
+          docker run -d --name ast $vols andrius/asterisk:22.12.0_debian-trixie
+          for i in $(seq 1 30); do docker exec ast asterisk -rx "core waitfullybooted" >/dev/null 2>&1 && break; sleep 2; done
+          docker exec ast asterisk -rx "pjsip show endpoints" | tee /tmp/ep.txt
+          for e in 1001 1003 1005 android-gw ht813-gw siperb; do grep -q "Endpoint:  $e" /tmp/ep.txt; done
+          docker exec ast asterisk -rx "dialplan show screened-ring" | grep -F 'Originate(Local/9'
+          docker exec ast asterisk -rx "dialplan show screened-cancel" | grep -F 'Stasis(grok-bridge,screened-cancel'
+          docker exec ast asterisk -rx "dialplan show owner-dialout" | grep -q Dial
+          docker exec ast asterisk -rx "core show settings" | grep -q "/var/lib/asterisk/db/astdb"
+      - name: Asterisk log on failure
+        if: failure()
+        run: docker logs ast 2>&1 | tail -80
+
+  semgrep:
+    # Static security scan with Semgrep's public default ruleset. No Semgrep account or token needed;
+    # metrics are off. A finding fails the job. Run locally: pipx run semgrep scan --config p/default --error
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Semgrep
+        run: pipx run --spec semgrep==1.189.0 semgrep scan --config p/default --metrics=off --error --quiet --exclude node_modules .

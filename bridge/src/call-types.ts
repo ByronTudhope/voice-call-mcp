@@ -1,0 +1,126 @@
+import type { CallerInfo } from './callers.ts';
+import type { HandoffMode } from './config.ts';
+import type { BaseTemplate } from './prompt.ts';
+import type { MediaConn } from './media.ts';
+import type { GrokSession } from './grok.ts';
+
+export type CallStatus = 'queued' | 'ringing' | 'answered' | 'completed' | 'failed' | 'busy' | 'no_answer' | 'rejected';
+export type Role = 'assistant' | 'caller' | 'operator' | 'system' | 'dtmf_in' | 'dtmf_out' | 'event';
+export interface TranscriptEntry { t: string; role: Role; text: string }
+export type HandoffState = 'ringing' | 'briefing' | 'connected' | 'failed' | 'cancelled';
+export interface HandoffInfo {
+  mode: Exclude<HandoffMode, 'off'>;
+  state: HandoffState;
+  requestedBy: 'agent' | 'operator';
+  target: string;
+  brief?: string;
+  requestedAt: string;
+  answeredAt?: string;
+  connectedAt?: string;
+  failedAt?: string;
+  failedReason?: string;
+  monitoringEndedAt?: string;
+  message?: { from: string; message: string; callback_number: string | null };
+  messageSentAt?: string;   // handoff_unanswered webhook fired
+}
+
+export interface CallRecord {
+  id: string;
+  direction: 'outbound' | 'inbound';
+  destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
+  remoteParty: string;           // who is on the other end
+  objective: string;
+  instructions: string;
+  conversationContext: string;
+  contextPack: string;
+  contact: string;
+  calleeIsOwner: boolean;
+  handoffMode?: HandoffMode;    // whether/how the agent may hand this call to the owner (handoff_to_owner)
+  handoff?: HandoffInfo;        // the latest handoff attempt on this call
+  callerInfo?: CallerInfo;      // inbound only: caller ID lookup against trusted-callers.json
+  liveUpdates: string[];
+  maxDurationSec: number;
+  mode: 'mock' | 'live';
+  status: CallStatus;
+  createdAt: string;
+  ringingAt?: string;
+  answeredAt?: string;
+  endedAt?: string;
+  endReason?: string;
+  screenedCount?: number;   // screened landline: coalesced repeats in the debounce window
+  hangupCause?: number;
+  outcome?: string;
+  summary?: string;
+  followUps: string[];
+  transcript: TranscriptEntry[];
+  aiSeconds: number;
+  textItems: number;
+  bargeIns: number;
+  estimatedCostUsd: number;
+  sessionContext?: { chars: number; has_default_profile: boolean; has_default_instructions: boolean; has_context_pack: boolean; has_conversation_context: boolean; prompt_source?: string; prompt_hash?: string; persona_name?: string; has_persona?: boolean; has_ai_honesty_guardrail?: boolean; has_privacy_rules?: boolean; has_contact?: boolean; callee_is_owner?: boolean; has_non_owner_rule?: boolean };
+}
+
+export interface OperatorQuestion {
+  id: string;
+  callId: string;
+  question: string;
+  urgency: string;
+  askedAt: string;
+  status: 'pending' | 'answered' | 'expired';
+  answer?: string;
+  answeredAt?: string;
+}
+
+export interface InboundContext { instructions: string; context: string; updatedAt?: string }
+/** Standing instructions are global. Profile is only for outbound calls to the owner. */
+export interface DefaultContext { profile: string; instructions: string; updatedAt?: string }
+export interface CallEvent {
+  seq: number; at: string; call_id: string;
+  type: 'status' | 'question' | 'call_ended' | 'handoff';
+  status?: CallStatus; question_id?: string; question?: string; urgency?: string; end_reason?: string;
+  handoff_status?: HandoffState | 'unanswered_message'; handoff_mode?: string; reason?: string;
+  message?: HandoffInfo['message'] | null;
+}
+export const BUSY_CAUSES = new Set([17]);
+export const NOANSWER_CAUSES = new Set([18, 19, 20]);
+export const TERMINAL: CallStatus[] = ['completed', 'failed', 'busy', 'no_answer', 'rejected'];
+
+export interface Runtime {
+  answerWait?: () => void;      // set while an inbound call is ringing before the answer delay ends
+  abandoned?: boolean;          // caller hung up during the answer delay
+  greetTimer?: NodeJS.Timeout;
+  rec: CallRecord;
+  callerChannelId?: string;
+  mediaChannelId?: string;
+  bridgeId?: string;
+  media?: MediaConn;
+  grok?: GrokSession;
+  timers: NodeJS.Timeout[];
+  play: { itemId?: string; startedAt?: number; sentBytes: number; buffering: boolean; playing: boolean };
+  interrupted: Set<string>;
+  respHadAudio: boolean;
+  respCount: number;
+  callerSpeaking: boolean;
+  afterSpeechTimer?: NodeJS.Timeout;
+  deferredResponse: boolean;
+  fnQuestions: Set<string>;     // questions whose function_call_output has not been sent yet
+  lastStatus?: CallStatus;
+  baseTemplate?: BaseTemplate;
+  responseActive: boolean;
+  wantResponse: boolean;
+  responseQueued: boolean;
+  fnCalls: { call_id: string; name: string; arguments: string; question?: OperatorQuestion }[];
+  assistantText: Map<string, string>;
+  dtmfBuf: string;
+  dtmfTimer?: NodeJS.Timeout;
+  lastDtmf?: { digit: string; at: number };
+  ending: boolean;
+  disclosed: boolean;
+  drainWaiters: (() => void)[];
+  ended: boolean;
+  endedWebhookSent?: boolean;
+  handoff?: { ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number; ownerGone?: boolean; connecting?: boolean };
+  protectedSpeech?: boolean;
+  muted?: boolean;              // monitored handoff: the agent hears everything, says nothing
+  aiDetached?: boolean;         // the voice AI left the call (handoff) but the call itself goes on
+}

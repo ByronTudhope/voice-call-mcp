@@ -1,0 +1,16 @@
+FROM node:24-alpine3.25 AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+FROM alpine:3.25
+RUN apk upgrade --no-cache && apk add --no-cache libstdc++ ca-certificates \
+    && addgroup -g 1000 node && adduser -D -u 1000 -G node node
+COPY --from=deps /usr/local/bin/node /usr/local/bin/node
+WORKDIR /app
+ENV NODE_ENV=production NODE_NO_WARNINGS=1
+COPY --from=deps /app ./
+COPY src ./src
+USER node
+EXPOSE 8790 9099 8091
+CMD ["node", "src/main.ts"]

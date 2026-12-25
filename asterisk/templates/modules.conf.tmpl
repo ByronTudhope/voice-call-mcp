@@ -1,0 +1,12 @@
+; With host networking every loaded channel driver listens on the host, so switch off the
+; image's unused ones that bind 0.0.0.0 (IAX2 4569, DUNDi 4520, UNISTIM 5000). Only PJSIP is used.
+[modules]
+autoload=yes
+noload = res_hep.so
+noload = res_hep_pjsip.so
+noload = res_hep_rtcp.so
+noload = app_voicemail_imap.so
+noload = app_voicemail_odbc.so
+noload = chan_iax2.so
+noload = pbx_dundi.so
+noload = chan_unistim.so

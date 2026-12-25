@@ -1,0 +1,115 @@
+; PJSIP config for the mcp-voice-calls bridge. Rendered by scripts/render-config.sh from .env.
+; Asterisk runs with host networking (no Docker NAT). Every transport binds to one address, never 0.0.0.0:
+;   127.0.0.1:5060         test phone 1003 (bridge/test), local only
+;   ${HOST_LAN_IP}:5060    LAN softphones and devices (1001, 1005)
+;   ${HOST_LAN_IP}:5070    gateway trunks (Android gateway, HT813 or another ATA)
+; Endpoints have no fixed transport=: replies follow the registered contact (rewrite_contact adds x-ast-txp),
+; and bind_rtp_to_media_address keeps each endpoint's RTP on its own address.
+
+[global]
+type=global
+user_agent=mcp-voice-calls
+endpoint_identifier_order=username,ip,anonymous
+
+[transport-lo-udp]
+type=transport
+protocol=udp
+bind=127.0.0.1:5060
+
+[transport-lan-udp]
+type=transport
+protocol=udp
+bind=${HOST_LAN_IP}:5060
+
+[transport-lan-tcp]
+type=transport
+protocol=tcp
+bind=${HOST_LAN_IP}:5060
+
+; Gateway trunks register here (LAN only, digest auth). Use TCP on the gateway if its INVITEs are large
+; enough to fragment over UDP.
+[transport-gw]
+type=transport
+protocol=udp
+bind=${HOST_LAN_IP}:5070
+
+[transport-gw-tcp]
+type=transport
+protocol=tcp
+bind=${HOST_LAN_IP}:5070
+
+; ---------------------------------------------------------------- shared endpoint settings
+[ep-common](!)
+type=endpoint
+disallow=all
+allow=ulaw,alaw
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+dtmf_mode=rfc4733
+bind_rtp_to_media_address=yes
+
+[aor-common](!)
+type=aor
+max_contacts=1
+remove_existing=yes
+qualify_frequency=20
+
+; ---------------------------------------------------------------- 1001 softphone (LAN)
+[1001](ep-common)
+context=from-internal
+auth=1001-auth
+aors=1001
+media_address=${HOST_LAN_IP}
+callerid="Softphone" <1001>
+
+[1001-auth]
+type=auth
+auth_type=userpass
+username=1001
+password=${SIP_1001_PASSWORD}
+
+[1001](aor-common)
+
+; ---------------------------------------------------------------- 1003 automated test phone (loopback)
+; Used only by bridge/test/*.ts so the tests never take over a real device's registration.
+[1003](ep-common)
+context=from-internal
+auth=1003-auth
+aors=1003
+media_address=127.0.0.1
+callerid="Test phone" <1003>
+
+[1003-auth]
+type=auth
+auth_type=userpass
+username=1003
+password=${SIP_1003_PASSWORD}
+
+[1003](aor-common)
+
+; ---------------------------------------------------------------- 1005 owner device (LAN; desk phone, smart display...)
+; Context from-owner: can also dial real-world numbers through the gateway (see [owner-dialout]).
+[1005](ep-common)
+context=from-owner
+auth=1005-auth
+aors=1005
+media_address=${HOST_LAN_IP}
+callerid="Extension 1005" <1005>
+
+[1005-auth]
+type=auth
+auth_type=userpass
+username=1005
+password=${SIP_1005_PASSWORD}
+
+[1005](aor-common)
+
+; 1002 (the AI agent) is not a SIP device. It is a dialplan extension that
+; hands the call to the Stasis app "grok-bridge" (see extensions.conf).
+; 1006 is the Siperb endpoint (pjsip_siperb.conf), present when SIPERB_ENABLED=true.
+
+#include pjsip_android_gw.conf
+#include pjsip_ht813_gw.conf
+#include pjsip_siperb.conf

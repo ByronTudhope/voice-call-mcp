@@ -1,0 +1,75 @@
+; Siperb (siperb.com) "Inbound Registration" connection: push notifications and CallKit for the Siperb phone
+; app, reachable as extension 1006. Only rendered with content when SIPERB_ENABLED=true.
+; Asterisk registers OUTBOUND to Siperb's SBC over TLS, so nothing connects in for signalling and the
+; registration comes back as soon as Asterisk restarts. In the Siperb app use Proxy mode with transcoding off:
+; media then flows directly between the phone and Asterisk (WebRTC: DTLS-SRTP, ICE, rtcp-mux).
+; The SBC certificate is issued for the hostname, so URIs always use SIPERB_HOST, never the IP.
+
+[transport-siperb-tls]
+type=transport
+protocol=tls
+bind=${HOST_LAN_IP}:5061
+method=tlsv1_2
+verify_server=yes
+ca_list_file=/etc/ssl/certs/ca-certificates.crt
+
+[siperb-reg]
+type=registration
+transport=transport-siperb-tls
+outbound_auth=siperb-auth
+server_uri=sip:${SIPERB_HOST}:5061
+client_uri=sip:${SIPERB_USERNAME}@${SIPERB_HOST}
+contact_user=${SIPERB_USERNAME}
+expiration=120
+retry_interval=30
+forbidden_retry_interval=300
+fatal_retry_interval=300
+max_retries=100000
+auth_rejection_permanent=no
+line=yes
+endpoint=siperb
+
+[siperb-auth]
+type=auth
+auth_type=userpass
+username=${SIPERB_USERNAME}
+password=${SIPERB_PASSWORD}
+
+[siperb]
+type=endpoint
+transport=transport-siperb-tls
+; Owner privileges: calls placed from the Siperb app can dial like the other owner extensions.
+context=from-owner
+; Siperb forwards the WebRTC client's INVITE as-is (transcoding off): DTLS-SRTP, ICE, rtcp-mux, AVPF.
+webrtc=yes
+dtls_auto_generate_cert=yes
+disallow=all
+allow=opus,ulaw
+outbound_auth=siperb-auth
+aors=siperb
+identify_by=ip
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+dtmf_mode=rfc4733
+rtp_keepalive=15
+media_address=${HOST_LAN_IP}
+bind_rtp_to_media_address=yes
+send_pai=yes
+trust_id_outbound=yes
+from_user=${SIPERB_USERNAME}
+from_domain=${SIPERB_HOST}
+callerid="Owner (Siperb)" <1006>
+
+[siperb]
+type=aor
+; Request URI must be user@hostname (Siperb: never INVITE their IP).
+contact=sip:${SIPERB_USERNAME}@${SIPERB_HOST}:5061;transport=tls
+qualify_frequency=60
+max_contacts=1
+
+[siperb]
+type=identify
+endpoint=siperb
+match=${SIPERB_SBC_IP}
