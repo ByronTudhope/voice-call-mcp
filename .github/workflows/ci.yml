@@ -1,13 +1,28 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, development]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
+  pr-target:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check the source of release PRs
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_BASE_REF" == main && ( "$HEAD_REPO" != "$GITHUB_REPOSITORY" || "$GITHUB_HEAD_REF" != development ) ]]; then
+            echo "::error::Target development for changes. Only this repository's development branch can promote to main."
+            exit 1
+          fi
+
   bridge:
     runs-on: ubuntu-latest
     defaults:
