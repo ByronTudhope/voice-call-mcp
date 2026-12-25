@@ -37,6 +37,15 @@ ENV_FILE=.env OUT_DIR=/tmp/ast-etc ./scripts/render-config.sh
 
 ## Pull requests
 
+Start a topic branch from `development` and open your PR against `development`.
+Resolve review conversations and wait for CI before merging. Maintainers promote
+changes by opening a PR from this repository's `development` branch into `main`
+and merging it with a merge commit. Publish Pages and tag releases from `main`.
+
+Dependabot checks npm, Docker and GitHub Actions weekly. Version updates and
+security fixes target `development`, the default branch. Prioritize security fixes
+and promote them to `main` promptly so they reach the release branch.
+
 - One change per PR, with a short description of what and why, and how you tested it.
 - Add or update a test in `bridge/test` when you change call logic.
 - Update the docs and `.env.example` when you add or change a setting, and add a line to `CHANGELOG.md` under
