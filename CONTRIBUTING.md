@@ -42,9 +42,11 @@ Resolve review conversations and wait for CI before merging. Maintainers promote
 changes by opening a PR from this repository's `development` branch into `main`
 and merging it with a merge commit. Publish Pages and tag releases from `main`.
 
-Dependabot checks npm, Docker and GitHub Actions weekly. Version updates and
-security fixes target `development`, the default branch. Prioritize security fixes
-and promote them to `main` promptly so they reach the release branch.
+Dependabot checks for routine updates on Mondays after a seven-day cooldown.
+Docker images and GitHub Actions each have their own group. Major npm upgrades
+are grouped separately from minor and patch updates. Security fixes can arrive
+individually without waiting for the weekly schedule or cooldown. All target
+`development`. Promote security fixes promptly to `main`.
 
 - One change per PR, with a short description of what and why, and how you tested it.
 - Add or update a test in `bridge/test` when you change call logic.
