@@ -17,12 +17,13 @@ Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
 - Preserve MCP authentication, call confirmation, dialling restrictions and per-call context isolation.
 - Never test against live lines, production PBXs or real webhooks.
 
-## Verification
+## Pull requests
 
 - For bridge changes, run `npm ci && npm run typecheck && npm test` in `bridge/`
   with the Node version from the [CI `bridge` job](.github/workflows/ci.yml).
 - Test call logic changes in `bridge/test/`. Run the [mock suite](CONTRIBUTING.md#development)
   against the [production image](bridge/Dockerfile).
-- Render changed templates and load them in a disposable Asterisk instance.
+- Render and load changed templates in a disposable Asterisk instance.
   For `site/`, follow the [preview steps](CONTRIBUTING.md#landing-page).
-- Describe the change, rationale and tests. Resolve reviews and wait for CI before merging.
+- Submit a PR with the change, rationale and test results.
+- Merge only if you have permission, CI passes and all review threads are resolved.

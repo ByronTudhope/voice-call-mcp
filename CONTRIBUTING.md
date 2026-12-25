@@ -49,8 +49,9 @@ ENV_FILE=.env OUT_DIR=/tmp/ast-etc ./scripts/render-config.sh
 ## Pull requests
 
 Start a topic branch from `development` and open your PR against `development`.
-Resolve review conversations and wait for CI before merging. Maintainers promote
-changes by opening a PR from this repository's `development` branch into `main`
+Merge only if you have permission, CI passes and all review threads are resolved.
+
+Maintainers promote changes by opening a PR from this repository's `development` branch into `main`
 and merging it with a merge commit. Publish Pages and tag releases from `main`.
 
 Dependabot checks for routine updates on Mondays after a seven-day cooldown.
