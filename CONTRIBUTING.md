@@ -4,13 +4,15 @@ Thanks for helping. Bug reports, docs fixes and small focused pull requests are 
 
 ## Before you start
 
-- For anything larger than a bug fix, [open an issue](https://github.com/ByronTudhope/voice-call-mcp/issues/new/choose) first so we can agree on the approach.
+- You can start work and submit a PR without opening an issue. If you’d like early feedback,
+  [open an issue](https://github.com/ByronTudhope/voice-call-mcp/issues/new/choose) to discuss your idea.
 - Never include real phone numbers, transcripts, `.env` contents, API keys or tokens in issues, PRs, logs or tests.
   Use documentation numbers such as `+447700900123` or `+14155550123`.
 
 ## Development
 
-Use Node 24 for the offline checks. Full-stack tests use the Node version in the [bridge Dockerfile](bridge/Dockerfile).
+For offline checks, use the Node version in the [CI `bridge` job](.github/workflows/ci.yml).
+The isolated call suite uses the production Node version in the [bridge Dockerfile](bridge/Dockerfile).
 
 ```bash
 cd bridge
