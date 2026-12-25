@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 root=$(cd "$(dirname "$0")/.." && pwd)
 image=${1:?Pass the local bridge image to test}
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/voice-ci.XXXXXXXX")
 pbx= mock= bridge=
 cleanup() {
   local result=$? id
@@ -22,20 +22,22 @@ trap cleanup EXIT
 
 # Only seed a disposable installation from shipped templates. Never load a local .env.
 cd "$work"
+unset ENV_FILE OUT_DIR COMPOSE_FILE COMPOSE_ENV_FILES
 mkdir scripts prompts asterisk
 cp "$root"/scripts/{init-env,render-config}.sh scripts/
 cp "$root"/prompts/{base,operator-rules}.md prompts/
 cp -R "$root/asterisk/templates" asterisk/
 cp "$root"/{.env.example,docker-compose.yml} .
 ./scripts/init-env.sh
-sed -i -e 's/^HOST_LAN_IP=.*/HOST_LAN_IP=127.0.0.2/' \
-       -e 's/^E2E_ISOLATED=.*/E2E_ISOLATED=true/' .env
+perl -pi -e 's/^HOST_LAN_IP=.*/HOST_LAN_IP=127.0.0.2/; s/^E2E_ISOLATED=.*/E2E_ISOLATED=true/' .env
 for setting in GROK_MODE=mock ENABLE_REAL_WORLD_DIALLING=false ANDROID_GW_ENABLED=false \
                HT813_GW_ENABLED=false SIPERB_ENABLED=false XAI_API_KEY= CALL_WEBHOOK_URL=; do
   grep -Fxq "$setting" .env || { echo "Unsafe test configuration: ${setting%%=*}" >&2; exit 1; }
 done
 ./scripts/render-config.sh
-docker compose --profile mock config --format json |
+# Loopback SIP needs no WebRTC candidates. An offline PBX cannot reach the public STUN server.
+perl -pi -e 's/^icesupport=.*/icesupport=no/; s/^stunaddr=.*//' asterisk/etc/rtp.conf
+docker compose -f docker-compose.yml --env-file .env --profile mock config --format json |
   jq -r '.services.bridge.environment | to_entries[] | "\(.key)=\(.value)"' > bridge.env
 
 # All four containers share one loopback interface with no route to the internet.
@@ -63,7 +65,8 @@ docker exec "$bridge" node --input-type=module -e '
 '
 
 # Mount only tests, never the checkout's source or node_modules over the built image.
-docker run --rm "${shared[@]}" -v "$root/bridge/test:/app/test:ro" -v "$work/.env:/.env:ro" "$image" sh -ec '
+docker run --rm "${shared[@]}" -v "$root/bridge/test:/app/test:ro" \
+  --mount "type=bind,src=$work/.env,dst=/.env,readonly" "$image" sh -ec '
   node --version
   node test/sip-ua.ts register
   node test/sip-ua.ts echo

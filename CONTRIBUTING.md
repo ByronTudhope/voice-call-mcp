@@ -10,7 +10,7 @@ Thanks for helping. Bug reports, docs fixes and small focused pull requests are 
 
 ## Development
 
-Requirements: Node 24 (the bridge runs TypeScript directly with type stripping), Docker for full-stack tests.
+Use Node 24 for the offline checks. Full-stack tests use the Node version in the [bridge Dockerfile](bridge/Dockerfile).
 
 ```bash
 cd bridge

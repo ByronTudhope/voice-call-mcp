@@ -32,7 +32,7 @@ flowchart TB
 - **Asterisk** handles SIP devices and trunks, the dialplan, hold music and call bridging. The bridge controls calls
   through **ARI** (Stasis app `grok-bridge`). Audio for the AI leg goes over **chan_websocket**: Asterisk connects to
   the bridge's media websocket (`websocket_client.conf`, client `media_bridge`).
-- **The bridge** (`bridge/src`, TypeScript run directly by Node 24):
+- **The bridge** (`bridge/src`, TypeScript run directly by the [Node runtime in the image](../bridge/Dockerfile)):
   - `calls.ts` coordinates the call lifecycle, voice session and MCP operations. `call-types.ts` defines shared records and runtime state.
   - `screening.ts` routes unknown landline callers and groups repeated missed calls.
   - `handoff.ts` manages hold, owner briefing, transfer and monitoring.
