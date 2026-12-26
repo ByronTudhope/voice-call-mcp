@@ -3,7 +3,7 @@
 import argparse
 from contextlib import closing
 import datetime as dt
-from http.client import HTTPException, HTTPSConnection
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -17,6 +17,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "ByronTudhope/voice-call-mcp"
@@ -63,17 +64,19 @@ class Version:
     commit: str
 
 
+class RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise UpdateError("GitHub redirected the request. Check the repository address.")
+
+
 def github(path):
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "voice-call-mcp-updater"}
     if token := os.environ.get("GH_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
     try:
-        with closing(HTTPSConnection("api.github.com", timeout=20)) as connection:
-            connection.request("GET", f"/repos/{REPO}/{path}", headers=headers)
-            with connection.getresponse() as response:
-                if response.status != 200:
-                    raise UpdateError(f"GitHub returned HTTP {response.status} while checking the target.")
-                return json.load(response)
+        request = Request(f"https://api.github.com/repos/{REPO}/{path}", headers=headers)
+        with build_opener(RejectRedirects).open(request, timeout=20) as response:
+            return json.load(response)
     except (OSError, HTTPException, ValueError) as error:
         raise UpdateError(f"GitHub could not verify the target ({type(error).__name__}).") from None
 
