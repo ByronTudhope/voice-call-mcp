@@ -79,7 +79,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8790/mcp
 - Register a [test softphone](devices.md#softphones) as 1001 with the **Linux** SIP credentials.
   Call 600 for echo, then 1002. Wait for the mock greeting tone, send a 400 Hz tone for one second and
   listen for its echo. Hang up and check `./scripts/ast.sh "core show channels count"` on Linux for zero active channels.
-- Check that the synthetic record appears in `data/calls/`. Run `desktop down` then `desktop up -d`.
+- Check that `list_calls` returns the synthetic call. Run `desktop down` then `desktop up -d`.
   Verify the record and local prompts persist and repeat the call. Use the same restart after changing settings.
   Keep Docker and the desktop awake while accepting calls.
 

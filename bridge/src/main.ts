@@ -3,7 +3,8 @@ import { Ari } from './ari.ts';
 import { startMediaServer } from './media.ts';
 import { CallManager } from './calls.ts';
 import { startMcp } from './mcp.ts';
-import { ensureDirs } from './store.ts';
+import { database } from './store.ts';
+import { recoverCallbacks } from './callbacks.ts';
 
 function fatal(msg: string, code = 78): never {
   console.error(`\n[mcp-voice-calls-bridge] ${msg}\n`);
@@ -18,7 +19,7 @@ if (!config.ariPassword) fatal('ARI_PASSWORD is not set. Run ./scripts/init-env.
 if (!config.mcpToken || config.mcpToken.length < 32) fatal('MCP_TOKEN is missing or too short. Run ./scripts/init-env.sh.');
 if (!config.mediaPassword) fatal('MEDIA_WS_PASSWORD is not set. Run ./scripts/init-env.sh.');
 
-ensureDirs();
+try { database(); recoverCallbacks(); } catch (e: any) { fatal(e.message); }
 log('main', `starting mcp-voice-calls bridge: voice=${config.mode === 'live' ? 'LIVE xAI' : 'MOCK'} model=${config.model} allowlist=${config.allowedExtensions.join(',')}`);
 const ari = new Ari(config.ariUrl, config.ariUser, config.ariPassword, config.ariApp);
 const calls = new CallManager(ari);

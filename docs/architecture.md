@@ -12,7 +12,7 @@ flowchart TB
     AST[Your Asterisk<br/>PJSIP, dialplan, ARI 127.0.0.1:8088]
     BR[Voice Call MCP<br/>media WS 127.0.0.1:9099<br/>MCP 127.0.0.1:8790]
     MOCK[mock-grok 127.0.0.1:8091<br/>optional]
-    FS[(data/ calls, transcripts<br/>prompts/ base, rules, callers)]
+    FS[(data/voice.sqlite<br/>editable prompts and callers)]
   end
   SP <--> AST
   SB <-->|outbound TLS registration<br/>media direct| AST
@@ -91,8 +91,9 @@ after transcription.
 Two paths, both off by default:
 
 - **Bridge (`make_call`)**: needs `confirm=true`, a full `+E.164` number, `ANDROID_GW_ENABLED=true` and
-  `ENABLE_REAL_WORLD_DIALLING=true`. `DENIED_PREFIXES` are refused. The bridge originates
-  `PJSIP/<number>@<ANDROID_GW_ENDPOINT>` in the `GW_DIAL_FORMAT` form.
+  `ENABLE_REAL_WORLD_DIALLING=true`. The bridge checks `DENIED_PREFIXES` and the
+  [MCP gateway policy](configuration.md#mcp-gateway-policy) before formatting the number for the chosen endpoint.
+  [Automatic mode](configuration.md#automatic-gateway-selection) checks availability and compares rates first.
 - **Owner devices** in `[from-owner]` (1005, Siperb 1006) dial out through `[owner-dialout]` under the same switches
   and prefix rules.
 
@@ -102,12 +103,12 @@ Two paths, both off by default:
 
 | Path | Contents |
 |---|---|
-| `data/calls/<id>.json` | Call record: status, timings, outcome, cost, handoff state |
-| `data/calls/<id>.transcript.jsonl`, `.transcript.md` | Transcript |
-| `data/questions.json` | Up to 200 recent operator questions and answers |
-| `data/default-context.json`, `data/inbound-context.json` | Standing profile and instructions, inbound context |
+| `data/voice.sqlite` | Settings, private documents, calls with ordered transcripts, Markdown and operator questions |
 | `data/prompts/` | Editable base prompt and operator rules |
 | `prompts/trusted-callers.json` | Local caller list |
 | `asterisk/etc/` | Rendered Asterisk config (contains secrets) |
 
-All of these are git-ignored. Transcripts contain real conversations; there is no automatic clean-up yet.
+All of these are git-ignored. Transcripts contain real conversations and have no automatic expiry.
+The [store](../bridge/src/store.ts) uses Node's built-in SQLite and an ordered migration list.
+Append migrations for new schemas. Each runs under a write transaction and advances `user_version`.
+A newer or unrelated database blocks startup. See [upgrade and recovery](setup.md#sqlite-upgrade-and-recovery).

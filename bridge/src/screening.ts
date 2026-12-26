@@ -1,12 +1,10 @@
 import crypto from 'node:crypto';
-import path from 'node:path';
 import type { Ari } from './ari.ts';
 import type { CallStore } from './call-store.ts';
 import type { CallRecord } from './call-types.ts';
 import { config, log } from './config.ts';
 import { maskNumber, lookupCaller, normalizeNumber } from './callers.ts';
 import { fireMissedCallWebhook, formatOwnerTime, type MissedCallScreenedPayload } from './operator.ts';
-import { callsDir, writeJson, ensureDirs } from './store.ts';
 
 type Gateway = MissedCallScreenedPayload['source'];
 
@@ -14,7 +12,7 @@ type Gateway = MissedCallScreenedPayload['source'];
  *  (extension-style IDs like "1001" never count on a trunk, withheld numbers never do). */
 export function trunkCallerAllowed(from: string): boolean {
   const c = lookupCaller(from, true);
-  return c.known && normalizeNumber(from).startsWith('+');
+  return c.trusted === true && normalizeNumber(from).startsWith('+');
 }
 
 export class Screening {
@@ -33,8 +31,8 @@ export class Screening {
    *  [screened-ring] dial that extension. Otherwise reject with 486, never answering.
    *  The missed_call_screened webhook is fired only when the extension does not answer (see onScreenedMissed)
    *  or immediately in the 486 path. */
-  async rejectScreenedCall(ch: any, from: string, source: Gateway): Promise<void> {
-    const dest = config.screenedRingExtension;
+  async rejectScreenedCall(ch: any, from: string, source: Gateway, alreadyRang = false): Promise<void> {
+    const dest = alreadyRang ? '' : config.screenedRingExtension;
     if (dest) {
       log('calls', `${source} call from ${maskNumber(from) || 'withheld number'} screened: ringing extension ${dest}, not answering`);
       try {
@@ -73,7 +71,6 @@ export class Screening {
 
   /** Persist a rejected inbound record (masked number only) and maybe fire the missed-call webhook (full number). */
   recordScreenedCall(from: string, destination = config.callerIdNum, source: Gateway = 'landline'): { rec: CallRecord; debounced: boolean } {
-    ensureDirs();
     const now = Date.now();
     const normalized = normalizeNumber(from);
     const caller = /^\+[1-9]\d{6,14}$/.test(normalized) ? normalized : 'withheld number';
@@ -87,7 +84,7 @@ export class Screening {
       if (rec) {
         rec.screenedCount = prev.count;
         rec.endedAt = new Date().toISOString();
-        try { writeJson(path.join(callsDir(), `${rec.id}.json`), rec); } catch (e: any) { log('store', e.message); }
+        this.records.persist(rec);
         log('calls', `screened call ${rec.id} count=${prev.count} (debounced, no extra webhook)`);
         return { rec, debounced: true };
       }
@@ -105,7 +102,7 @@ export class Screening {
       transcript: [{ t: createdAt, role: 'event', text: `Screened inbound ${source} call from ${display}: rejected, not answered` }],
       aiSeconds: 0, textItems: 0, bargeIns: 0, estimatedCostUsd: 0,
     };
-    try { writeJson(path.join(callsDir(), `${id}.json`), rec); } catch (e: any) { log('store', e.message); }
+    this.records.persist(rec);
     this.screenedDebounce.set(key, { callId: id, firstAt: now, count: 1 });
     fireMissedCallWebhook({
       type: 'missed_call_screened', source, call_id: id, direction: 'inbound', status: 'rejected',

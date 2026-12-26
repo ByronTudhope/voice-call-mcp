@@ -1,6 +1,6 @@
 // Operator-facing extras: the editable operator rules and the optional call-start / missed-call / handoff / call-ended webhooks.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import { editable } from './store.ts';
 import { config, log } from './config.ts';
 
 export const DEFAULT_OPERATOR_RULES = 'Be brief: answer in as few words as possible.';
@@ -8,7 +8,7 @@ export const DEFAULT_OPERATOR_RULES = 'Be brief: answer in as few words as possi
 /** Read fresh on every call (no caching) so edits apply immediately. Falls back to the built-in line. */
 export function readOperatorRules(): string {
   try {
-    const t = fs.readFileSync(config.operatorRulesFile, 'utf8').trim();
+    const t = editable('rules')?.text.trim();
     if (t) return t;
     log('operator', `WARNING: ${config.operatorRulesFile} is empty; using built-in rule`);
   } catch (e: any) {
@@ -21,7 +21,7 @@ export interface CallContextPayload {
   call_id: string; direction: 'inbound' | 'outbound';
   caller: string | null;   // inbound: number/extension of the caller
   callee: string | null;   // outbound: who is being dialled
-  caller_known: boolean | null; caller_name: string | null; caller_is_owner: boolean | null; // null for outbound calls
+  caller_known: boolean | null; caller_trusted?: boolean | null; caller_name: string | null; caller_is_owner: boolean | null; // null for outbound calls
   objective: string; instructions: string; context_pack: string; started_at: string;
 }
 
@@ -48,6 +48,7 @@ export interface HandoffUnansweredPayload {
   remote_name: string | null;
   objective: string;
   handoff_mode: string;    // warm | cold | monitored
+  callback_task_id?: string;
   reason: string;          // why the handoff failed: no_answer, busy, unavailable, owner_hung_up, ...
   message: { from: string; message: string; callback_number: string | null } | null; // null = no message taken
   summary: string | null;  // the agent's end_call summary, when the call has ended

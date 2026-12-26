@@ -6,19 +6,32 @@ The voice agent can transfer a call to your phone mid-call. It is off by default
 
 | Mode | What happens |
 |---|---|
-| `off` | No handoff. The agent isn't given the handoff tools |
+| `off` | The voice agent has no handoff tools |
 | `warm` | The other party is put on hold, your phone rings, the agent briefs you in a sentence or two, then connects you and leaves |
 | `cold` | As warm, but you're connected as soon as you answer, with no brief |
 | `monitored` | As warm, but the agent stays on the line, muted, and keeps transcribing until the monitoring limit or hangup, whichever comes first |
 
 Set the mode per call with `make_call`'s `handoff` argument. Without it, outbound calls use `HANDOFF_DEFAULT_MODE`
-and inbound calls use `HANDOFF_INBOUND_MODE` (both default to `off`). Handoff is never offered when the other party is
-the owner.
+and inbound calls use `HANDOFF_INBOUND_MODE` (both default to `off`). Handoffs are available on calls with third parties.
+
+## Handoff permissions
+
+Set `HANDOFF_ALLOWED_MODES` in `.env` to control which modes the Call Operator may request. Leave it unset to allow
+all three modes, or use a comma-separated list such as `warm,monitored`. An explicit mode outside the list is refused.
+If you omit `make_call`'s mode and its default is outside the list, the call goes ahead with handoff mode `off`.
+If you omit `handoff_call`'s mode, the call's existing mode must be on the list. The voice agent can still use the
+configured inbound mode, and the owner can still use the takeover key, when the list includes at least one mode.
+
+Set `HANDOFF_ALLOWED_MODES=off` or give it an empty value to disable transfers from the Call Operator, voice agent
+and takeover key. Live listen can still join on mute. Inbound routing before the agent answers, such as ringing the
+owner before voicemail, still works.
+
+Run `docker compose up -d bridge` to apply the setting.
 
 ## Live listen
 
 Set `LIVE_LISTEN_ENABLED=true` to ring `HANDOFF_TARGET` when the voice agent starts an incoming or outgoing call.
-Choose a private extension that only you answer. Anyone who answers can listen and take over.
+Choose a private extension that only you answer. Anyone who answers can listen, and can take over when transfers are enabled.
 Check the consent rules in your jurisdiction before using this feature.
 
 - Pick up to hear both sides. Your microphone and keypad stay private. Hang up or let the phone ring out
@@ -28,13 +41,32 @@ Check the consent rules in your jurisdiction before using this feature.
 - When the agent or operator starts a transfer, it uses the same phone, even if it’s still ringing.
   Warm and monitored transfers still give you a private briefing. Cold transfers put you straight through.
 
-Live listen is off by default. You can use the key even when the agent’s handoff tools are off.
+Live listen is off by default. The key works with a per-call mode of `off` as long as transfers are enabled.
 Calls to the target extension and calls marked as being with the owner skip the extra ring.
 
 ## Triggers
 
 - **The agent decides**: when you genuinely need to speak to the other party, it calls `handoff_to_owner` with a brief.
-- **The operator decides**: the MCP tool `handoff_call(call_id, mode?, brief?)` starts a transfer on an answered call. If the call mode is `off`, supply an explicit `warm`, `cold` or `monitored` mode. Calls with the owner remain ineligible.
+- **The operator decides**: the MCP tool `handoff_call(call_id, mode?, brief?)` starts a transfer on an answered call. If the call mode is `off`, supply an explicitly allowed transfer mode. Calls with the owner remain ineligible.
+
+## Ring on a likely human answer
+
+Set `make_call.handoff_on_human` to `warm` for a private brief or `cold` to connect directly.
+The selected mode must be [allowed](#handoff-permissions). The bridge validates it before dialling.
+The call's usual agent-initiated `handoff` mode is a separate setting.
+
+The bridge listens silently for up to 60 seconds after SIP answer. It can select an announced operator or
+customer-service option from an English keypad menu, up to three selections, and waits through queue
+announcements. The owner phone rings once a person seems likely. During this phase live listen and the
+opening greeting stay off. If a recording becomes clear while the owner phone is ringing, the bridge
+cancels the ring. An opted-in [outbound voicemail](configuration.md#outbound-voicemail) can still leave a
+message after a recording cue.
+
+Once the owner answers, a warm handoff puts the caller on hold for the private brief. A cold handoff
+connects them directly. If the owner does not answer, the voice agent asks for a callback and collects
+a short message. With a callback task and an approved return number, it asks the other party to call
+that number. The existing `handoff_unanswered` event carries the message and linked task ID when
+available. The agent attempts the owner ring once per call.
 
 ## What happens
 

@@ -1,8 +1,7 @@
+import { testDataDir } from './test-data.ts';
 // stdio MCP wrapper: real bridge MCP server (fake ARI) on a free port <- src/stdio.ts child process <- MCP stdio client.
 // Run: node test/stdio-check.ts
 import net from 'node:net';
-import os from 'node:os';
-import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
@@ -13,13 +12,13 @@ const freePort = () => new Promise<number>((res) => { const s = net.createServer
 const port = await freePort();
 const TOKEN = 'stdio-test-token-0123456789abcdef0123456789';
 Object.assign(process.env, {
-  MCP_LISTEN_PORT: String(port), MCP_LISTEN_HOST: '127.0.0.1', MCP_TOKEN: TOKEN, DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'stdio-')),
+  MCP_LISTEN_PORT: String(port), MCP_LISTEN_HOST: '127.0.0.1', MCP_TOKEN: TOKEN, DATA_DIR: testDataDir(),
   ALLOWED_EXTENSIONS: '1001', PROMPT_FILE: '/nonexistent', OPERATOR_RULES_FILE: '/nonexistent',
 });
 delete process.env.CALL_WEBHOOK_URL;
 const { CallManager } = await import('../src/calls.ts');
 const { startMcp } = await import('../src/mcp.ts');
-(await import('../src/store.ts')).ensureDirs();
+
 class FakeAri extends EventEmitter { connected = true; async endpoint() { return { state: 'online' }; } async req() { return {}; } }
 const ari = new FakeAri();
 const calls = new CallManager(ari as any);
@@ -40,7 +39,7 @@ const cleanEnv = (extra: Record<string, string>) => {
   const client = new Client({ name: 'stdio-test', version: '0' });
   await client.connect(t);
   const names = (await client.listTools()).tools.map((x) => x.name);
-  ok(['make_call', 'get_system_status', 'send_dtmf', 'hang_up', 'wait_for_call_event'].every((n) => names.includes(n)), 'tools/list returns the bridge tools', names.length);
+  ok(['make_call', 'list_callbacks', 'close_callback', 'get_system_status', 'send_dtmf', 'hang_up', 'wait_for_call_event'].every((n) => names.includes(n)), 'tools/list returns the bridge tools', names.length);
   const direct = (await client.callTool({ name: 'get_system_status', arguments: {} })) as any;
   const sys = JSON.parse(direct.content[0].text);
   ok(!direct.isError && sys.ari_connected === true && sys.active_calls === 0, 'tools/call get_system_status is forwarded and parsed', { ari: sys.ari_connected });

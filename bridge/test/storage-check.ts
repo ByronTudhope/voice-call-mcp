@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { Ari } from '../src/ari.ts';
+import { testDataDir } from './test-data.ts';
+
+const dir = testDataDir();
+const file = (name: string) => path.join(dir, name);
+const write = (name: string, content: string) => fs.writeFileSync(file(name), content);
+Object.assign(process.env, {
+  DATA_DIR: dir, PROMPT_FILE: file('base.md'), OPERATOR_RULES_FILE: file('rules.md'), TRUSTED_CALLERS_FILE: file('trusted.json'),
+  OWNER_NAME: 'Señor Prueba', CALL_WEBHOOK_URL: '', GROK_MODE: 'mock', ENABLE_REAL_WORLD_DIALLING: 'false',
+  XAI_API_KEY: 'excluded-secret', MCP_TOKEN: 'excluded-secret', CALL_WEBHOOK_SECRET: 'excluded-secret',
+});
+const { database, migrate, closeStore, transaction, saveSetting } = await import('../src/store.ts');
+const { CallManager } = await import('../src/calls.ts');
+const { lookupCaller } = await import('../src/callers.ts');
+const { config } = await import('../src/config.ts');
+const { readOperatorRules } = await import('../src/operator.ts');
+const manager = () => new CallManager(new EventEmitter() as Ari);
+
+const fresh = new DatabaseSync(':memory:');
+fresh.exec('PRAGMA max_page_count=2');
+assert.throws(() => migrate(fresh), { errcode: 13 }); // SQLITE_FULL
+assert.equal(fresh.prepare('PRAGMA user_version').get()?.user_version, 0);
+assert.equal(fresh.prepare('SELECT 1 FROM sqlite_schema').get(), undefined);
+fresh.exec('PRAGMA max_page_count=100');
+migrate(fresh);
+assert.equal(fresh.prepare('SELECT COUNT(*) AS n FROM calls').get()?.n, 0);
+fresh.close();
+
+const id = 'call_20260616120000_abcdef';
+const createdAt = '2026-06-16T12:00:00.000Z';
+const entries = [
+  { t: createdAt, role: 'caller', text: '你好' },
+  { t: createdAt, role: 'caller', text: '你好' },
+  { t: '2026-06-16T12:00:01.000Z', role: 'assistant', text: 'D’accord' },
+  { t: '2026-06-16T12:00:02.000Z', role: 'event', text: 'done' },
+];
+const prompt = 'Personnalité privée pour {{OWNER}}.\n';
+const markdown = '# ' + id + '\n\n## Transcript\n\n' + entries.map(e =>
+  '- `' + e.t.slice(11, 19) + '` **' + e.role + '**: ' + e.text).join('\n') + '\n';
+const stem = 'calls/' + id;
+fs.mkdirSync(file('calls'));
+write('base.md', prompt);
+write('rules.md', 'Réponds brièvement.\n');
+write('trusted.json', JSON.stringify({ callers: [{ number: '1001', name: 'Łucja', is_owner: true }] }));
+write('default-context.json', JSON.stringify({ profile: 'Privé', instructions: 'Résumé' }));
+write('inbound-context.json', JSON.stringify({ context: '受信', instructions: 'Bonjour' }));
+write(stem + '.json', JSON.stringify({
+  id, createdAt, status: 'completed', direction: 'outbound', calleeIsOwner: true, transcript: entries.slice(0, 3),
+}));
+write(stem + '.transcript.md', markdown);
+const log = [entries[0], entries[1], entries[3]].map(e => JSON.stringify(e)).join('\n');
+write(stem + '.transcript.jsonl', log + '\n{"unfinished":');
+const q = { id: 'q_example', callId: id, status: 'answered', askedAt: createdAt, question: 'Test?', answer: 'Oui' };
+write('questions.json', JSON.stringify([q, { ...q, id: 'q_else', callId: 'missing', status: 'pending' }]));
+
+const dbFile = file('voice.sqlite');
+const report = file('migration-error.txt');
+assert.throws(database, /migration-error/);
+assert.match(fs.readFileSync(report, 'utf8'), /jsonl line 4/);
+assert.equal(fs.statSync(report).mode & 0o777, 0o600);
+const failed = new DatabaseSync(dbFile);
+assert.equal(failed.prepare('PRAGMA user_version').get()?.user_version, 0);
+assert.equal(failed.prepare('SELECT 1 FROM sqlite_schema').get(), undefined);
+failed.close();
+write(stem + '.transcript.jsonl', log);
+write(stem + '.transcript.md', markdown.replace('done', 'inconsistent'));
+assert.throws(database, /migration-error/);
+assert.match(fs.readFileSync(report, 'utf8'), /Markdown/);
+write(stem + '.transcript.md', markdown);
+const db = database();
+assert.ok(!fs.existsSync(report));
+assert.equal(fs.statSync(dbFile).mode & 0o777, 0o600);
+assert.equal(db.prepare('SELECT markdown FROM calls WHERE id = ?').get(id)?.markdown, markdown);
+assert.equal(db.prepare('SELECT count(*) AS n FROM documents').get()?.n, 5);
+assert.equal(db.prepare("SELECT key FROM settings WHERE value = 'excluded-secret'").get(), undefined);
+assert.throws(() => saveSetting('ENABLE_REAL_WORLD_DIALLING', 'true'));
+assert.throws(() => saveSetting('XAI_API_KEY', 'secret'));
+const calls = manager();
+assert.equal(calls.getBasePrompt().text, prompt);
+assert.equal(readOperatorRules(), 'Réponds brièvement.');
+assert.equal(lookupCaller('1001').isOwner, true);
+assert.deepEqual(calls.get(id)?.transcript, entries);
+assert.equal(calls.get(id)?.calleeIsOwner, true);
+assert.deepEqual(calls.questions.get(q.id), q);
+assert.equal(calls.questions.get('q_else')?.status, 'expired');
+assert.equal(calls.pendingQuestions().length, 0);
+assert.equal(calls.defaults.profile, 'Privé');
+assert.equal(calls.inbound.context, '受信');
+assert.throws(() => transaction(db => { db.exec('DELETE FROM calls'); throw new Error('cancel'); }), /cancel/);
+assert.equal(calls.list().length, 1);
+const updated = 'New custom prompt that must survive.';
+calls.setBasePrompt(updated);
+calls.setDefaultContext({ profile: 'edited' });
+calls.setInboundContext({ context: 'changed' });
+assert.equal(fs.readFileSync(file('base.md'), 'utf8'), prompt);
+assert.equal(fs.readFileSync(file(stem + '.transcript.jsonl'), 'utf8'), log);
+saveSetting('AGENT_NAME', 'Stored');
+closeStore();
+
+const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  import { DatabaseSync } from 'node:sqlite';
+  const db = new DatabaseSync(process.argv[1]);
+  db.exec('BEGIN IMMEDIATE; DELETE FROM calls; DELETE FROM documents');
+  process.exit(23);
+`, dbFile]);
+assert.equal(child.status, 23);
+delete process.env.OWNER_NAME;
+process.env.AGENT_NAME = 'Environment';
+write('base.md', 'Old file edited after MCP update');
+write('questions.json', '[]');
+const restart = manager();
+assert.equal(restart.getBasePrompt().text, updated);
+assert.equal(restart.getBasePrompt().source, 'sqlite');
+assert.equal(config.ownerName, 'Señor Prueba');
+assert.equal(config.agentName, 'Environment');
+assert.equal(restart.defaults.profile, 'edited');
+assert.equal(restart.inbound.context, 'changed');
+assert.equal(restart.questions.size, 2);
+assert.equal(restart.list().length, 1);
+assert.deepEqual(restart.get(id)?.transcript, entries);
+closeStore();
+delete process.env.AGENT_NAME;
+database();
+assert.equal(config.agentName, 'Stored');
+database().exec('PRAGMA user_version = 999');
+closeStore();
+assert.throws(database, /migration-error/);
+const newer = new DatabaseSync(dbFile, { readOnly: true });
+assert.equal(newer.prepare('PRAGMA user_version').get()?.user_version, 999);
+assert.equal(newer.prepare('SELECT count(*) AS n FROM calls').get()?.n, 1);
+newer.close();
+console.log('PASS SQLite migration, recovery, history, settings and prompt precedence');

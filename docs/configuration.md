@@ -1,8 +1,15 @@
 # Configuration
 
-All settings live in `.env` (created by `./scripts/init-env.sh` from `.env.example`). The bridge reads them at start
-(`docker compose up -d bridge` after a change). Values used in Asterisk templates need `./scripts/render-config.sh`
-and an Asterisk reload as well; they are marked **render**.
+Create `.env` with `./scripts/init-env.sh`. The first bridge start imports the preferences in
+[`settingKeys`](../bridge/src/config.ts), including voice, names, greetings, timeouts and costs.
+At startup an explicit environment value (even empty) wins over SQLite, followed by built-in defaults.
+An override leaves the original database value intact. Removing the override restores that value.
+Recreate the bridge after editing `.env` with `docker compose up -d bridge`.
+
+Secrets, endpoints, service paths, mode, dialling permissions, screening and opt-ins such as live listen
+and transcript webhooks stay in the environment. Asterisk reads its installed configuration independently.
+For **render** settings, run `./scripts/render-config.sh`, install the rendered files and reload Asterisk.
+See [SQLite upgrade and recovery](setup.md#sqlite-upgrade-and-recovery).
 
 Use one `KEY=value` per line. For rendered settings use literal values without interpolation,
 inline comments or escapes. Matching outer single or double quotes are stripped. Use the generated
@@ -41,7 +48,10 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `MOCK_GROK_URL` | `ws://127.0.0.1:8091/v1/realtime` | The mock-grok container (`--profile mock`) |
 | `GROK_MODEL` | `grok-voice-latest` | |
 | `GROK_VOICE` | `eve` | |
-| `GROK_LANGUAGE_HINT` | `en` | |
+| `GROK_LANGUAGE_HINT` | `en` | Transcription hint |
+| `INBOUND_VOICE_LANGUAGE` / `OUTBOUND_VOICE_LANGUAGE` | `en` | Preferred spoken language for each direction, e.g. `es` or `pt-BR` |
+| `VOICE_LANGUAGE_POLICY` | `all` | `all`, `allowlist` or `blocklist` |
+| `VOICE_LANGUAGES` | (empty) | Comma-separated language codes. Each entry covers every regional variant. Both defaults must be permitted |
 | `GROK_TOOL_FORMAT` | `flat` | `flat` or `nested` function-tool JSON shape |
 | `OUTBOUND_GREET_WAIT_MS` | `2500` | How long the agent waits for the other side to speak first on outbound calls |
 | `BARGE_IN_SEND_CANCEL` | `false` | Send `response.cancel` when the caller talks over the agent |
@@ -54,7 +64,7 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `AGENT_NAME` | `Ava` | The voice agent's name |
 | `OWNER_TIMEZONE` | `UTC` | IANA zone for times in prompts and webhooks |
 | `HOME_COUNTRY_CODE` | (empty) | Digits only. Normalises national numbers (`0...`) for caller matching and PSTN dialling |
-| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules, re-read at the start of every agent conversation |
+| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules until replaced via MCP |
 | `OPERATOR_RULES_FILE` | `/data/prompts/operator-rules.md` | Sent with every operator question |
 | `TRUSTED_CALLERS_FILE` | `/prompts/trusted-callers.json` | Re-read on every inbound call |
 
@@ -73,6 +83,65 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `DISCLOSURE_GREETING` | `off` | `on` speaks `DISCLOSURE_TEXT` (outbound) or `INBOUND_DISCLOSURE_TEXT` (inbound) first |
 | `DISCLOSURE_TEXT`, `INBOUND_DISCLOSURE_TEXT` | generic AI notice | |
 | `COST_PER_MINUTE_USD` / `COST_PER_TEXT_ITEM_USD` | `0.08` / `0.004` | For the per-call cost estimate |
+
+### Inbound schedules
+
+No schedule is active by default. Only calls from the two gateways are affected. First
+[install the updated dialplan](asterisk.md) with `[scheduled-ring]` and reload it for phone routes.
+Set `OWNER_TIMEZONE` to the owner's time zone. For example, save these rules as `data/schedule.json`:
+
+```json
+[
+  {"name":"Work","line":"android","days":[1,2,3,4,5],"start":"09:00","end":"17:00","route":"direct","target":"1005"},
+  {"name":"Weekend","line":"landline","days":[6,7],"route":"ring-first","target":"1006","ringSeconds":20,"fallback":"agent"},
+  {"name":"Holiday","line":"android","date":"2027-12-24","through":"2027-12-31","route":"voicemail"},
+  {"name":"On call","line":"android","date":"2027-12-26","route":"direct","target":"1005","callbackPriority":true}
+]
+```
+
+Preview before saving. Include a UTC offset or `Z` to distinguish repeated local times.
+The result gives local time, winning rule, ordinary route and expected callback route. A `default`
+result keeps the existing screening and voicemail settings.
+
+```bash
+docker compose exec -T bridge node src/schedule-cli.ts preview android 2027-12-26T12:00:00Z < data/schedule.json
+docker compose exec -T bridge node src/schedule-cli.ts save < data/schedule.json
+docker compose restart bridge
+```
+
+Save replaces the complete rule list in SQLite. Use `[]` to clear it. Restart only when calls have
+finished. An explicit `INBOUND_SCHEDULE` in the environment (single-line JSON) overrides SQLite and
+disables CLI saves. Invalid rules are rejected before saving.
+
+- Use `days` (Monday 1 through Sunday 7) or `date` with optional inclusive `through`. A single date
+  overrides a date range, which overrides a weekly window. Same-priority overlaps on one line are invalid.
+- Times default to `00:00` through `24:00`. Start is inclusive and end exclusive. An earlier end
+  continues into the next day. Rules follow the local clock, so skipped times never match and
+  repeated times match twice.
+- `direct` and `ring-first` ring the specified internal phone `target` for `ringSeconds` (1–180,
+  default 30) even for unknown callers. Neither creates an AI session while the phone rings.
+  `direct` ends if unanswered. `ring-first` requires `fallback` set to `agent` or `voicemail`.
+  Busy, unreachable and timeout use that fallback once. Answer or caller cancellation ends routing.
+- `agent` and `voicemail` override the usual voicemail mode. Screening applies before either answers,
+  including on fallback. A screened caller who already rang the phone does not ring it again.
+- The schedule wins for expected callbacks unless the rule sets `callbackPriority` to `true`.
+  Then an active match goes to the agent. A match does not grant owner access.
+
+### Greeting scripts
+
+Leave `VOICE_GREETINGS` empty or set it to `[]` for the usual conversation. To supply exact openings,
+put a JSON array on one line in `.env`. For example:
+
+```dotenv
+VOICE_GREETINGS='[{"id":"desk","direction":"inbound","language":"en","text":"Hello, this is reception. How can I help?"},{"id":"booking","direction":"outbound","language":"en","when":"Restaurant bookings","text":"Hello. Could I ask about a reservation?"}]'
+```
+
+Use up to 50 unique IDs. Each script has a direction, a spoken language, up to 1,000 characters
+of text and an optional `when` hint. A general language such as `en` also matches `en-GB`.
+The agent chooses from the matching scripts using the call context. An enabled disclosure plays first.
+If no script matches or the agent returns an invalid choice, the usual opening applies.
+[Outbound voicemail](#outbound-voicemail) waits for a likely human before playing an opening.
+Incoming voicemail has its own greeting.
 
 ### Voicemail
 
@@ -94,6 +163,23 @@ Live mode uses Grok Voice to read the greeting and transcribe the caller. Voicem
 tools or access to your standing instructions. The host saves caller details and a transcript without
 an audio file. See [Call Operator delivery](mcp.md#voicemail).
 
+### Outbound voicemail
+
+Opt in for a particular call with [`make_call.outbound_voicemail`](mcp.md#fields-of-make_call) and enable
+a return-call task with `callback`. Approve a name and brief reason that can be left on a recording.
+For a call in another language, write the reason and callback request in that language.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `MCP_ANDROID_CALLBACK_NUMBER` | Empty | Reachable E.164 return number for calls placed on the Android line |
+| `MCP_LANDLINE_CALLBACK_NUMBER` | Empty | Reachable E.164 return number for calls placed on the landline |
+
+A per-call `callback_number` takes precedence. Internal extensions require a per-call return number.
+Use a line that accepts calls from the destination. While screening, the bridge holds back the opening
+and live listen. A likely human gets the normal call. The bridge waits up to 20 seconds after answer for
+classification and a recording cue. A full mailbox, unclear answer, missing cue or missing return number
+leaves no message. A new voice during the message stops playback.
+
 ### MCP
 
 | Variable | Default | Notes |
@@ -104,7 +190,7 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `WAIT_DEFAULT_SECONDS` / `WAIT_MAX_SECONDS` | `20` / `25` | Long-poll limits for `wait_for_question` and `wait_for_call_event` |
 | `MAX_CONTEXT_PACK_CHARS` | `200000` | |
 | `OPERATOR_QUESTION_TIMEOUT_SECONDS` | `300` | How long a question waits for an answer |
-| `DATA_DIR` | `/data` | Call records and transcripts |
+| `DATA_DIR` | `/data` | Private directory for `voice.sqlite` and legacy data |
 
 ### Webhooks
 
@@ -123,8 +209,9 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 |---|---|---|
 | `LIVE_LISTEN_ENABLED` | `false` | [Ring the owner on mute](handoff.md#live-listen) for incoming and outgoing agent calls. Uses `HANDOFF_TARGET` and `HANDOFF_RING_SECONDS` |
 | `LIVE_LISTEN_TAKEOVER_KEY` | `*` | One key on the owner's phone to take over. Choose a digit, `*` or `"#"` |
-| `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument |
-| `HANDOFF_INBOUND_MODE` | `off` | Same, for inbound calls the agent answers |
+| `HANDOFF_ALLOWED_MODES` | `warm,cold,monitored` when unset | Comma-separated modes the Call Operator may request. `off` or an empty value disables all transfers. See [handoff permissions](handoff.md#handoff-permissions) |
+| `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument. Falls back to `off` if the configured mode is outside the allowlist |
+| `HANDOFF_INBOUND_MODE` | `off` | Agent handoff mode for inbound calls. Full transfer disable takes precedence |
 | `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |
 | `HANDOFF_CONNECT_TONE` | `true` | Play a short tone only to the person receiving the handoff once connected |
 | `HANDOFF_WAIT_AUDIO` | `ringback` | Other party's audio until connected, including during the brief. Choose `ringback`, `music` or `silence` |
@@ -145,8 +232,90 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `ANDROID_GW_USERNAME` / `ANDROID_GW_PASSWORD` | `android-gw` / generated | **render** |
 | `HT813_GW_ENABLED` | `false` | **render.** Renders the landline ATA trunk |
 | `HT813_GW_USERNAME` / `HT813_GW_PASSWORD` | `ht813-gw` / generated | **render** |
-| `INBOUND_SCREENING` | `true` | Only [trusted callers](#trusted-callers) reach the agent on Android and landline calls. Set to `false` to turn screening off for both |
+| `INBOUND_SCREENING` | `true` | Admit [trusted callers](#trusted-callers) and exact matches for [active callbacks](mcp.md#return-call-tasks) on Android and landline calls. Set to `false` to turn screening off for both |
 | `SCREENED_RING_EXTENSION` | (empty) | **render** too. Both screened gateways send unknown or withheld callers to this extension. Empty returns 486 Busy |
+
+### MCP gateway policy
+
+These bridge-only settings apply to outbound `make_call` numbers. They leave extensions, incoming calls and
+direct owner dialling unchanged. Both global switches and confirmation are still required. Apply changes with
+`docker compose up -d bridge`. The PBX must already have the chosen endpoint.
+
+| Setting | Default and meaning |
+|---|---|
+| `MCP_GATEWAY` | Fixed line or primary for ties in automatic mode, `landline` when `ANDROID_GW_ENDPOINT=ht813-gw`, otherwise `android` |
+| `MCP_ANDROID_ENABLED` / `MCP_LANDLINE_ENABLED` | Only the primary defaults to enabled. In fixed mode disabling it refuses calls without switching lines |
+| `MCP_ANDROID_ENDPOINT` / `MCP_LANDLINE_ENDPOINT` | PJSIP endpoint name. The legacy line inherits `ANDROID_GW_ENDPOINT`, including custom names. Otherwise `android-gw` or `ht813-gw` |
+| `MCP_ANDROID_DIAL_FORMAT` / `MCP_LANDLINE_DIAL_FORMAT` | The legacy line inherits `GW_DIAL_FORMAT`. Otherwise Android uses `e164` and landline uses `pstn` |
+| `MCP_ANDROID_ALLOW_COUNTRIES` / `MCP_LANDLINE_ALLOW_COUNTRIES` | Empty allows all countries that pass the other checks |
+| `MCP_ANDROID_BLOCK_COUNTRIES` / `MCP_LANDLINE_BLOCK_COUNTRIES` | Empty adds no denials. A block wins over an allowance |
+
+With no overrides the original endpoint and format are preserved. A custom trunk defaults to the Android
+policy. To treat it as a landline, set `MCP_GATEWAY=landline`, `MCP_LANDLINE_ENDPOINT` and its format explicitly.
+Enabled lines must have distinct endpoints.
+
+Use comma-separated [country calling codes](https://www.itu.int/oth/T0202.aspx?parent=T0202) with or without
+a leading `+`. A shared code such as `1` covers the entire numbering plan, including the US and Canada.
+Area codes and invalid entries prevent startup. The bridge checks `DENIED_PREFIXES`, then the line's blocklist,
+then its allowlist against the international number before formatting it for the gateway.
+
+For example, to keep owner calls on their existing trunk and limit MCP to UK numbers on the landline:
+
+```dotenv
+MCP_GATEWAY=landline
+MCP_LANDLINE_ALLOW_COUNTRIES=44
+MCP_LANDLINE_DIAL_FORMAT=pstn
+```
+
+### Automatic gateway selection
+
+`MCP_GATEWAY_MODE=fixed` is the default and preserves the existing route without an availability check.
+Set `MCP_GATEWAY_MODE=auto` to compare [carrier rates](#carrier-rates) on enabled lines. For example:
+
+```dotenv
+MCP_GATEWAY_MODE=auto
+MCP_GATEWAY=android
+MCP_ANDROID_ENABLED=true
+MCP_LANDLINE_ENABLED=true
+MCP_CARRIER_CURRENCY=USD
+MCP_ANDROID_RATES=1:0.05,44:0.10
+MCP_LANDLINE_RATES=1:0,44:0.12
+```
+
+With both lines permitted and available, this sends `+1` calls over the free landline and `+44` calls
+over Android. For equal rates, `MCP_GATEWAY` wins. The bridge checks country rules before asking
+[Asterisk ARI](https://docs.asterisk.org/Asterisk_22_Documentation/API_Documentation/Asterisk_REST_Interface/Asterisk_REST_Data_Models/#endpoint)
+whether each permitted PJSIP endpoint is online and idle. Busy, offline and unverified lines are skipped.
+
+If no available line has a price, the bridge refuses the call by default. To allow an unpriced call, set
+`MCP_GATEWAY_FALLBACK=android` or `landline`. That line must still be enabled, permitted and available.
+No setting bypasses confirmation or global denials. These options have no effect on owner-device calls.
+
+Selection ends before dialling. If the destination is busy, the gateway drops or the result is uncertain,
+the bridge never tries another line for the same request. Check the PBX before approving another attempt.
+
+### Carrier rates
+
+Set `MCP_CARRIER_CURRENCY` to one uppercase currency code for both gateways (default `USD`).
+`MCP_ANDROID_RATES` and `MCP_LANDLINE_RATES` default to empty. Each entry pairs an international
+digit prefix with a non-negative price per minute. A leading `+` is optional. Duplicate prefixes
+on one line, invalid amounts and unknown currencies prevent startup.
+
+```dotenv
+MCP_CARRIER_CURRENCY=GBP
+MCP_ANDROID_RATES=44:0.10,447:0.20
+MCP_LANDLINE_RATES=44:0,447:0.15
+```
+
+The longest matching prefix wins before dial formatting. In this example a `+447` call costs 0.20
+per minute on Android and 0.15 on the landline. Other `+44` calls are free on the landline. An
+unmatched destination has an unknown rate. Rates do not change gateway permissions or fixed selection.
+
+Restart the bridge with `docker compose up -d bridge` after edits. Each outbound MCP gateway call
+keeps its original currency, prefix and rate. [Call results](mcp.md) use the time from answer to
+hangup, including time after handoff. An unanswered call at a known rate costs zero. A 90-second
+call at 0.10 per minute costs 0.15. Only the displayed total is rounded, to four decimal places.
+There are no connection fees or billing increments in the estimate. Existing records are never repriced.
 
 ### Siperb
 
@@ -162,13 +331,66 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 The paths in the table above reflect Compose. Outside Compose, set `PROMPT_FILE` and `OPERATOR_RULES_FILE` explicitly for private copies.
 
 Compose uses private editable copies in `data/prompts/` for Markdown and a read-only mount for
-`prompts/trusted-callers.json`. Files are read fresh on each call. Keep the tracked examples generic.
+`prompts/trusted-callers.json`. The bridge imports file changes on use. If a Markdown file disappears,
+the last stored copy remains available. A missing or invalid caller list grants no trust. Keep tracked examples generic.
 
 - `base.md`: the voice agent's persona and rules. Placeholders: `{{AGENT_NAME}}`, `{{OWNER}}`, `{{NOW}}`, `{{TZ}}`,
   `{{CALL}}`, `{{CALLER}}` and direction blocks. It can also be read and replaced with the `get_base_prompt` and
-  `set_base_prompt` MCP tools (one `.bak` is kept).
+  `set_base_prompt` MCP tools. After `set_base_prompt` (including reset), SQLite takes precedence over
+  further file edits. Use the tool for subsequent changes. Calls in progress keep their original prompt.
 - `operator-rules.md`: guidance sent with every operator question.
 - `trusted-callers.json`: see below. Git-ignored.
+
+## Phone book
+
+Use the local owner account on the bridge host. The CLI shows private numbers and notes. Keep its output
+out of logs and shared terminals. This example saves a person with two labelled extensions.
+
+```bash
+docker compose exec -T bridge node src/phone-book-cli.ts save <<'JSON'
+{
+  "kind": "person", "name": "Sam", "greetByName": true,
+  "note": "Prefers mornings",
+  "numbers": [
+    { "number": "1001", "label": "desk", "note": "Weekdays only" },
+    { "number": "1003", "label": "other office" }
+  ]
+}
+JSON
+docker compose exec -T bridge node src/phone-book-cli.ts list
+```
+
+For a shared line use `"kind": "business"` and the business name. Leave `greetByName` off. Keep notes
+about the business, never individual employees. Each normalised number belongs to a single entry.
+The agent sees the contact note and only the current line's note. A personal greeting is optional and
+applies to conversational openings. It does not modify disclosure or voicemail.
+
+To edit, run `save` again with the same `id` and the full replacement. Omit the read-only `imported`,
+`trusted` and `isOwner` fields. Remove a manual entry with
+`docker compose exec -T bridge node src/phone-book-cli.ts delete ID`. Changes apply on future calls.
+
+The [trusted list](#trusted-callers) controls screening and ownership for each number independently.
+File entries appear automatically. A manual entry for a matching number supplies its name and notes
+until removed. To revoke trust or remove the file entry, edit the trusted list too. Never mark a shared
+number as the owner's. Business entries suppress owner recognition. Adding another number to an owner
+contact grants no privileges to that number.
+
+### Review suggestions
+
+Run `docker compose exec -T bridge node src/phone-book-cli.ts pending` to see proposals and their source
+call IDs. Substitute a suggestion ID below and choose one action.
+
+```bash
+docker compose exec -T bridge node src/phone-book-cli.ts dismiss ID
+docker compose exec -T bridge node src/phone-book-cli.ts approve ID
+echo '{"kind":"business","name":"Example Co","note":"Opens at nine"}' |
+  docker compose exec -T bridge node src/phone-book-cli.ts edit-approve ID
+```
+
+The agent can propose a name, kind, contact `note` or `numberNote` only for the current number.
+Check every field before approving. Edits replace only the fields supplied. Approval creates a
+new contact or appends notes to the matched entry. Dismissal leaves the phone book unchanged.
+Neither the voice agent nor the MCP client can approve suggestions.
 
 ## Trusted callers
 
@@ -191,11 +413,11 @@ trusted numbers using the format below.
 - The voice session can include the caller's name, note and owner flag. Incoming calls never receive the
   standing owner profile. Global instructions and incoming call context can still reach the voice model.
 - Short extensions can match internal calls only. Use a full international number for a gateway.
-- `INBOUND_SCREENING` applies the same rules to Android and landline calls. Unknown or withheld
-  callers get a busy signal or ring `SCREENED_RING_EXTENSION` for 30 seconds. Internal extensions bypass screening.
+- `INBOUND_SCREENING` applies the same rules to Android and landline calls. Unknown numbers without an active callback
+  and withheld numbers get a busy signal or ring `SCREENED_RING_EXTENSION` for 30 seconds. Internal extensions bypass screening.
 - **Upgrading** from an earlier version? Your existing `INBOUND_LANDLINE_SCREENING` value now controls both
   gateways. Rename it to `INBOUND_SCREENING` when convenient. The new name takes precedence if both are set.
-- If the file is missing or invalid, a warning is logged and all callers are treated as unknown. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
+- If the file is missing or invalid, a warning is logged and all callers are treated as untrusted. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
 - Routine bridge logs mask phone numbers. Call records, webhook payloads and PBX diagnostics can contain full numbers.
 
 ## Host updater

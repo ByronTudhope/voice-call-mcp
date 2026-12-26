@@ -145,3 +145,11 @@ exten => _X.,1,Dial(Local/\${CUT(EXTEN,*,1)}@from-internal/n,\${CUT(EXTEN,*,2)})
  same => n,GotoIf($["\${DIALSTATUS}" = "NOANSWER" | "\${DIALSTATUS}" = "BUSY" | "\${DIALSTATUS}" = "CHANUNAVAIL" | "\${DIALSTATUS}" = "CONGESTION"]?mail:done)
  same => n(mail),Stasis(grok-bridge,inbound,unknown,\${CUT(EXTEN,*,3)})
  same => n(done),Hangup()
+
+[scheduled-ring]
+; Private route: phone*seconds*source*fallback. A direct call never re-enters Stasis.
+exten => _X.,1,Dial(Local/\${CUT(EXTEN,*,1)}@from-internal/n,\${CUT(EXTEN,*,2)})
+ same => n,GotoIf($["\${CUT(EXTEN,*,4)}" = "none"]?done)
+ same => n,GotoIf($["\${DIALSTATUS}" = "NOANSWER" | "\${DIALSTATUS}" = "BUSY" | "\${DIALSTATUS}" = "CHANUNAVAIL" | "\${DIALSTATUS}" = "CONGESTION"]?fallback:done)
+ same => n(fallback),Stasis(grok-bridge,inbound,unknown,\${CUT(EXTEN,*,3)},\${CUT(EXTEN,*,4)})
+ same => n(done),Hangup()

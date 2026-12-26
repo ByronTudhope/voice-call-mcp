@@ -54,7 +54,7 @@ the Android gateway passes `P-Asserted-Identity`. Set `SCREENED_RING_EXTENSION` 
 
 **`make_call` to a real number is refused**: both `ANDROID_GW_ENABLED` and `ENABLE_REAL_WORLD_DIALLING` must be `true`,
 the number must be full `+E.164`, and it must not start with a `DENIED_PREFIXES` entry. `get_system_status` shows
-the current state.
+the current state. Also check the selected line and its [country rules](configuration.md#mcp-gateway-policy).
 
 **Webhooks don't arrive**: the bridge logs `[webhook] <call_id> ... failed: <reason>`. Check `CALL_WEBHOOK_URL` from
 inside the host, and that the receiver verifies the signature format in [mcp.md](mcp.md#webhooks).
@@ -75,7 +75,8 @@ OpenAI-Realtime-style APIs, so it's a reasonable contribution.
 **What does it cost?** Grok realtime voice is billed per minute of session; the defaults estimate $0.08 per minute.
 Check current xAI pricing. Calls through your gateway cost whatever your line charges.
 
-**Where are transcripts?** `data/calls/<call_id>.transcript.md` and `.jsonl`.
+**Where are transcripts?** Use `get_call_transcript` with the call ID. New records live in
+`data/voice.sqlite`. Files under `data/calls/` only reflect history before the [upgrade](setup.md#sqlite-upgrade-and-recovery).
 
 **Can the agent dial emergency numbers?** The bridge only dials full `+E.164` numbers, which excludes short emergency
 codes. Don't rely on this setup for emergency calls.

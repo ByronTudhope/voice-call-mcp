@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { setImmediate } from 'node:timers/promises';
+import type { Ari } from '../src/ari.ts';
+import { previewSchedule, readSchedule } from '../src/schedules.ts';
+import { testDataDir } from './test-data.ts';
+
+const base = { line: 'android', name: 'Office', route: 'direct', target: '1005' };
+const night = { ...base, days: [7], start: '22:00', end: '02:00' };
+const holiday = { line: 'android', name: 'Closed', date: '2026-12-24', through: '2026-12-28', route: 'voicemail' };
+const special = { ...base, date: '2026-12-27', callbackPriority: true };
+const parse = (...rules: unknown[]) => readSchedule(JSON.stringify(rules));
+const rules = parse(night, holiday, special);
+const view = (at: string) => previewSchedule(rules, 'android', new Date(at), 'UTC');
+assert.equal(view('2026-12-20T21:59Z').ordinary, 'default');
+assert.equal(view('2026-12-20T22:00Z').ordinary, 'direct');
+assert.equal(view('2026-12-21T01:59Z').callback, 'direct');
+assert.equal(view('2026-12-21T02:00Z').ordinary, 'default');
+assert.equal(view('2026-12-28T01:00Z').rule?.name, 'Closed');
+assert.equal(view('2026-12-27T22:00Z').callback, 'agent');
+assert.equal(view('2026-12-27T22:00Z').ordinary, 'direct');
+assert.equal(previewSchedule(rules, 'landline', new Date('2026-12-27T22:00Z'), 'UTC').rule, null);
+const sunday = parse({ ...night, start: '01:00', end: '03:00' });
+const local = (at: string) => previewSchedule(sunday, 'android', new Date(at), 'America/New_York');
+assert.equal(local('2026-03-08T06:59Z').ordinary, 'direct');
+assert.equal(local('2026-03-08T07:00Z').ordinary, 'default');
+assert.equal(local('2026-11-01T05:30Z').ordinary, 'direct');
+assert.equal(local('2026-11-01T06:30Z').ordinary, 'direct');
+assert.throws(() => parse(night, { ...base, days: [1], start: '01:59' }), /Overlapping/);
+assert.throws(() => parse(holiday, { ...holiday, date: '2026-12-28', through: '2026-12-31' }), /Overlapping/);
+for (const patch of [{ target: '1002' }, { days: [0] }, { date: '2026-03-32' }, { route: 'ring-first' }, { start: '24:00' }]) {
+  assert.throws(() => parse({ ...night, ...patch }));
+}
+
+Object.assign(process.env, { DATA_DIR: testDataDir(), CALL_WEBHOOK_URL: '', INBOUND_SCREENING: 'true',
+  VOICEMAIL_RING_SECONDS: '0', INBOUND_ANSWER_DELAY_MS: '0', SCREENED_RING_EXTENSION: '1005' });
+const { CallManager } = await import('../src/calls.ts');
+const { config } = await import('../src/config.ts');
+const { closeStore, database, saveSetting } = await import('../src/store.ts');
+saveSetting('INBOUND_SCHEDULE', JSON.stringify(rules));
+assert.throws(() => saveSetting('INBOUND_SCHEDULE', 'invalid'));
+closeStore();
+database();
+assert.deepEqual(config.inboundSchedule, rules);
+
+const actions: string[] = [];
+const ari = Object.assign(new EventEmitter(), {
+  continueInDialplan: async (_id: string, context: string, route: string) => actions.push(context + ':' + route),
+  hangup: async () => actions.push('hangup'),
+  answer: async () => { actions.push('answer'); throw new Error('stop before media'); },
+});
+let expected = true;
+const calls = new CallManager(ari as unknown as Ari, () => expected);
+const channel = { id: 'synthetic', caller: { number: '+12025550123' }, dialplan: { context: 'from-android-gw' } };
+async function inbound(context: string, fallback?: string) {
+  channel.dialplan.context = context;
+  ari.emit('event', { type: 'StasisStart', channel, args: ['inbound', 'unknown', 'cellular', fallback] });
+  await setImmediate();
+  return actions.splice(0);
+}
+const daily = { ...base, days: [1, 2, 3, 4, 5, 6, 7] };
+config.inboundSchedule = parse(daily);
+assert.deepEqual(await inbound('from-android-gw'), ['scheduled-ring:1005*30*cellular*none']);
+assert.equal(calls.calls.size, 0);
+config.inboundSchedule = parse({ ...daily, callbackPriority: true });
+assert.equal((await inbound('from-android-gw'))[0], 'answer');
+expected = false;
+config.inboundSchedule = parse({ ...daily, route: 'ring-first', fallback: 'agent', ringSeconds: 12 });
+assert.deepEqual(await inbound('from-android-gw'), ['scheduled-ring:1005*12*cellular*agent']);
+ari.emit('event', { type: 'StasisEnd', channel });
+assert.equal(actions.length, 0);
+assert.deepEqual(await inbound('scheduled-ring', 'agent'), ['hangup']);
+expected = true;
+config.inboundSchedule = parse(daily);
+assert.equal((await inbound('scheduled-ring', 'voicemail'))[0], 'answer');
+assert.equal([...calls.calls.values()].at(-1)?.rec.voicemail, true);
+assert.equal((await inbound('scheduled-ring', 'agent'))[0], 'answer');
+assert.equal([...calls.calls.values()].at(-1)?.rec.voicemail, undefined);
+await calls.shutdown();
+closeStore();
+console.log('PASS schedules, DST, callback priority and screened fallbacks');
