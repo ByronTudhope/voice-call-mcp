@@ -29,6 +29,25 @@ import { readOperatorRules, fireCallWebhook, fireVoicemailWebhook, fireCallEnded
 import { lookupCaller, callerSection, maskNumber, type CallerInfo } from './callers.ts';
 import { database, readDocument, saveDocument } from './store.ts';
 
+interface MakeCallRequest {
+  destination: string;
+  objective: string;
+  confirm?: boolean;
+  instructions?: string;
+  conversationContext?: string;
+  contextPack?: string;
+  contact?: string;
+  calleeIsOwner?: boolean;
+  maxDurationSec?: number;
+  callback?: CallbackRequest;
+  handoff?: HandoffMode;
+  greetingId?: string;
+  language?: string;
+  outboundVoicemail?: OutboundVoicemailInput;
+  handoffOnHuman?: 'warm' | 'cold';
+  menuChoices?: string[];
+}
+
 /** Seconds from answer to end (or now while active); 0 if never answered. */
 function callDurationSec(r: CallRecord): number {
   return r.answeredAt ? Math.round(((r.endedAt ? Date.parse(r.endedAt) : Date.now()) - Date.parse(r.answeredAt)) / 1000) : 0;
@@ -279,11 +298,12 @@ export class CallManager extends EventEmitter {
     return [...this.calls.values()].some(r => r.rec.gateway === id && ACTIVE.includes(r.rec.status));
   }
 
-  async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; callback?: CallbackRequest; handoff?: HandoffMode; greetingId?: string; language?: string; outboundVoicemail?: OutboundVoicemailInput; handoffOnHuman?: 'warm' | 'cold' }): Promise<CallRecord> {
+  async makeCall(p: MakeCallRequest): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
     if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
     const humanMode = p.handoffOnHuman;
+    if (p.menuChoices && !humanMode) throw new Error('Menu choices require handoff_on_human.');
     if (humanMode !== undefined) {
       if (humanMode !== 'warm' && humanMode !== 'cold') throw new Error('Human-answer handoff must be warm or cold.');
       assertHandoffModeAllowed(humanMode);
@@ -341,6 +361,7 @@ export class CallManager extends EventEmitter {
         transcript: text => this.records.addTranscript(rt, 'caller', text),
         ...(humanMode && {
           sendMenuKey: key => this.sendMenuKey(rt, key),
+          menuChoices: p.menuChoices,
           classified: kind => this.onAnswerClassification(rt, kind),
         }),
       });
@@ -395,7 +416,7 @@ export class CallManager extends EventEmitter {
     if (rt.ended || rt.ending || rt.rec.status !== 'answered' || rt.rec.handoff?.state === 'ringing') return;
     try {
       await this.ari.sendDtmf(rt.callerChannelId!, key);
-      this.records.addTranscript(rt, 'dtmf_out', `Agent selected menu key ${key} for a person`);
+      this.records.addTranscript(rt, 'dtmf_out', `Agent selected menu key ${key}`);
     } catch {
       this.records.addTranscript(rt, 'event', 'Could not send the announced operator menu key.');
     }
@@ -985,9 +1006,9 @@ export class CallManager extends EventEmitter {
     if (opening === 'private') { rt.disclosed = true; return; }
     if (opening === 'callback') {
       const number = rt.humanHandoffCallbackNumber;
-      const request = number && rt.rec.callbackTaskId
+      const request = number && rt.rec.callbackTaskId && pendingCallback(rt.rec.callbackTaskId)
         ? `Ask them to call us back at plus ${[...number.slice(1)].join(' ')}. Read the digits slowly. Ask for a short message.`
-        : 'Ask for the best number and time for us to call them back, and a short message.';
+        : 'Ask if they can call back using the displayed caller ID. If unavailable, ask for their best number and time instead. Take a short message.';
       this.operatorMessage(rt, `The owner could not take the call. Introduce yourself briefly. ${request} Use take_message once and end the call politely. Do not offer another transfer.`);
     }
     if (config.disclosureGreeting) {

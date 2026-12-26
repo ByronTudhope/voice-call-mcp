@@ -52,7 +52,11 @@ try {
   const fields = await (await post('settings')).text();
   assert.match(fields, /DASHBOARD_PASSWORD/);
   assert(!fields.includes(password) && !fields.includes(process.env.MCP_TOKEN!));
+  const update = { checked_at: '2026-12-26T10:30:00+00:00', track: 'beta', current: 'local', revision: 'sha256:' + 'a'.repeat(64),
+    target: 'v1.0.0-beta', target_revision: 'b'.repeat(40) };
+  writeFileSync(join(process.env.DATA_DIR!, 'update-status.json'), JSON.stringify(update));
   const state = await (await post('status')).json();
+  assert.deepEqual(state.update, update);
   assert.deepEqual(state.devices, [{ id: '1005', state: 'online', channels: 1 }]);
   mock.connected = false;
   const stale = await (await post('status')).json();

@@ -75,6 +75,7 @@ function report(error) {
 
 function overview(status) {
   const online = status.devices.filter(d => d.state === 'online').length;
+  const update = status.update;
   const metrics = [
     ['activity', 'Active calls', status.active, 'teal'],
     ['calls', 'Calls in 24 hours', status.counts.recent, 'blue'],
@@ -82,7 +83,8 @@ function overview(status) {
     ['device', 'SIP devices online', status.stale ? '—' : `${online} / ${status.devices.length}`, 'purple'],
   ];
   actions.innerHTML = html`<small>${status.stale ? 'Status unavailable' : 'Updated ' + time(status.refreshed)}</small>${button('Refresh','refresh','','','refresh')}`;
-  content.innerHTML = html`<div class="metrics panel">${metrics.map(([glyph, label, number, color]) =>
+  content.innerHTML = html`${status.maintenance ? html`<p class="notice">Update in progress. Editing is paused.</p>` : ''}
+    <div class="metrics panel">${metrics.map(([glyph, label, number, color]) =>
     html`<div><span class="tile ${color}">${icon(glyph)}</span><div><small>${label}</small><strong>${number}</strong></div></div>`)}</div>
     <div class="overview">
       <div class="panel recent"><div class="panelhead"><h2>Recent calls</h2>${link('View history','page','calls')}</div>
@@ -97,6 +99,10 @@ function overview(status) {
           ${status.routes.map(r => html`<div class="line"><div><strong>${human(r.line)}</strong>
             <small>${r.rule?.name || 'No matching rule'}</small></div>${icon('arrow')}<span>${routeName(r.ordinary)}</span></div>`)}
           <div class="foot">${icon('clock')} ${status.timezone} · ${status.routes[0].local.slice(11)}</div></section>
+        ${update ? html`<section class="panel"><div class="panelhead"><h2>Last update check</h2>${pill(update.track)}</div>
+          <div class="line"><div><strong>${update.current} · ${update.revision.slice(0,12)}</strong>
+            <small>${update.revision === update.target_revision ? 'Up to date' : 'Target ' + update.target + ' · ' + update.target_revision.slice(0,12)}</small>
+          </div></div><div class="foot">${icon('clock')} ${stamp(update.checked_at)}</div></section>` : ''}
       </div>
     </div>`;
 }

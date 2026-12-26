@@ -35,6 +35,10 @@ assert.equal(operatorMenuKey(menu), '0');
 assert.equal(operatorMenuKey('Press 1 for an operator or press 2 for customer service.'), undefined);
 assert.equal(operatorMenuKey('Do not press one for an operator.'), undefined);
 assert.equal(operatorMenuKey('Press 25 to speak to an operator.'), undefined);
+assert.equal(operatorMenuKey('For English, press one. For Spanish, press two.', 'English'), '1');
+assert.equal(operatorMenuKey('Press 2 for reservations. Press 3 for billing.', 'reservations'), '2');
+assert.equal(operatorMenuKey('Press 1 for sales.', 'billing'), undefined);
+assert.equal(operatorMenuKey('Press 1 for sales.', '.*'), undefined);
 
 class FakeAri extends EventEmitter {
   connected = true;
@@ -49,7 +53,7 @@ class FakeAri extends EventEmitter {
   async destroyBridge() {}
   async externalMediaWs() {}
   async mute(id: string) { this.events.push(`mute ${id}`); }
-  async req() {}
+  async req(method: string, path: string) { this.events.push(method + ' ' + path); }
 }
 
 async function setup(mode: 'warm' | 'cold' | undefined, callback = false) {
@@ -119,6 +123,7 @@ try {
     await f.hello();
     assert.equal(f.ari.originated.length, 2);
     assert.equal(f.manager.get(f.rec.id)?.handoff?.state, 'ringing');
+    assert(f.ari.events.includes(`POST /channels/out-${f.rec.id}/play/ring-out-${f.rec.id}`));
     assert(!f.ari.events.some(event => event.includes('-hold')), 'the classifier can still hear the caller while the owner rings');
     f.answer();
     await tick();
@@ -145,6 +150,7 @@ try {
     f.transcript('Please leave a message after the tone.');
     await tick();
     assert.equal(f.manager.get(f.rec.id)?.handoff?.state, 'cancelled');
+    assert(f.ari.events.includes(`DELETE /playbacks/ring-out-${f.rec.id}`));
     assert.equal(f.rec.outcome, 'voicemail');
     assert(f.ari.events.includes(`hangup ${f.owner()}`));
     f.answer(); // A late owner answer cannot join after cancellation.
@@ -195,6 +201,8 @@ try {
       const f = await setup('warm');
       if (text) f.transcript(text);
       mock.timers.tick(60_000);
+      if (!text.includes('mailbox')) assert.equal(f.rec.outcome, undefined);
+      mock.timers.tick((f.rec.maxDurationSec - 60) * 1000);
       assert.equal(f.ari.originated.length, 1);
       assert.equal(f.rec.outcome, text.includes('mailbox') ? 'voicemail' : 'no_human_answer');
       await f.manager.shutdown();
