@@ -83,7 +83,8 @@ Use `context=from-owner` for devices that may dial real-world numbers, `from-int
 
 ## Hold music
 
-During a handoff the caller is held with Asterisk's default music-on-hold class. Without files they hear silence.
+Handoffs use the `ring` indication by default. For music, set `HANDOFF_WAIT_AUDIO=music`
+and install files for Asterisk's default music-on-hold class. Without files callers hear silence.
 
 ```bash
 ./scripts/get-moh.sh                                   # downloads Asterisk's free opsound WAVs into asterisk/moh

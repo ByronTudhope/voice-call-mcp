@@ -45,7 +45,7 @@ The landline ATA re-registers within about two minutes because of its short expi
 **Asterisk exits with `ASTdb initialization failed`**: the `astdbdir` folder (`/var/lib/asterisk/db`) is missing or
 not writable by the user Asterisk runs as. Create it: `sudo install -d -o asterisk -g asterisk /var/lib/asterisk/db`.
 
-**No hold music during handoff**: run `./scripts/get-moh.sh`, copy the files to your Asterisk MOH folder (see [asterisk.md](asterisk.md#hold-music)) and `moh reload`. Check
+**No hold music during handoff**. Set `HANDOFF_WAIT_AUDIO=music` and recreate the bridge. Run `./scripts/get-moh.sh`, copy the files to your Asterisk MOH folder (see [asterisk.md](asterisk.md#hold-music)) and run `moh reload`. Check
 `./scripts/ast.sh "moh show classes"`.
 
 **The agent rejects every call on a screened line.** Check `trusted-callers.json` and set `HOME_COUNTRY_CODE`
