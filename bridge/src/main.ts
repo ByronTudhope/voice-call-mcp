@@ -1,4 +1,4 @@
-import { config, log, validateConfig } from './config.ts';
+import { config, log } from './config.ts';
 import { Ari } from './ari.ts';
 import { startMediaServer } from './media.ts';
 import { CallManager } from './calls.ts';
@@ -10,7 +10,6 @@ function fatal(msg: string, code = 78): never {
   process.exit(code);
 }
 
-try { validateConfig(); } catch (e: any) { fatal(e.message); }
 if (config.mode === 'live' && !config.xaiKey) {
   fatal('GROK_MODE=live but XAI_API_KEY is not set. Add it to .env (./scripts/set-xai-key.sh), or set GROK_MODE=mock to test without it.');
 }
