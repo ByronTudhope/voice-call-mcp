@@ -88,6 +88,7 @@ export const config = {
   handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE, 'off'),   // outbound make_call when no handoff param is given
   handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE, 'off'),    // inbound calls answered by the agent
   handoffTarget: (() => { const s = str(env.HANDOFF_TARGET, '1006').trim(); return /^\d{3,7}$/.test(s) ? s : '1006'; })(), // from-internal extension
+  handoffConnectTone: bool(env.HANDOFF_CONNECT_TONE, true),
   handoffRingSeconds: Math.max(5, int(env.HANDOFF_RING_SECONDS, 30)),
   handoffBriefMaxSec: Math.max(5, int(env.HANDOFF_BRIEF_MAX_SECONDS, 30)),     // warm/monitored: connect anyway after this
   handoffMonitorMaxSec: Math.max(60, int(env.HANDOFF_MONITOR_MAX_SECONDS, 3600)), // monitored: stop monitoring (call continues) after this
@@ -98,7 +99,7 @@ export const realWorldEnabled = () => config.androidGwEnabled && config.realWorl
 
 export function validateConfig(): void {
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
-    'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
+    'HANDOFF_CONNECT_TONE', 'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
     if (env[key] && !/^(1|0|true|false|yes|no|on|off)$/i.test(env[key])) throw new Error('Invalid ' + key);
   }
   if (env.GROK_MODE && !/^(mock|live)$/i.test(env.GROK_MODE)) throw new Error('Invalid GROK_MODE');
