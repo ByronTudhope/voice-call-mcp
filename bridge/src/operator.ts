@@ -27,6 +27,7 @@ export interface CallContextPayload {
 
 export interface MissedCallScreenedPayload {
   type: 'missed_call_screened';
+  source: 'landline' | 'cellular';
   call_id: string;
   direction: 'inbound';
   status: 'rejected';
@@ -57,7 +58,7 @@ export interface HandoffUnansweredPayload {
 }
 
 /** A call has ended (any direction, answered or not). Sent once per call, after the final status is known.
- *  Opt-in (CALL_ENDED_WEBHOOK) because it carries the full transcript. Screened landline calls never reach this
+ *  Opt-in (CALL_ENDED_WEBHOOK) because it carries the full transcript. Screened gateway calls never reach this
  *  event: they are covered by missed_call_screened. */
 export interface CallEndedPayload {
   type: 'call_ended';

@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Android and landline calls now share one screening setting, trusted list and fallback phone.
+  `INBOUND_SCREENING` defaults to `true`. Existing `INBOUND_LANDLINE_SCREENING` values apply to both
+  gateways until you switch to the new name. Missed-call alerts identify the gateway and group repeats per line.
+
 ## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
 
 [Beta release notes](docs/release-notes.md)
