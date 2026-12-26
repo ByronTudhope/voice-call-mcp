@@ -51,7 +51,7 @@ If Asterisk already runs other things, copy only what the bridge needs:
    exten => 1002,1,Stasis(grok-bridge,inbound,${CALLERID(num)})
     same => n,Hangup()
    ```
-   For landline screening copy both `[screened-ring]` and `[screened-cancel]` and load `app_originate.so` for abandoned rings.
+   For screening on either gateway copy both `[screened-ring]` and `[screened-cancel]` and load `app_originate.so` for abandoned rings.
    For handoffs the bridge dials
    `Local/<HANDOFF_TARGET>@from-internal`, so that context must reach your phone.
    To [try your phone before voicemail](configuration.md#voicemail), copy the private

@@ -14,13 +14,18 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-'));
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.HANDOFF_DEFAULT_MODE = 'warm';
 process.env.HANDOFF_RING_SECONDS = '5';
+delete process.env.HANDOFF_CONNECT_TONE;
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 const { CallManager } = await import('../src/calls.ts');
+const { config } = await import('../src/config.ts');
 (await import('../src/store.ts')).ensureDirs();
 
 class FakeAri extends EventEmitter {
   connected = true; log: string[] = [];
-  async req(m: string, p: string) { this.log.push(`${m} ${p}`); return {}; }
+  async req(m: string, p: string, q?: { media: string }) {
+    this.log.push([`${m} ${p}`, q?.media].filter(Boolean).join(' '));
+    return {};
+  }
   originate(p: any) { this.log.push(`originate ${p.endpoint} ${p.appArgs} ${p.channelId}`); return Promise.resolve({}); }
   hangup(id: string) { this.log.push(`hangup ${id}`); return Promise.resolve(); }
   createBridge(name: string) { this.log.push(`createBridge ${name}`); return Promise.resolve({ id: name }); }
@@ -45,6 +50,7 @@ async function setup(handoff?: any) {
   return { ari, calls, rec, rt: (calls as any).calls.get(rec.id) };
 }
 const ownerId = (rt: any) => rt.handoff.ownerChannelId;
+const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/play/'));
 
 // A hangup during connect must win over either eventual socket result.
 {
@@ -87,6 +93,11 @@ const ownerId = (rt: any) => rt.handoff.ownerChannelId;
   ari.emit('event', { type: 'StasisStart', args: ['handoff', rec.id], channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.state === 'connected' && rt.aiDetached, 'cold: connected on answer, AI detached');
   ok(ari.log.includes(`hangup media-${rec.id}`), 'cold: media leg hung up');
+  const cue = `POST /channels/${ownerId(rt)}/play/connect-${ownerId(rt)} tone:!880/180`;
+  ok(playbacks(ari).length === 1 && ari.log.indexOf(cue) > ari.log.lastIndexOf(`add ${rec.id} out-${rec.id}`),
+    'default tone plays once, only to the owner after caller rejoin');
+  await sleep(200);
+  ok(ari.log.includes(`DELETE /playbacks/connect-${ownerId(rt)}`), 'tone playback is explicitly stopped');
   ari.emit('event', { type: 'ChannelDestroyed', cause: 16, channel: { id: ownerId(rt) } }); await sleep(100);
   ok(rec.endReason === 'owner_hangup' && ari.log.includes(`hangup out-${rec.id}`), 'owner hangup ends the remote leg'); }
 
@@ -95,8 +106,11 @@ const ownerId = (rt: any) => rt.handoff.ownerChannelId;
   const { ari, calls, rec, rt } = await setup('monitored');
   await calls.handoff(rec.id, { brief: 'x' }); await sleep(900);
   ari.emit('event', { type: 'StasisStart', args: ['handoff', rec.id], channel: { id: ownerId(rt) } }); await sleep(50);
-  ok(rec.handoff?.state === 'briefing', 'monitored: briefing first');
+  ok(rec.handoff?.state === 'briefing' && !playbacks(ari).length, 'monitored: no tone during the brief');
+  config.handoffConnectTone = false;
   await (calls as any).handoffs.connectOwner(rt);
+  config.handoffConnectTone = true;
+  ok(!playbacks(ari).length, 'disabled tone is silent on connection');
   ok(rec.handoff?.state === 'connected' && rt.muted && !rt.aiDetached, 'monitored: connected, muted, still attached');
   ok(ari.log.indexOf(`mute media-${rec.id} in`) < ari.log.lastIndexOf(`add ${rec.id} out-${rec.id}`), 'mute precedes caller rejoin');
   ok(ari.log.includes(`mute media-${rec.id} in`), 'monitored: Asterisk mute direction=in on media leg');
@@ -143,7 +157,8 @@ const ownerId = (rt: any) => rt.handoff.ownerChannelId;
   ari.mute = async () => { throw new Error('mute unavailable'); };
   await (calls as any).handoffs.connectOwner(rt);
   ok(rec.handoff?.state === 'failed' && ari.log.includes(`hangup out-${rec.id}`), 'failed isolation ends caller leg');
-  ok(!ari.log.includes(`add ${rec.id} out-${rec.id}`), 'no return to private bridge after mute failure'); }
+  ok(!ari.log.includes(`add ${rec.id} out-${rec.id}`), 'no return to private bridge after mute failure');
+  ok(!playbacks(ari).length, 'no tone on a failed handoff'); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 sink.close();

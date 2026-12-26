@@ -131,7 +131,7 @@ The bridge uses a webhook to wake the operator. The operator uses MCP to read th
    run `./scripts/set-webhook-secret.sh` and enter the routine key alone at the hidden prompt. The helper stores
    it as `CALL_WEBHOOK_SECRET` and restarts the bridge. Keep this key separate from `MCP_TOKEN`.
 4. To handle incoming calls, have the routine look for [call starts](mcp.md#call-start) with `direction` equal
-   to `inbound` and no `type` field. The bridge sends these before it answers. Screened landline calls and voicemail skip this
+   to `inbound` and no `type` field. The bridge sends these before it answers. Screened gateway calls and voicemail skip this
    event. Handle outbound starts, `missed_call_screened`, `handoff_unanswered`, [voicemail](mcp.md#voicemail) and optional `call_ended`
    separately. The same URL receives all enabled events.
 5. Use the event's `call_id` for `get_call_context` and `wait_for_call_event`. Loop until the call ends, passing
@@ -200,6 +200,9 @@ agent knows how to answer (for example, "be brief"). Edit it any time; no restar
 - Your own phones: [softphones and Siperb](devices.md).
 - Landline: [Grandstream HT813 or similar FXO ATA](devices.md#landline-ata-grandstream-ht813).
 - Mobile number: [Android gateway](devices.md#android-gateway).
+
+Android and landline calls share one [trusted list](configuration.md#trusted-callers). Screening is on
+by default. Add the numbers you want your agent to answer before testing incoming calls.
 
 Real-world dialling stays off until you set both `ANDROID_GW_ENABLED=true` and `ENABLE_REAL_WORLD_DIALLING=true`.
 

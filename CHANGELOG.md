@@ -7,6 +7,10 @@ minor versions may include breaking changes.
 
 - Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
   message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.
+- Android and landline calls now share one screening setting, trusted list and fallback phone.
+  `INBOUND_SCREENING` defaults to `true`. Existing `INBOUND_LANDLINE_SCREENING` values apply to both
+  gateways until you switch to the new name. Missed-call alerts identify the gateway and group repeats per line.
+- After a handoff, only the person taking the call hears a short connection tone. Set `HANDOFF_CONNECT_TONE=false` to disable it.
 
 ## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
 

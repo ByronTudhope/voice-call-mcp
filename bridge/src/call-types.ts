@@ -48,7 +48,7 @@ export interface CallRecord {
   answeredAt?: string;
   endedAt?: string;
   endReason?: string;
-  screenedCount?: number;   // screened landline: coalesced repeats in the debounce window
+  screenedCount?: number;   // coalesced repeats on the same gateway
   hangupCause?: number;
   outcome?: string;
   summary?: string;

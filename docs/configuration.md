@@ -110,7 +110,7 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `CALL_WEBHOOK_SECRET` | | Signs or authorises each POST |
 | `CALL_WEBHOOK_AUTH` | `hmac` | `hmac`: `X-Hub-Signature-256: sha256=<hex>`. `bearer`: `Authorization: Bearer <secret>` |
 | `CALL_WEBHOOK_TIMEOUT_MS` | `3000` | |
-| `SCREENED_CALL_DEBOUNCE_MS` | `120000` | Repeat screened calls from one number within this window share one webhook |
+| `SCREENED_CALL_DEBOUNCE_MS` | `120000` | Repeat screened calls from one number on the same gateway within this window share one webhook |
 
 ### Handoff
 
@@ -119,6 +119,7 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument |
 | `HANDOFF_INBOUND_MODE` | `off` | Same, for inbound calls the agent answers |
 | `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |
+| `HANDOFF_CONNECT_TONE` | `true` | Play a short tone only to the person receiving the handoff once connected |
 | `HANDOFF_RING_SECONDS` | `30` | |
 | `HANDOFF_BRIEF_MAX_SECONDS` | `30` | Cuts the brief short. Reconnection requires confirmed mute. See [handoff](handoff.md#what-happens) |
 | `HANDOFF_MONITOR_MAX_SECONDS` | `3600` | Monitored: the agent stops listening after this; the call continues |
@@ -136,8 +137,8 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `ANDROID_GW_USERNAME` / `ANDROID_GW_PASSWORD` | `android-gw` / generated | **render** |
 | `HT813_GW_ENABLED` | `false` | **render.** Renders the landline ATA trunk |
 | `HT813_GW_USERNAME` / `HT813_GW_PASSWORD` | `ht813-gw` / generated | **render** |
-| `INBOUND_LANDLINE_SCREENING` | `true` | Only trusted callers on the landline are answered by the agent |
-| `SCREENED_RING_EXTENSION` | (empty) | **render** too. Unknown landline callers ring this extension; empty rejects them with 486 Busy |
+| `INBOUND_SCREENING` | `true` | Only [trusted callers](#trusted-callers) reach the agent on Android and landline calls. Set to `false` to turn screening off for both |
+| `SCREENED_RING_EXTENSION` | (empty) | **render** too. Both screened gateways send unknown or withheld callers to this extension. Empty returns 486 Busy |
 
 ### Siperb
 
@@ -182,8 +183,9 @@ trusted numbers using the format below.
 - The voice session can include the caller's name, note and owner flag. Incoming calls never receive the
   standing owner profile. Global instructions and incoming call context can still reach the voice model.
 - Short extensions can match internal calls only. Use a full international number for a gateway.
-- With `INBOUND_LANDLINE_SCREENING=true`, unknown or withheld landline calls get a busy signal or ring
-  `SCREENED_RING_EXTENSION` for 30 seconds. Internal and cellular calls bypass this filter. See the
-  [landline guide](devices.md#landline-ata-grandstream-ht813) for details.
+- `INBOUND_SCREENING` applies the same rules to Android and landline calls. Unknown or withheld
+  callers get a busy signal or ring `SCREENED_RING_EXTENSION` for 30 seconds. Internal extensions bypass screening.
+- **Upgrading** from an earlier version? Your existing `INBOUND_LANDLINE_SCREENING` value now controls both
+  gateways. Rename it to `INBOUND_SCREENING` when convenient. The new name takes precedence if both are set.
 - If the file is missing or invalid, a warning is logged and all callers are treated as unknown. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
 - Routine bridge logs mask phone numbers. Call records, webhook payloads and PBX diagnostics can contain full numbers.
