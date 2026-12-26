@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { testDataDir } from './test-data.ts';
 import type { Ari } from '../src/ari.ts';
-import { chooseGateway, readGateways } from '../src/gateways.ts';
+import { availableGateways, chooseGateway, readGateways } from '../src/gateways.ts';
 
 const destination = '+12025550123';
 const defaults = {
@@ -14,10 +14,11 @@ const ari = Object.assign(new EventEmitter(), {
   connected: true, endpoint: async (_tech: string, _name: string): Promise<unknown> => ready,
   hangup: async () => {}, originate: async () => {},
 });
-const preview = (env: NodeJS.ProcessEnv = {}) => chooseGateway(destination, {
-  androidGwEnabled: true, realWorldDialling: true, deniedPrefixes: [],
-  gateways: readGateways({ ...defaults, ...env }),
-}, ari);
+const preview = async (env: NodeJS.ProcessEnv = {}) => {
+  const gateways = readGateways({ ...defaults, ...env });
+  const policy = { androidGwEnabled: true, realWorldDialling: true, deniedPrefixes: [], gateways };
+  return chooseGateway(destination, gateways, await availableGateways(destination, policy, ari));
+};
 
 assert.equal((await preview()).line.id, 'landline');
 assert.equal((await preview({ MCP_LANDLINE_BLOCK_COUNTRIES: '1' })).line.id, 'android');
@@ -70,6 +71,10 @@ try {
   ari.emit('event', { type: 'ChannelDestroyed', cause: 17, channel: { id: 'out-' + record.id } });
   assert.equal(record.status, 'busy');
   assert.equal(attempts, 2);
+  config.maxConcurrent = 2;
+  const simultaneous = await Promise.all([dial(), dial()]);
+  assert.deepEqual(simultaneous.map(r => r.gateway).sort(), ['android', 'landline']);
+  assert.equal(attempts, 4);
 } finally {
   await calls.shutdown();
 }
