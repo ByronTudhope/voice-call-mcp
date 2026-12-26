@@ -1,0 +1,73 @@
+export const $ = selector => document.querySelector(selector);
+export const values = form => Object.fromEntries(new FormData(form));
+const escape = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+class Markup {
+  constructor(content) { this.content = content; }
+  toString() { return this.content; }
+}
+function render(value) {
+  if (Array.isArray(value)) return value.map(render).join('');
+  return value instanceof Markup ? value.content : escape(value);
+}
+export function html(parts, ...args) {
+  return new Markup(parts.reduce((result, part, i) => result + render(args[i - 1]) + part, ''));
+}
+
+const paths = {
+  overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  calls: 'M3 5a2 2 0 0 1 2-2h3l2 5-2 2c1 3 3 5 6 6l2-2 5 2v3a2 2 0 0 1-2 2C11 21 3 13 3 5Z',
+  tasks: 'M3 10a9 9 0 1 1 2 8 M3 4v6h6 M12 7v5l3 2',
+  contacts: 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2 M9.5 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8 M17 4a4 4 0 0 1 0 7 M21 21v-2a4 4 0 0 0-3-4',
+  routing: 'M5 21v-6c0-5 14-3 14-9V3 M15 7l4-4 4 4 M5 15V3 M1 7l4-4 4 4',
+  prompts: 'M4 3h16v14H9l-5 4z M8 8h8 M8 12h5',
+  settings: 'M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M8 4h4v4H8z M14 10h4v4h-4z M6 16h4v4H6z',
+  refresh: 'M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6',
+  device: 'M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1 M11 18h2',
+  add: 'M5 12h14M12 5v14', close: 'M6 6l12 12M18 6 6 18', next: 'M9 6l6 6-6 6',
+  arrow: 'M4 12h16m-6-6 6 6-6 6', menu: 'M3 5h18M3 12h18M3 19h18',
+  logout: 'M10 3H4v18h6M9 12h12l-5-5m5 5-5 5',
+  inbound: 'M19 5 5 19M5 7v12h12', outbound: 'M5 19 19 5H7m12 0v12',
+  activity: 'M2 12h5l3-9 4 18 3-9h5', calendar:'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16',
+  clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',
+};
+export const icon = name => html`<svg aria-hidden="true" class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+export const human = text => String(text ?? '').replaceAll('_', ' ').replaceAll('-', ' ').replace(/^./, x => x.toUpperCase());
+export const title = key => key.toLowerCase().split('_').map(word =>
+  /^(sip|mcp|ari|ai|pstn|usd|ws|ssh|ip|id|url|api|pbx|sbc|lan)$/.test(word) ? word.toUpperCase() : word).join(' ').replace(/^./, c => c.toUpperCase());
+export const stamp = value => value ? new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+export const time = value => value ? new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never';
+export const empty = text => html`<p class="empty">${text}</p>`;
+export const button = (label, action, id = '', kind = '', glyph = '') =>
+  html`<button type="button" class="${kind}" data-do="${action}" data-id="${id}">${glyph ? icon(glyph) : ''}${label}</button>`;
+export const link = (label, action, id) => button(label, action, id, 'link');
+export const pill = state => {
+  const tone = ['open','online','completed','success','answered','connected'].includes(state) ? 'green' :
+    ['failed','offline','rejected','busy','disconnected'].includes(state) ? 'red' :
+    ['pending','ringing','stale','no_answer'].includes(state) ? 'amber' : '';
+  return html`<span class="badge ${tone}">${human(state || 'unknown')}</span>`;
+};
+export const options = (entries, value) => entries.map(entry => {
+  const [id, name] = Array.isArray(entry) ? entry : [entry, human(entry)];
+  return html`<option value="${id}" ${id === value ? 'selected' : ''}>${name}</option>`;
+});
+export const input = (label, name, value = '', type = 'text', required = false) =>
+  html`<label>${label}<input type="${type}" name="${name}" value="${value}" ${required ? 'required' : ''}></label>`;
+export const textArea = (label, name, value, rows = 3) =>
+  html`<label>${label}<textarea name="${name}" rows="${rows}">${value}</textarea></label>`;
+export const select = (label, name, entries, value) =>
+  html`<label>${label}<select name="${name}">${options(entries, value)}</select></label>`;
+export const check = (label, name, checked, value = 'yes') =>
+  html`<label class="check"><input name="${name}" type="checkbox" value="${value}" ${checked ? 'checked' : ''}>${label}</label>`;
+export const info = (label, value) => value !== undefined && value !== '' && value !== null ?
+  html`<div class="detail"><strong>${label}</strong><div>${value}</div></div>` : '';
+export const tabs = (entries, current, action) => html`<div class="tabs">${Object.entries(entries).map(([id, label]) =>
+  button(label, action, id, id === current ? 'selected' : ''))}</div>`;
+export function modal(title, body) {
+  const dialog = $('#details');
+  dialog.innerHTML = html`<div class="dialoghead"><h2>${title}</h2>${button('','close','','icon','close')}</div>
+    <section>${body}<p class="error" role="alert"></p></section>`;
+  dialog.querySelector('button').ariaLabel = 'Close';
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}

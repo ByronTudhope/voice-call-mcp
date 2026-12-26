@@ -5,6 +5,7 @@ import { CallManager } from './calls.ts';
 import { startMcp } from './mcp.ts';
 import { database } from './store.ts';
 import { recoverCallbacks } from './callbacks.ts';
+import { startDashboard } from './admin/server.ts';
 
 function fatal(msg: string, code = 78): never {
   console.error(`\n[mcp-voice-calls-bridge] ${msg}\n`);
@@ -24,6 +25,7 @@ const ari = new Ari(config.ariUrl, config.ariUser, config.ariPassword, config.ar
 const calls = new CallManager(ari);
 const media = startMediaServer(config.mediaPort, config.mediaUser, config.mediaPassword, (conn) => calls.attachMedia(conn), config.mediaHost);
 const mcp = startMcp(calls, ari);
+const dashboard = startDashboard(calls, ari);
 ari.start();
 
 let stopping = false;
@@ -33,6 +35,7 @@ const shutdown = async () => {
   log('main', 'shutting down');
   setTimeout(() => process.exit(1), 9000).unref();
   mcp.close();
+  dashboard?.close();
   media.close();
   await calls.shutdown();
   ari.stop();
