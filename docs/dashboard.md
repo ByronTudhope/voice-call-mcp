@@ -30,6 +30,8 @@ then accepts only that origin and sets a secure cookie. Keep MCP authentication 
 
 - **Overview** shows Asterisk connectivity and PJSIP endpoint states. Samples refresh every 15 seconds.
   A stale reading means the last refresh failed. Check Asterisk before relying on an old registration.
+  After a successful [update check](updates.md), it also shows the time, release track and revisions
+  that the host compared. Changing tracks in Settings takes effect on the next check after applying `.env`.
 - **Call history** searches by name, number or call ID. Select a call for its transcript, context,
   questions, transfer status and costs. Follow the links to a saved contact or a callback.
 - **Callbacks** shows deadlines and active tasks. Complete or cancel a task to stop the agent using it.

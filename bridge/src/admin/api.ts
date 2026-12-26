@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Ari } from '../ari.ts';
 import type { CallManager } from '../calls.ts';
 import { config } from '../config.ts';
@@ -13,6 +15,22 @@ import { carrierEstimate, lookupRate } from '../rates.ts';
 import { previewConfig, saveSettings, settingsView } from './settings.ts';
 
 export class InvalidEdit extends Error {}
+const updateStatus = z.object({
+  checked_at: z.iso.datetime({ offset: true }),
+  track: z.enum(['stable', 'beta', 'development']),
+  current: z.string().max(100),
+  revision: z.string().regex(/^(?:sha256:[0-9a-f]{64}|[0-9a-f]{40})$/),
+  target: z.string().max(100),
+  target_revision: z.string().regex(/^[0-9a-f]{40}$/),
+});
+
+function lastUpdateCheck() {
+  try {
+    const text = readFileSync(join(config.dataDir, 'update-status.json'), 'utf8');
+    return updateStatus.parse(JSON.parse(text));
+  } catch { return null; }
+}
+
 const string = z.string();
 const id = string.min(1).max(120);
 const changes = z.record(string, string);
@@ -84,6 +102,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
         const open = database().prepare("SELECT count(*) AS n FROM callback_tasks WHERE status='open' AND expires_at > ?").get(Date.now());
         return {
           devices, refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
+          maintenance: maintenanceLocked(), update: lastUpdateCheck(),
           active: calls.activeCount(), counts, callbacks: open?.n, timezone: config.timezone,
           recent: history('', 0).rows.slice(0, 6),
           routes: (['android', 'landline'] as const).map(line =>
