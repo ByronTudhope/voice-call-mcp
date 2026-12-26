@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Set up the bridge in a browser or terminal](docs/setup.md#guided-setup). Both interfaces resume
+  existing installs, check an isolated mock call and keep live voice and paid dialling opt-in.
 - [Set separate country rules](docs/configuration.md#mcp-gateway-policy) for outgoing MCP calls on Android
   and landline gateways. Existing fixed routes and direct owner dialling stay unchanged.
 - The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator

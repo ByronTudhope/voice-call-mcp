@@ -30,7 +30,7 @@ const requestedHandoffModes = configuredHandoffModes === 'off'
   ? []
   : configuredHandoffModes?.split(',').map(mode => mode.trim()).filter(Boolean);
 
-const parseConfig = (env: NodeJS.ProcessEnv) => ({
+export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
   xaiKey: env.XAI_API_KEY ?? '',
   liveUrl: str(env.XAI_REALTIME_URL, 'wss://api.x.ai/v1/realtime'),
