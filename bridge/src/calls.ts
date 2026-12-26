@@ -14,7 +14,7 @@ import { Screening } from './screening.ts';
 import { CallStore } from './call-store.ts';
 import { maintenanceLocked } from './maintenance.ts';
 import { carrierEstimate } from './rates.ts';
-import { chooseGateway, type GatewayId } from './gateways.ts';
+import { availableGateways, chooseGateway, type GatewayId } from './gateways.ts';
 import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, transfersEnabled, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
@@ -303,10 +303,12 @@ export class CallManager extends EventEmitter {
     } else if (/^\+?[\d\s\-().]{7,25}$/.test(dest) && dest.replace(/\D/g, '').length >= 7) {
       dest = dest.replace(/[\s\-().]/g, '');
       const policy = config.gateways;
-      const { line, rate, reason } = await chooseGateway(dest, config, this.ari, id => this.gatewayBusy(id));
+      const available = await availableGateways(dest, config, this.ari);
       if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
       if (policy !== config.gateways) throw new Error('Gateway settings changed during setup.');
       if (this.stopping) throw new Error('Bridge is shutting down');
+      const idle = policy.mode === 'auto' ? available.filter(line => !this.gatewayBusy(line.id)) : available;
+      const { line, rate, reason } = chooseGateway(dest, policy, idle);
       gateway = line.id;
       gatewayReason = reason;
       carrierRate = { currency: config.gateways.currency, prefix: rate?.prefix ?? null, perMinute: rate?.perMinute ?? null };
@@ -317,9 +319,6 @@ export class CallManager extends EventEmitter {
     if (this.activeCount() >= config.maxConcurrent) throw new Error(`Too many active calls (limit ${config.maxConcurrent}).`);
     if (!this.ari.connected) throw new Error('Asterisk ARI is not connected.');
 
-    if (gateway && config.gateways.mode === 'auto' && this.gatewayBusy(gateway)) {
-      throw new Error('Selected gateway became busy during setup.');
-    }
     const language = p.language === undefined ? config.languages.defaults.outbound : config.languages.check(p.language);
     const voicemail = p.outboundVoicemail && approveOutboundMessage(p.outboundVoicemail, gateway);
     if (p.greetingId !== undefined) greetingChoices(config.greetings, 'outbound', language, p.greetingId);

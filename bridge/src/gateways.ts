@@ -110,15 +110,10 @@ export interface GatewayChoice {
   reason: 'fixed' | 'lowest_rate' | 'primary_tie' | 'unpriced_fallback';
 }
 
-export async function chooseGateway(
+export async function availableGateways(
   e164: string, policy: Policy, ari: Pick<Ari, 'connected' | 'endpoint'>,
-  busy: (id: GatewayId) => boolean = () => false,
-): Promise<GatewayChoice> {
-  const { mode, fixed, fallback } = policy.gateways;
-  if (mode === 'fixed') {
-    const line = fixedGateway(e164, policy);
-    return { line, rate: lookupRate(line, e164), reason: 'fixed' };
-  }
+): Promise<Gateway[]> {
+  if (policy.gateways.mode === 'fixed') return [fixedGateway(e164, policy)];
 
   const permitted = eligibleGateways(e164, policy);
   if (!permitted.length) throw new Error('No enabled gateway permits this destination.');
@@ -130,8 +125,13 @@ export async function chooseGateway(
     } catch { /* Unverified endpoints are unavailable. */ }
   }));
   if (!ari.connected) throw new Error('Asterisk ARI disconnected during gateway selection.');
-  const available = checks.filter((line): line is Gateway => line !== undefined && !busy(line.id));
+  return checks.filter(line => line !== undefined);
+}
+
+export function chooseGateway(e164: string, gateways: GatewayConfig, available: Gateway[]): GatewayChoice {
+  const { mode, fixed, fallback } = gateways;
   if (!available.length) throw new Error('No permitted gateway is online and idle.');
+  if (mode === 'fixed') return { line: available[0], rate: lookupRate(available[0], e164), reason: 'fixed' };
 
   const priced = available.flatMap(line => {
     const rate = lookupRate(line, e164);
