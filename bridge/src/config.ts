@@ -101,6 +101,7 @@ export const config = {
   handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE),   // inbound calls answered by the agent
   handoffTarget: (() => { const s = str(env.HANDOFF_TARGET, '1006').trim(); return /^\d{3,7}$/.test(s) ? s : '1006'; })(), // from-internal extension
   handoffConnectTone: bool(env.HANDOFF_CONNECT_TONE, true),
+  handoffWaitAudio: str(env.HANDOFF_WAIT_AUDIO, 'ringback').trim().toLowerCase(),
   handoffRingSeconds: Math.max(5, int(env.HANDOFF_RING_SECONDS, 30)),
   handoffBriefMaxSec: Math.max(5, int(env.HANDOFF_BRIEF_MAX_SECONDS, 30)),     // warm/monitored: connect anyway after this
   handoffMonitorMaxSec: Math.max(60, int(env.HANDOFF_MONITOR_MAX_SECONDS, 3600)), // monitored: stop monitoring (call continues) after this
@@ -137,6 +138,7 @@ export function validateConfig(): void {
   }
   if (env.GROK_MODE && !/^(mock|live)$/i.test(env.GROK_MODE)) throw new Error('Invalid GROK_MODE');
   if (!['e164', 'pstn'].includes(config.gwDialFormat)) throw new Error('Invalid GW_DIAL_FORMAT');
+  if (!['ringback', 'music', 'silence'].includes(config.handoffWaitAudio)) throw new Error('Invalid HANDOFF_WAIT_AUDIO');
   if (!['off', 'always', 'unavailable'].includes(config.voicemailMode)) throw new Error('Invalid VOICEMAIL_MODE');
   if (!config.voicemailGreeting || config.voicemailGreeting.length > 1000) throw new Error('Invalid VOICEMAIL_GREETING');
   if (config.voicemailMode === 'unavailable' && (!/^\d{3,7}$/.test(str(env.HANDOFF_TARGET, '1006').trim()) ||

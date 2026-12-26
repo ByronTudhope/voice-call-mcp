@@ -58,7 +58,7 @@ sequenceDiagram
   participant B as Bridge / Asterisk
   participant O as Your phone (HANDOFF_TARGET)
   A->>R: "One moment, I'll put you through"
-  B->>R: moved to a hold bridge, music on hold
+  B->>R: moved to a private bridge with ringback
   B->>O: ring Local/<HANDOFF_TARGET>@from-internal (HANDOFF_RING_SECONDS)
   alt answered
     A->>O: brief (warm / monitored)
@@ -77,7 +77,8 @@ sequenceDiagram
 - When you hear a short tone, you’re connected and can speak. Only your phone gets the tone, after any
   private briefing. To turn it off for all transfer modes, set `HANDOFF_CONNECT_TONE=false` in `.env` and
   run `docker compose up -d bridge`. Asterisk generates the tone without a sound file.
-- Hold music comes from the default music-on-hold class (`./scripts/get-moh.sh`). Without it, the caller hears silence.
+- The other party hears Asterisk's ring tone while you answer and during the private brief.
+  Set `HANDOFF_WAIT_AUDIO=music` for [hold music](asterisk.md#hold-music) or `silence` for a quiet wait.
 - If the brief reaches `HANDOFF_BRIEF_MAX_SECONDS`, the bridge cuts it short. It confirms the AI is muted in Asterisk before reconnecting the caller. If isolation fails or the owner drops during the private brief, the call ends to protect the conversation. An unanswered ring still returns to the agent.
 - Monitored stops listening after `HANDOFF_MONITOR_MAX_SECONDS`; the call itself continues. While monitoring, the
   agent's audio is muted, anything it starts saying is cancelled and its tool calls are ignored. After the brief both

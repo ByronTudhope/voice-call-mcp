@@ -5,6 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Callers hear ringing during handoffs, including private briefings. Set `HANDOFF_WAIT_AUDIO` to `music` or `silence` to change it.
 - Restrict the Call Operator's transfer modes with `HANDOFF_ALLOWED_MODES`. Set it to `off` to disable all transfers,
   including voice agent requests and keypad takeover. Live listen can still join on mute.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
