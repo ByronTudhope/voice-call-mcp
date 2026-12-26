@@ -41,7 +41,10 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `MOCK_GROK_URL` | `ws://127.0.0.1:8091/v1/realtime` | The mock-grok container (`--profile mock`) |
 | `GROK_MODEL` | `grok-voice-latest` | |
 | `GROK_VOICE` | `eve` | |
-| `GROK_LANGUAGE_HINT` | `en` | |
+| `GROK_LANGUAGE_HINT` | `en` | Transcription hint |
+| `INBOUND_VOICE_LANGUAGE` / `OUTBOUND_VOICE_LANGUAGE` | `en` | Preferred spoken language for each direction, e.g. `es` or `pt-BR` |
+| `VOICE_LANGUAGE_POLICY` | `all` | `all`, `allowlist` or `blocklist` |
+| `VOICE_LANGUAGES` | (empty) | Comma-separated language codes. Each entry covers every regional variant. Both defaults must be permitted |
 | `GROK_TOOL_FORMAT` | `flat` | `flat` or `nested` function-tool JSON shape |
 | `OUTBOUND_GREET_WAIT_MS` | `2500` | How long the agent waits for the other side to speak first on outbound calls |
 | `BARGE_IN_SEND_CANCEL` | `false` | Send `response.cancel` when the caller talks over the agent |
@@ -123,8 +126,9 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 |---|---|---|
 | `LIVE_LISTEN_ENABLED` | `false` | [Ring the owner on mute](handoff.md#live-listen) for incoming and outgoing agent calls. Uses `HANDOFF_TARGET` and `HANDOFF_RING_SECONDS` |
 | `LIVE_LISTEN_TAKEOVER_KEY` | `*` | One key on the owner's phone to take over. Choose a digit, `*` or `"#"` |
-| `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument |
-| `HANDOFF_INBOUND_MODE` | `off` | Same, for inbound calls the agent answers |
+| `HANDOFF_ALLOWED_MODES` | `warm,cold,monitored` when unset | Comma-separated modes the Call Operator may request. `off` or an empty value disables all transfers. See [handoff permissions](handoff.md#handoff-permissions) |
+| `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument. Falls back to `off` if the configured mode is outside the allowlist |
+| `HANDOFF_INBOUND_MODE` | `off` | Agent handoff mode for inbound calls. Full transfer disable takes precedence |
 | `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |
 | `HANDOFF_CONNECT_TONE` | `true` | Play a short tone only to the person receiving the handoff once connected |
 | `HANDOFF_WAIT_AUDIO` | `ringback` | Other party's audio until connected, including during the brief. Choose `ringback`, `music` or `silence` |

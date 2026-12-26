@@ -30,6 +30,7 @@ export interface CallRecord {
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
   voicemail?: boolean;
+  language?: string;
   objective: string;
   instructions: string;
   conversationContext: string;
