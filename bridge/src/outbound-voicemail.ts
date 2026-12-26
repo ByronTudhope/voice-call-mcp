@@ -1,4 +1,4 @@
-import { AnswerDetector, answerTool, type AnswerKind } from './answer-detector.ts';
+import { AnswerDetector, answerTool, operatorMenuKey, type AnswerKind } from './answer-detector.ts';
 import type { Runtime } from './call-types.ts';
 import { config, parseCallbackNumber } from './config.ts';
 import type { GatewayId } from './gateways.ts';
@@ -31,6 +31,7 @@ export function approveOutboundMessage(input: OutboundVoicemailInput, gateway?: 
 
 const MESSAGE_ID = 'outbound-voicemail';
 const LISTEN_MS = 20_000;
+const MAX_MENU_KEYS = 3;
 const PLAY_MS = 25_000;
 
 interface AnswerHost {
@@ -40,6 +41,8 @@ interface AnswerHost {
   transcript(text: string): void;
   classified?(kind: AnswerKind): void;
   callbackEnabled?(): boolean;
+  sendMenuKey?(key: string): Promise<void>;
+  menuChoices?: string[];
 }
 
 function voiceConfig() {
@@ -54,16 +57,19 @@ function voiceConfig() {
 
 export class OutboundAnswer {
   readonly detector = new AnswerDetector();
-  private phase: 'listening' | 'preparing' | 'speaking' | 'ended' | 'human' = 'listening';
+  private phase: 'listening' | 'ringing' | 'preparing' | 'speaking' | 'ended' | 'human' = 'listening';
   private classifier?: GrokSession;
   private speaker?: GrokSession;
   private priorSeconds = 0;
   private priorTextItems = 0;
   private deadline?: NodeJS.Timeout;
+  private listenUntil?: number;
   private humanTimer?: NodeJS.Timeout;
   private synthesisDone = false;
   private played = false;
   private pendingAudio = Buffer.alloc(0);
+  private readonly menus = new Set<string>();
+  private menuPending = false;
   private readonly rt: Runtime;
   private readonly message?: OutboundVoicemailInput;
   private readonly host: AnswerHost;
@@ -79,9 +85,25 @@ export class OutboundAnswer {
   textItems(): number { return this.priorTextItems + (this.classifier?.textItems ?? 0) + (this.speaker?.textItems ?? 0); }
 
   answered(): void {
+    const wait = this.rt.rec.humanHandoffMode ? this.rt.rec.maxDurationSec * 1000 : LISTEN_MS;
+    this.listenUntil ??= Date.now() + wait;
     this.deadline = setTimeout(() => {
       this.finish('skipped', this.detector.kind === 'voicemail' ? 'no_recording_cue' : 'answer_uncertain');
-    }, LISTEN_MS);
+    }, Math.max(0, this.listenUntil - Date.now()));
+  }
+
+  releaseHuman(): void {
+    this.phase = 'human';
+    if (this.message) this.rt.rec.outboundVoicemail = { state: 'skipped', reason: 'human_answer' };
+    this.close();
+    this.host.save();
+  }
+
+  resumeScreening(): void {
+    if (this.phase !== 'ringing') return;
+    this.phase = 'listening';
+    this.answered();
+    this.considerAnswer();
   }
 
   private async connect(voice: GrokSession): Promise<void> {
@@ -95,10 +117,11 @@ export class OutboundAnswer {
     const voice = new GrokSession(this.rt.rec.id);
     this.classifier = voice;
     voice.on('event', event => {
-      if (this.classifier === voice && this.phase === 'listening') this.classifyEvent(voice, event);
+      if (this.classifier === voice && (this.phase === 'listening' || this.phase === 'ringing')) this.classifyEvent(voice, event);
     });
     voice.on('close', () => {
-      if (this.classifier === voice && this.phase === 'listening') this.finish('skipped', 'voice_error');
+      if (this.classifier !== voice) return;
+      if (this.phase === 'listening') this.finish('skipped', 'voice_error');
     });
     try {
       await this.connect(voice);
@@ -117,11 +140,12 @@ export class OutboundAnswer {
 
   private classifyEvent(voice: GrokSession, event: any): void {
     const previous = this.detector.kind;
+    let transcript: string | undefined;
     if (event.type === 'conversation.item.input_audio_transcription.completed' && typeof event.transcript === 'string') {
-      const text = event.transcript.trim();
-      if (!text) return;
-      this.host.transcript(text);
-      this.detector.observeTranscript(text);
+      transcript = event.transcript.trim();
+      if (!transcript) return;
+      this.host.transcript(transcript);
+      this.detector.observeTranscript(transcript);
     } else if (event.type === 'response.function_call_arguments.done' && event.name === answerTool.name) {
       try { this.detector.observeModel(JSON.parse(event.arguments)?.kind); } catch { /* malformed model output */ }
       voice.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: event.call_id, output: '{}' } });
@@ -133,7 +157,18 @@ export class OutboundAnswer {
       return;
     }
     if (previous !== this.detector.kind) this.host.classified?.(this.detector.kind);
+    if (transcript && this.phase === 'listening' && this.detector.kind === 'menu') this.navigateMenu(transcript);
     this.considerAnswer();
+  }
+
+  private navigateMenu(transcript: string): void {
+    if (!this.host.sendMenuKey || this.menuPending || this.menus.size >= MAX_MENU_KEYS) return;
+    const key = operatorMenuKey(transcript, this.host.menuChoices?.[this.menus.size]);
+    const menu = transcript.toLowerCase().replace(/[^a-z0-9*#]/g, '');
+    if (!key || this.menus.has(menu)) return;
+    this.menus.add(menu);
+    this.menuPending = true;
+    void this.host.sendMenuKey(key).finally(() => { this.menuPending = false; });
   }
 
   observeConversation(text: string): void {
@@ -147,7 +182,7 @@ export class OutboundAnswer {
     if (!this.active) return false;
     if (this.phase === 'ended' || this.rt.ended || this.rt.ending) return true;
     this.detector.observeAudio(chunk);
-    if (this.phase === 'listening') {
+    if (this.phase === 'listening' || this.phase === 'ringing') {
       if (this.classifier?.open) this.classifier.appendAudio(chunk);
       else this.pendingAudio = Buffer.concat([this.pendingAudio, chunk]).subarray(-16_000);
       if (this.detector.remoteActive && this.humanTimer) { clearTimeout(this.humanTimer); this.humanTimer = undefined; }
@@ -179,10 +214,12 @@ export class OutboundAnswer {
         this.humanTimer = undefined;
         if (this.phase !== 'listening' || this.rt.ended || this.rt.ending ||
             !this.detector.remoteQuiet || this.detector.kind !== 'human') return;
-        this.phase = 'human';
-        if (this.message) this.rt.rec.outboundVoicemail = { state: 'skipped', reason: 'human_answer' };
-        this.close();
-        this.host.save();
+        if (this.rt.rec.humanHandoffMode) {
+          this.phase = 'ringing';
+          clearTimeout(this.deadline);
+        } else {
+          this.releaseHuman();
+        }
         this.host.human();
       }, 350);
     }
@@ -260,7 +297,13 @@ export class OutboundAnswer {
     this.rt.rec.outboundVoicemail = { state, ...(reason && { reason }) };
     this.rt.rec.summary = state === 'played' ? 'Voicemail playback completed. Delivery could not be verified.'
       : state === 'attempted' ? 'Voicemail playback was attempted.' : 'No outbound voicemail was played.';
-    this.rt.rec.endReason ??= 'outbound_voicemail';
+    if (this.rt.rec.humanHandoffMode && reason === 'answer_uncertain') {
+      this.rt.rec.outcome = 'no_human_answer';
+      this.rt.rec.endReason ??= 'human_answer_timeout';
+      this.rt.rec.summary = 'No likely human answered within the screening window.';
+    } else {
+      this.rt.rec.endReason ??= 'outbound_voicemail';
+    }
     this.rt.ending = true;
     this.close();
     this.host.save();

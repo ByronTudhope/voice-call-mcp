@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Opt in to warm or cold handoff when the outbound answer sounds human. The bridge waits through
+  queues, follows operator menu options and collects a callback message if the owner misses the ring.
+
 - Opt in to leaving an approved outbound voicemail with a reachable return number and a callback task.
   The bridge waits for a recording cue and reports playback separately from mailbox delivery.
 

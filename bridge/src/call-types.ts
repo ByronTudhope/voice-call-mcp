@@ -39,6 +39,7 @@ export interface CallRecord {
   remoteParty: string;           // who is on the other end
   voicemail?: boolean;
   outboundVoicemail?: OutboundVoicemailResult;
+  humanHandoffMode?: 'warm' | 'cold';
   language?: string;
   greetingId?: string;
   objective: string;
@@ -94,6 +95,8 @@ export interface CallEvent {
   status?: CallStatus; question_id?: string; question?: string; urgency?: string; end_reason?: string;
   handoff_status?: HandoffState | 'unanswered_message'; handoff_mode?: string; reason?: string;
   message?: HandoffInfo['message'] | null;
+  summary?: string;
+  callback_task_id?: string;
 }
 export const BUSY_CAUSES = new Set([17]);
 export const NOANSWER_CAUSES = new Set([18, 19, 20]);
@@ -104,6 +107,7 @@ export interface Runtime {
   abandoned?: boolean;          // caller hung up during the answer delay
   voicemailListening?: boolean;
   outboundAnswer?: OutboundAnswer;
+  humanHandoffCallbackNumber?: string;
   greetTimer?: NodeJS.Timeout;
   greetingChoices?: Greeting[];
   rec: CallRecord;
@@ -143,6 +147,7 @@ export interface Runtime {
   handoff?: {
     ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number;
     ownerGone?: boolean; connecting?: boolean; callerHeld?: boolean;
+    humanAnswer?: boolean; holding?: boolean;
     listener?: 'ringing' | 'joining' | 'listening';
   };
   protectedSpeech?: boolean;
