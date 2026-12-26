@@ -156,6 +156,9 @@ export class Handoffs {
     rt.rec.outcome ??= 'handed_off';
     rt.rec.summary ??= `${config.agentName} handed the call to ${config.ownerName} (${info.mode}).${info.brief ? ` Brief: ${info.brief}` : ''}`;
     this.emitHandoff(rt, 'connected');
+    if (config.handoffConnectTone) {
+      void this.playConnectTone(h.ownerChannelId).catch(() => log('calls', `${rt.rec.id} handoff tone unavailable`));
+    }
     if (info.mode === 'monitored') {
       this.host.operatorMessage(rt, `${config.ownerName} is now talking to the other person. You are a silent monitor: say nothing at all and call no tools, whatever is said, until the call ends.`);
       this.host.records.addTranscript(rt, 'event', `Connected ${config.ownerName} with the other party; ${config.agentName} monitoring silently (from here "caller" lines are both parties)`);
@@ -164,6 +167,20 @@ export class Handoffs {
       await this.detachAi(rt, `Connected ${config.ownerName} with the other party; ${config.agentName} left the call`);
     }
     this.host.records.save(rt);
+  }
+
+  private async playConnectTone(channelId: string): Promise<void> {
+    const id = encodeURIComponent(channelId);
+    // Play once on the recipient's channel. Bridge playback would also reach the caller.
+    try {
+      await this.host.ari.req('POST', `/channels/${id}/play/connect-${id}`, { media: 'tone:!880/180' });
+      await sleep(200);
+    } finally {
+      // Even a non-repeating tone can leave Asterisk waiting for an explicit playback stop.
+      await this.host.ari.req('DELETE', `/playbacks/connect-${id}`).catch(e => {
+        if (e.status !== 404) throw e;
+      });
+    }
   }
 
   /** Drop the agent's realtime session and media leg; the owner and the remote party stay bridged. */

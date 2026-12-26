@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- After a handoff, only the person taking the call hears a short connection tone. Set `HANDOFF_CONNECT_TONE=false` to disable it.
+
 ## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
 
 [Beta release notes](docs/release-notes.md)
