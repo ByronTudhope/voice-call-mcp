@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { CallManager } from '../calls.ts';
 import type { Ari } from '../ari.ts';
 import { adminApi, InvalidEdit } from './api.ts';
-import { validateDashboardAccess } from './fields.ts';
+import { dashboardAccess, privateAddress } from './fields.ts';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -19,17 +19,20 @@ const digest = (value: string) => createHash('sha256').update(value).digest();
 const lifetime = 30 * 60 * 1000;
 
 export function startDashboard(calls: CallManager, ari: Ari, env = process.env, now = Date.now) {
-  const password = env.DASHBOARD_PASSWORD;
-  const tailnetUser = env.DASHBOARD_TAILSCALE_USER;
-  if (!password && !tailnetUser) return;
-  validateDashboardAccess(env);
+  const { host, password } = dashboardAccess(env);
+  if (!password) return;
   const port = Number(env.DASHBOARD_PORT || 8789);
   const proxy = env.DASHBOARD_ORIGIN;
-  if (password && (password.trim().length < 16 || password === env.MCP_TOKEN)) {
+  if ((env.DASHBOARD_PASSWORD && password.trim().length < 16) || password === env.MCP_TOKEN) {
     throw new Error('Use a separate DASHBOARD_PASSWORD of at least 16 characters.');
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid DASHBOARD_PORT');
-  const origins = new Set(proxy ? [proxy] : [`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+  if (proxy && (!proxy.startsWith('https://') || URL.parse(proxy)?.origin !== proxy)) {
+    throw new Error('Use a private HTTPS origin in DASHBOARD_ORIGIN');
+  }
+  const lan = host !== '127.0.0.1';
+  const origins = new Set([proxy || 'http://' + host + ':' + port]);
+  if (!proxy && !lan) origins.add('http://localhost:' + port);
   const api = adminApi(calls, ari);
   let session = '', until = 0;
   const failures: number[] = [];
@@ -45,11 +48,9 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       res.end(JSON.stringify(value));
     };
     try {
+      if (lan && !privateAddress(req.socket.remoteAddress ?? '')) return send(403, { error: 'Use the local network.' });
       const origin = (proxy ? 'https://' : 'http://') + req.headers.host;
       if (!origins.has(origin)) return send(403, { error: 'Unrecognised host.' });
-      if (tailnetUser && req.headers['tailscale-user-login'] !== tailnetUser) {
-        return send(403, { error: 'Use the administrator’s Tailscale account.' });
-      }
       const file = assets.get(req.url ?? '');
       if (req.method === 'GET' && file) {
         const bytes = readFileSync(new URL(file[0], import.meta.url));
@@ -69,14 +70,10 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         chunks.push(chunk);
       }
       const input = JSON.parse(Buffer.concat(chunks).toString());
-      if (tailnetUser) {
-        res.setHeader('X-Dashboard-Auth', 'tailscale');
-        return send(200, (await api(input)) ?? {});
-      }
       if (input?.action === 'login') {
         while (failures.length && failures[0] <= now() - 60_000) failures.shift();
         if (failures.length >= 6) return send(429, { error: 'Too many attempts. Try again in a minute.' });
-        if (!password || typeof input.password !== 'string' || !timingSafeEqual(digest(input.password), digest(password))) {
+        if (typeof input.password !== 'string' || !timingSafeEqual(digest(input.password), digest(password))) {
           failures.push(now());
           return send(401, { error: 'Incorrect administrator password.' });
         }
@@ -101,6 +98,6 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       send(400, { error: error instanceof InvalidEdit ? error.message : 'Unable to process this request. Check the input and try again.' });
     }
   });
-  server.listen(port, env.DASHBOARD_DESKTOP === 'true' ? '0.0.0.0' : '127.0.0.1');
+  server.listen(port, env.DASHBOARD_DESKTOP === 'true' ? '0.0.0.0' : host);
   return server;
 }

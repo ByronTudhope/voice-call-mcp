@@ -27,7 +27,8 @@ when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
 2. **Configure.** On Linux, enter the PBX's private LAN IPv4 address. For [Docker Desktop](desktop.md),
    prepare the separate Linux PBX and enter its SSH address and generated ARI and media passwords.
    Enter names, voice languages, time zone, owner phone extension and voicemail preference.
-   To enable the [dashboard](dashboard.md), give it a separate password of at least 16 characters.
+   Set a separate [dashboard](dashboard.md) password of at least 16 characters to enable it on stable
+   or override the Linux development and beta default of `admin`.
    Leave this field empty to keep the existing password or leave the dashboard off on a new install.
    Save to initialise missing secrets. Reopen to resume. Existing passwords are kept unless
    replaced explicitly. Custom prompts, contacts and unrelated settings are preserved.

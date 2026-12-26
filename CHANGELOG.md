@@ -5,7 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
-- Sign in to the [dashboard](docs/dashboard.md#tailscale-serve) with one Tailscale account without a separate password.
+- On Linux, the beta and development tracks start the dashboard with the default password `admin`.
+  Set `DASHBOARD_LAN_ENABLED=true` for access at the host’s private IP address.
+- Bridge images built by the updater can read their application files even under a restrictive umask.
 
 - [Set up the bridge in a browser or terminal](docs/setup.md#guided-setup). Both interfaces resume
   existing installs, check an isolated mock call and keep live voice and paid dialling opt-in.

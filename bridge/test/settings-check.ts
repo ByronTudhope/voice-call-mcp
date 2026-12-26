@@ -43,9 +43,6 @@ for (const key of Object.keys(credentials)) {
   assert.ok(f.secret && f.configured && !('value' in f));
 }
 assert.throws(() => previewConfig({ HANDOFF_ALLOWED_MODES: 'off,cold' }));
-assert.throws(() => previewConfig({ DASHBOARD_PASSWORD: '' }));
-assert.doesNotThrow(() => previewConfig({ DASHBOARD_PASSWORD: '', DASHBOARD_TAILSCALE_USER: 'owner@example.com',
-  DASHBOARD_ORIGIN: 'https://calls.example.ts.net' }));
 assert.deepEqual(previewConfig({ HANDOFF_ALLOWED_MODES: 'warm' }).handoffAllowedModes, ['warm']);
 assert.equal(previewConfig({ MCP_ANDROID_RATES: '44:0.15' }).gateways.lines[0].rates[0].perMinute, 0.15);
 assert.equal(previewConfig({ INBOUND_SCHEDULE: '[]' }).inboundSchedule.length, 0);
