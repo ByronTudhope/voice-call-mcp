@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Enable Android call screening with `INBOUND_ANDROID_SCREENING=true`. Both gateways share trusted
+  numbers and a fallback extension. Missed-call alerts identify the gateway and group repeats per line.
+
 ## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
 
 [Beta release notes](docs/release-notes.md)

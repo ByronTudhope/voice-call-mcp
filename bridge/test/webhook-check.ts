@@ -37,7 +37,7 @@ check('timeout is logged', logs.some((l) => /call_hang call-start webhook failed
 mode = 'ok'; got = undefined;
 const { fireMissedCallWebhook, formatOwnerTime } = await import('../src/operator.ts');
 const started = new Date().toISOString();
-const missed = { type: 'missed_call_screened' as const, call_id: 'call_miss', direction: 'inbound' as const, status: 'rejected' as const, caller: '+971555500001', time: formatOwnerTime(new Date(started)), timezone: 'Europe/London', reason: 'screened_unknown_caller' as const, count: 1, started_at: started };
+const missed = { type: 'missed_call_screened' as const, source: 'landline' as const, call_id: 'call_miss', direction: 'inbound' as const, status: 'rejected' as const, caller: '+971555500001', time: formatOwnerTime(new Date(started)), timezone: 'Europe/London', reason: 'screened_unknown_caller' as const, count: 1, started_at: started };
 fireMissedCallWebhook(missed);
 await new Promise((r) => setTimeout(r, 300));
 const missSig = crypto.createHmac('sha256', SECRET).update((got as any)?.body ?? '').digest('hex');

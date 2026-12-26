@@ -483,10 +483,8 @@ export class CallManager extends EventEmitter {
           const rt = this.calls.get(args[1]);
           if (!rt || rt.handoff?.ownerChannelId !== ch.id) { await this.ari.hangup(ch.id).catch(() => undefined); return; }
           await this.handoffs.onOwnerAnswered(rt);
-        } else if (args[0] === 'screened-cancel') {
-          await this.screening.cancel(ch, args[1]);
-        } else if (args[0] === 'screened-missed') {
-          await this.screening.onScreenedMissed(ch, args[1] || ch.caller?.number || 'unknown');
+        } else if (args[0] === 'screened-cancel' || args[0] === 'screened-missed') {
+          await this.screening.onScreenedMissed(ch, args[0] === 'screened-cancel' ? args[1] : ch.id);
         }
         return;
       }
@@ -554,8 +552,9 @@ export class CallManager extends EventEmitter {
     const trunk = source === 'landline' || source === 'cellular';
     const raw = String(ch.caller?.number || args[1] || 'unknown');
     const from = trunk && !/^\+?[0-9 ().-]{1,32}$/.test(raw) ? 'unknown' : raw;
-    if (source === 'landline' && config.inboundLandlineScreening && !trunkCallerAllowed(from)) {
-      await this.screening.rejectScreenedLandline(ch, from);
+    const screen = source === 'cellular' ? config.inboundAndroidScreening : config.inboundLandlineScreening;
+    if (trunk && screen && !trunkCallerAllowed(from)) {
+      await this.screening.rejectScreenedCall(ch, from, source);
       return;
     }
     const callerInfo = lookupCaller(from, trunk);

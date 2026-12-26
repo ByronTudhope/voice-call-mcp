@@ -154,6 +154,13 @@ The app passes the real caller number in `P-Asserted-Identity` (the trunk trusts
 the trunk user name and is treated as anonymous. Real-world calls through the gateway use
 `ANDROID_GW_ENDPOINT=android-gw` and `GW_DIAL_FORMAT=e164`. The app always refuses emergency numbers.
 
+To screen mobile calls, set `INBOUND_ANDROID_SCREENING=true` in `.env` and recreate the bridge.
+By default the agent answers all mobile callers. With screening enabled, only
+[trusted numbers](configuration.md#trusted-callers) reach it. Unknown or withheld numbers get
+`486 Busy` unless you set `SCREENED_RING_EXTENSION` to ring a phone for 30 seconds. The fallback
+extension is shared with landline screening. If you change it, render and reload the
+[screening contexts](asterisk.md#option-2-merge-into-an-existing-asterisk) too.
+
 ### Controlling the phone over USB
 
 A spare gateway phone is easiest to manage from the server or another computer over USB, without touching the screen.

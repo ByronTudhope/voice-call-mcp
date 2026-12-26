@@ -20,7 +20,7 @@ The tool descriptions the server sends are the authoritative reference; this pag
 | `send_dtmf` | `call_id`, `digits` | Presses keys (0-9, `*`, `#`) |
 | `hang_up` | `call_id` | Ends an active or ringing call |
 | `get_call_result` | `call_id` | Outcome, summary, transcript, duration, estimated cost, follow-ups |
-| `list_calls` | optional `limit` | Recent calls, newest first, including screened landline calls |
+| `list_calls` | optional `limit` | Recent calls, newest first, including screened gateway calls |
 | `get_call_context` | `call_id` | Same payload as the call-start webhook |
 
 ### Fields of `make_call`
@@ -121,11 +121,12 @@ Sent when the bridge creates an outbound call or accepts an inbound call, before
 
 ### `missed_call_screened`
 
-A landline caller was screened and nobody answered. Repeats from the same number within
+A screened call went unanswered. `source` is `landline` for the ATA or `cellular` for Android.
+Repeats from the same number on the same gateway within
 `SCREENED_CALL_DEBOUNCE_MS` increment the call's `screened_count` instead of sending another POST.
 
 ```json
-{"type": "missed_call_screened", "call_id": "...", "direction": "inbound", "status": "rejected",
+{"type": "missed_call_screened", "source": "cellular", "call_id": "...", "direction": "inbound", "status": "rejected",
  "caller": "+447700900456", "time": "Thursday, 1 January 2026 at 12:00", "timezone": "Europe/London",
  "reason": "screened_unknown_caller", "count": 1, "started_at": "..."}
 ```
@@ -150,7 +151,7 @@ A handoff wasn't answered. Sent when the agent records a message with `take_mess
 
 Sent once when a call finishes, answered or not, in either direction. Off by default: set `CALL_ENDED_WEBHOOK=true`.
 The full transcript includes operator entries and keypad digits. Enabling this may wake your agent after
-every call. Screened landline calls send `missed_call_screened` only.
+every call. Screened gateway calls send `missed_call_screened` only.
 
 ```json
 {"type": "call_ended", "call_id": "...", "direction": "outbound", "remote_party": "+447700900456",

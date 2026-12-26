@@ -40,7 +40,7 @@ exten => _X.,1,Congestion(5)
 exten => _+X.,1,Congestion(5)
 
 [from-android-gw]
-; Inbound cellular calls from the Android gateway go to the AI agent, INBOUND ONLY.
+; The bridge screens incoming Android calls when INBOUND_ANDROID_SCREENING is enabled.
 ; The gateway passes the real caller number in P-Asserted-Identity (trust_id_inbound=yes), so
 ; \${CALLERID(num)} is the number the bridge matches against trusted-callers.json. With no PAI
 ; (withheld number) the caller ID is the trunk user name; treat that as anonymous.
@@ -71,10 +71,10 @@ exten => s,1,ExecIf($["\${CALLERID(num)}" = "${HT813_GW_USERNAME}" | "\${CALLERI
  same => n,Hangup()
 
 [screened-ring]
-; Unknown/withheld landline callers, continued here by the bridge without answering. Dial rings
-; SCREENED_RING_EXTENSION; the ATA only goes off-hook if that extension answers. On no-answer, busy,
+; Unknown/withheld gateway callers, continued here by the bridge without answering. Dial rings
+; SCREENED_RING_EXTENSION. On no-answer, busy,
 ; or unavailable, return to Stasis for missed_call_screened. The h extension handles caller cancellation.
-exten => s,1,NoOp(Screened landline: ringing ${SCREENED_RING_EXTENSION} for \${CALLERID(num)})
+exten => s,1,NoOp(Screened gateway call: ringing ${SCREENED_RING_EXTENSION})
  same => n,GotoIf($["${SCREENED_RING_EXTENSION}" = ""]?missed)
  same => n,Dial(Local/${SCREENED_RING_EXTENSION}@from-internal,30)
  same => n,GotoIf($["\${DIALSTATUS}" = "ANSWER"]?done)
