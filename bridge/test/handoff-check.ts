@@ -15,6 +15,7 @@ process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.HANDOFF_DEFAULT_MODE = 'warm';
 process.env.HANDOFF_RING_SECONDS = '5';
 delete process.env.HANDOFF_CONNECT_TONE;
+delete process.env.HANDOFF_WAIT_AUDIO;
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 const { CallManager } = await import('../src/calls.ts');
 const { config } = await import('../src/config.ts');
@@ -52,7 +53,7 @@ async function setup(handoff?: any) {
   return { ari, calls, rec, rt: (calls as any).calls.get(rec.id) };
 }
 const ownerId = (rt: any) => rt.handoff.ownerChannelId;
-const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/play/'));
+const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/play/connect-'));
 
 // A hangup during connect must win over either eventual socket result.
 {
@@ -92,8 +93,11 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   await calls.handoff(rec.id, {}); await sleep(900);
   ok(ari.log.some((l) => l.startsWith('originate Local/1006@from-internal/n handoff,')), 'originates Local/1006/n into Stasis');
   ok(ari.log.includes(`add ${rec.id}-hold out-${rec.id}`), 'remote party moved to hold bridge');
+  ok(ari.log.includes(`POST /bridges/${rec.id}-hold/play/ring-${rec.id}-hold tone:ring`), 'ringback plays only on the hold bridge');
   ari.emit('event', { type: 'StasisStart', args: ['handoff', rec.id], channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.state === 'connected' && rt.aiDetached, 'cold: connected on answer, AI detached');
+  const stop = ari.log.indexOf(`DELETE /playbacks/ring-${rec.id}-hold`);
+  ok(stop >= 0 && stop < ari.log.lastIndexOf(`add ${rec.id} out-${rec.id}`), 'ringback ends before reconnecting');
   ok(ari.log.includes(`hangup media-${rec.id}`), 'cold: media leg hung up');
   const cue = `POST /channels/${ownerId(rt)}/play/connect-${ownerId(rt)} tone:!880/180`;
   ok(playbacks(ari).length === 1 && ari.log.indexOf(cue) > ari.log.lastIndexOf(`add ${rec.id} out-${rec.id}`),
@@ -109,6 +113,7 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   await calls.handoff(rec.id, { brief: 'x' }); await sleep(900);
   ari.emit('event', { type: 'StasisStart', args: ['handoff', rec.id], channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.state === 'briefing' && !playbacks(ari).length, 'monitored: no tone during the brief');
+  ok(!ari.log.includes(`DELETE /playbacks/ring-${rec.id}-hold`), 'ringback continues through the brief');
   config.handoffConnectTone = false;
   await (calls as any).handoffs.connectOwner(rt);
   config.handoffConnectTone = true;
@@ -125,6 +130,7 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   await calls.handoff(rec.id, {}); await sleep(900);
   ari.emit('event', { type: 'ChannelDestroyed', cause: 19, cause_txt: 'No answer', channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.state === 'failed' && rec.handoff.failedReason === 'no_answer', 'no answer -> failed (no_answer)');
+  ok(ari.log.includes(`DELETE /playbacks/ring-${rec.id}-hold`), 'unanswered handoff stops ringing');
   ok(ari.log.includes(`add ${rec.id} out-${rec.id}`), 'remote party returned to Ava bridge');
   const out = (calls as any).handoffs.takeMessage(rt, { from: 'Jane, ACME', message: 'call me re invoice', callback_number: '+971500000000' });
   ok(out.status === 'saved', 'take_message saved'); await sleep(300);
@@ -136,9 +142,12 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
 
 // 5) failed with no message: webhook still fires at end
 { const { ari, calls, rec, rt } = await setup('warm');
+  config.handoffWaitAudio = 'music';
   await calls.handoff(rec.id, {}); await sleep(900);
   ari.emit('event', { type: 'ChannelDestroyed', cause: 17, channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.failedReason === 'busy', 'busy -> failed (busy)');
+  ok(ari.log.includes(`moh ${rec.id}-hold`) && ari.log.includes(`unmoh ${rec.id}-hold`), 'music stops on busy');
+  config.handoffWaitAudio = 'ringback';
   ari.emit('event', { type: 'ChannelDestroyed', cause: 16, channel: { id: `out-${rec.id}` } }); await sleep(300);
   ok(hooks.some((x) => x.type === 'handoff_unanswered' && x.call_id === rec.id && x.message === null), 'fallback webhook at call end, message=null'); }
 
@@ -170,9 +179,12 @@ for (const action of ['leave', 'key', 'warm']) {
       await press(id, '*');
       ok(rec.handoff?.requestedBy === 'owner' && rt.aiDetached, 'owner key takes over directly');
     } else {
+      config.handoffWaitAudio = 'silence';
       await handoffs.startHandoff(rt, { by: 'operator' });
+      ok(!ari.log.some(line => line.includes('tone:ring') || line.startsWith('moh ')), 'silent handoff starts no audio');
       ok(rec.handoff?.state === 'briefing' && ownerId(rt) === id, 'warm transfer briefs the current listener');
       await handoffs.connectOwner(rt);
+      config.handoffWaitAudio = 'ringback';
     }
     ok(rec.handoff?.state === 'connected' && ari.log.includes(`add ${rec.id} ${id}`) &&
       ari.log.filter(l => l.startsWith('originate Local/')).length === 1, 'same handset goes live without a second ring');

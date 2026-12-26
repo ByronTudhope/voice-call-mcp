@@ -112,6 +112,21 @@ export class Handoffs {
     await this.connectOwner(rt);
   }
 
+  private async startWaitAudio(bridgeId: string): Promise<void> {
+    const id = encodeURIComponent(bridgeId);
+    if (config.handoffWaitAudio === 'music') await this.host.ari.startBridgeMoh(bridgeId);
+    if (config.handoffWaitAudio === 'ringback') {
+      await this.host.ari.req('POST', `/bridges/${id}/play/ring-${id}`, { media: 'tone:ring' });
+    }
+  }
+
+  async stopWaitAudio(bridgeId: string): Promise<void> {
+    if (config.handoffWaitAudio === 'music') await this.host.ari.stopBridgeMoh(bridgeId);
+    if (config.handoffWaitAudio === 'ringback') {
+      await this.host.ari.req('DELETE', `/playbacks/ring-${encodeURIComponent(bridgeId)}`);
+    }
+  }
+
   async startHandoff(rt: Runtime, p: { mode?: HandoffMode; brief?: string; by: 'agent' | 'operator' }): Promise<void> {
     const rec = rt.rec;
     const mode = this.checkHandoff(rt, p.mode);
@@ -129,7 +144,8 @@ export class Handoffs {
       await this.host.ari.removeFromBridge(rt.bridgeId!, rt.callerChannelId!);
       await this.host.ari.addToBridge(hold.id, rt.callerChannelId!);
       if (rt.ended) return;
-      this.host.ari.startBridgeMoh(hold.id).catch(() => undefined); // no MOH class configured = silence
+      await this.startWaitAudio(hold.id).catch(() => log('calls', `${rec.id} handoff audio unavailable`));
+      if (rt.ended || rt.handoff !== h) return;
       h.callerHeld = true;
       if (h.listener) {
         if (h.ownerGone) await this.failHandoff(rt, 'unavailable');
@@ -207,7 +223,7 @@ export class Handoffs {
       await this.host.ari.mute(rt.mediaChannelId, 'in');
       if (stale()) return;
       if (h.holdBridgeId) {
-        await this.host.ari.stopBridgeMoh(h.holdBridgeId).catch(() => undefined);
+        await this.stopWaitAudio(h.holdBridgeId).catch(() => undefined);
         await this.host.ari.removeFromBridge(h.holdBridgeId, rt.callerChannelId!).catch(() => undefined);
         if (stale()) return;
         await this.host.ari.addToBridge(rt.bridgeId!, rt.callerChannelId!);
@@ -323,7 +339,7 @@ export class Handoffs {
     if (!h.ownerGone) { h.ownerGone = true; await this.host.ari.hangup(h.ownerChannelId).catch(() => undefined); }
 
     if (h.holdBridgeId) {
-      await this.host.ari.stopBridgeMoh(h.holdBridgeId).catch(() => undefined);
+      await this.stopWaitAudio(h.holdBridgeId).catch(() => undefined);
       await this.host.ari.removeFromBridge(h.holdBridgeId, rt.callerChannelId!).catch(() => undefined);
       void this.host.ari.destroyBridge(h.holdBridgeId).catch(() => undefined);
       h.holdBridgeId = undefined;

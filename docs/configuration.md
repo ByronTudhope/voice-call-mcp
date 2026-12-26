@@ -125,6 +125,7 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `HANDOFF_INBOUND_MODE` | `off` | Same, for inbound calls the agent answers |
 | `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |
 | `HANDOFF_CONNECT_TONE` | `true` | Play a short tone only to the person receiving the handoff once connected |
+| `HANDOFF_WAIT_AUDIO` | `ringback` | Other party's audio until connected, including during the brief. Choose `ringback`, `music` or `silence` |
 | `HANDOFF_RING_SECONDS` | `30` | |
 | `HANDOFF_BRIEF_MAX_SECONDS` | `30` | Cuts the brief short. Reconnection requires confirmed mute. See [handoff](handoff.md#what-happens) |
 | `HANDOFF_MONITOR_MAX_SECONDS` | `3600` | Monitored: the agent stops listening after this; the call continues |
