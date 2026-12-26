@@ -54,6 +54,7 @@ You are responsible for following the law where you and the people you call are:
 - Some places require telling people they're speaking to an AI, or that a call is recorded or transcribed. Set
   `DISCLOSURE_GREETING=on` to speak `DISCLOSURE_TEXT` / `INBOUND_DISCLOSURE_TEXT` at the start of each call.
 - Automated or unsolicited calls are restricted in many countries.
+- With [live listen](handoff.md#live-listen), anyone who answers the handoff phone can hear and take over calls. Use a private extension without forwarding or automatic answering.
 - Transcripts are recordings of a kind. Tell callers where that's required.
 
 ## Reporting a vulnerability

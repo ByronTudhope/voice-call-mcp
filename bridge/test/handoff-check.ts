@@ -24,7 +24,9 @@ class FakeAri extends EventEmitter {
   originate(p: any) { this.log.push(`originate ${p.endpoint} ${p.appArgs} ${p.channelId}`); return Promise.resolve({}); }
   hangup(id: string) { this.log.push(`hangup ${id}`); return Promise.resolve(); }
   createBridge(name: string) { this.log.push(`createBridge ${name}`); return Promise.resolve({ id: name }); }
-  addToBridge(b: string, c: string) { this.log.push(`add ${b} ${c}`); return Promise.resolve(); }
+  addToBridge(b: string, c: string, listenOnly = false) {
+    this.log.push(`add ${b} ${c}${listenOnly ? ' muted' : ''}`); return Promise.resolve();
+  }
   removeFromBridge(b: string, c: string) { this.log.push(`remove ${b} ${c}`); return Promise.resolve(); }
   destroyBridge(b: string) { this.log.push(`destroy ${b}`); return Promise.resolve(); }
   startBridgeMoh(b: string) { this.log.push(`moh ${b}`); return Promise.resolve(); }
@@ -133,6 +135,36 @@ const ownerId = (rt: any) => rt.handoff.ownerChannelId;
   ari.req = async () => [];
   ari.emit('connected'); await sleep(50);
   ok(rt.ended && rec.status === 'completed', 'reconnect cleans up a missing caller channel'); }
+
+// A listener joins muted. Only that handset can take over, even with agent handoff off.
+for (const action of ['leave', 'key', 'warm']) {
+  const { ari, calls, rec, rt } = await setup(action === 'warm' ? 'warm' : 'off');
+  const handoffs = (calls as any).handoffs;
+  await handoffs.startListening(rt);
+  const id = ownerId(rt);
+  await (calls as any).onAri({ type: 'StasisStart', args: ['handoff', rec.id], channel: { id } });
+  ok(ari.log.includes(`add ${rec.id} ${id} muted`) && !rec.handoff, 'listening starts muted without a transfer');
+  if (action === 'leave') {
+    await (calls as any).onAri({ type: 'StasisEnd', channel: { id } });
+    ok(!rt.handoff && !rt.ended && !rt.muted, 'listener can leave the agent talking');
+  } else {
+    if (action === 'key') {
+      const press = (id: string, digit: string) => (calls as any).onAri({ type: 'ChannelDtmfReceived', channel: { id }, digit });
+      await press(rt.callerChannelId, '*');
+      await press(id, '8');
+      ok(!rec.handoff && !rt.muted, 'caller and unrelated keys cannot trigger takeover');
+      await press(id, '*');
+      ok(rec.handoff?.requestedBy === 'owner' && rt.aiDetached, 'owner key takes over directly');
+    } else {
+      await handoffs.startHandoff(rt, { by: 'operator' });
+      ok(rec.handoff?.state === 'briefing' && ownerId(rt) === id, 'warm transfer briefs the current listener');
+      await handoffs.connectOwner(rt);
+    }
+    ok(rec.handoff?.state === 'connected' && ari.log.includes(`add ${rec.id} ${id}`) &&
+      ari.log.filter(l => l.startsWith('originate Local/')).length === 1, 'same handset goes live without a second ring');
+  }
+  await calls.shutdown();
+}
 
 // Private audio must never reach the waiting caller when Asterisk cannot mute.
 { const { ari, calls, rec, rt } = await setup('warm');

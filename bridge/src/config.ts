@@ -83,6 +83,8 @@ export const config = {
   waitMaxSec: int(env.WAIT_MAX_SECONDS, 25),
   maxPackChars: int(env.MAX_CONTEXT_PACK_CHARS, 200000),
   operatorQuestionTimeoutSec: int(env.OPERATOR_QUESTION_TIMEOUT_SECONDS, 300),
+  liveListen: bool(env.LIVE_LISTEN_ENABLED),
+  takeoverKey: str(env.LIVE_LISTEN_TAKEOVER_KEY, '*'),
   // Handoff to the owner mid-call (the agent's handoff_to_owner tool / MCP handoff_call). off | warm | cold | monitored.
   handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE, 'off'),   // outbound make_call when no handoff param is given
   handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE, 'off'),    // inbound calls answered by the agent
@@ -96,9 +98,14 @@ export const config = {
 export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling;
 
 export function validateConfig(): void {
-  for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
+  for (const key of ['LIVE_LISTEN_ENABLED', 'ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
     'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
     if (env[key] && !/^(1|0|true|false|yes|no|on|off)$/i.test(env[key])) throw new Error('Invalid ' + key);
+  }
+  if (!/^[0-9*#]$/.test(config.takeoverKey)) throw new Error('Invalid LIVE_LISTEN_TAKEOVER_KEY');
+  if (config.liveListen && (['1002', '600'].includes(config.handoffTarget) ||
+      (env.HANDOFF_TARGET && !/^\d{3,7}$/.test(env.HANDOFF_TARGET.trim())))) {
+    throw new Error('Use an owner phone extension for HANDOFF_TARGET when live listen is enabled');
   }
   if (env.GROK_MODE && !/^(mock|live)$/i.test(env.GROK_MODE)) throw new Error('Invalid GROK_MODE');
   if (!['e164', 'pstn'].includes(config.gwDialFormat)) throw new Error('Invalid GW_DIAL_FORMAT');

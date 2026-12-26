@@ -15,6 +15,22 @@ Set the mode per call with `make_call`'s `handoff` argument. Without it, outboun
 and inbound calls use `HANDOFF_INBOUND_MODE` (both default to `off`). Handoff is never offered when the other party is
 the owner.
 
+## Live listen
+
+Set `LIVE_LISTEN_ENABLED=true` to ring `HANDOFF_TARGET` when the voice agent starts an incoming or outgoing call.
+Choose a private extension that only you answer. Anyone who answers can listen and take over.
+Check the consent rules in your jurisdiction before using this feature.
+
+- Pick up to hear both sides. Your microphone and keypad stay private. Hang up or let the phone ring out
+  after `HANDOFF_RING_SECONDS` and the agent carries on.
+- Press `*` to join the conversation immediately. Change `LIVE_LISTEN_TAKEOVER_KEY` to a digit or `"#"` if you prefer.
+  The agent leaves unless the call uses `monitored` mode, in which case it keeps transcribing on mute.
+- When the agent or operator starts a transfer, it uses the same phone, even if it’s still ringing.
+  Warm and monitored transfers still give you a private briefing. Cold transfers put you straight through.
+
+Live listen is off by default. You can use the key even when the agent’s handoff tools are off.
+Calls to the target extension and calls marked as being with the owner skip the extra ring.
+
 ## Triggers
 
 - **The agent decides**: when you genuinely need to speak to the other party, it calls `handoff_to_owner` with a brief.

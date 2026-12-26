@@ -16,6 +16,7 @@ What it does:
   receive a busy signal. If you configure webhooks, missed rings notify your operator.
 - **Ask the operator**: the voice agent asks your agent for a fact or decision and relays the answer.
 - **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored), with hold music if configured.
+- **[Live listen](docs/handoff.md#live-listen)** rings your phone so you can hear both sides on mute. Press a key to take over.
 - **Say exactly this**: the `say` tool makes the voice agent speak your exact words mid-call, optionally interrupting her.
 - **Phone menus** (DTMF), **transcripts** and **cost estimates** per call, plus an optional `call_ended` webhook with the outcome and transcript.
 - **Mock mode**: a local stand-in for Grok Voice, so you can test without an API key.
