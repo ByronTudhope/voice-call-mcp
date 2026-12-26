@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Check for bridge updates on the stable, beta or development track. Approve an exact version or opt in to
+  idle updates within a maintenance window. The host updater verifies health and restores compatible data
+  if the update fails.
+
 - Callers hear ringing during handoffs, including private briefings. Set `HANDOFF_WAIT_AUDIO` to `music` or `silence` to change it.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
 - Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,

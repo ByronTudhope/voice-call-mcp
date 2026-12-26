@@ -204,6 +204,22 @@ for (const action of ['leave', 'key', 'warm']) {
   ok(!ari.log.includes(`add ${rec.id} out-${rec.id}`), 'no return to private bridge after mute failure');
   ok(!playbacks(ari).length, 'no tone on a failed handoff'); }
 
+// Taking a maintenance lock during the quiet period prevents a pending owner dial.
+{
+  const { ari, calls, rec } = await setup('warm');
+  const marker = path.join(config.dataDir, '.update-maintenance');
+  await calls.handoff(rec.id, {});
+  fs.writeFileSync(marker, '', { mode: 0o600 });
+  try {
+    await sleep(750);
+    ok(rec.handoff?.state === 'failed' && !ari.log.some(line =>
+      line.includes('-hold') || line.startsWith('originate Local/')), 'maintenance stops pending handoff before hold or dial');
+  } finally {
+    fs.unlinkSync(marker);
+    await calls.shutdown();
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 sink.close();
 process.exit(fail ? 1 : 0);

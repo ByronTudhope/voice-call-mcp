@@ -197,3 +197,13 @@ trusted numbers using the format below.
   gateways. Rename it to `INBOUND_SCREENING` when convenient. The new name takes precedence if both are set.
 - If the file is missing or invalid, a warning is logged and all callers are treated as unknown. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
 - Routine bridge logs mask phone numbers. Call records, webhook payloads and PBX diagnostics can contain full numbers.
+
+## Host updater
+
+| Variable | Default | Notes |
+|---|---|---|
+| `UPDATE_TRACK` | `stable` | Selects `stable`, `beta` or `development` |
+| `UPDATE_AUTO_INSTALL` | `false` | Allows scheduled checks to apply eligible updates when idle |
+| `UPDATE_MAINTENANCE_WINDOW` | Empty | Host-local `HH:MM-HH:MM` window required for unattended installs |
+
+See [updating the bridge](updates.md) for approval, scheduling and recovery.

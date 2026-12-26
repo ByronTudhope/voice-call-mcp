@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { config, log, realWorldEnabled, HANDOFF_MODES } from './config.ts';
 import type { CallManager } from './calls.ts';
 import { readOperatorRules } from './operator.ts';
+import { maintenanceLocked } from './maintenance.ts';
 import type { Ari } from './ari.ts';
 
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] });
@@ -192,6 +193,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
         && config.handoffDefaultMode === 'off' && config.handoffInboundMode === 'off',
       ari_connected: ari.connected, voice_mode: config.mode, model: config.model, live_key_present: !!config.xaiKey, agent_name: config.agentName, disclosure_greeting: config.disclosureGreeting,
       allowed_extensions: config.allowedExtensions, real_world_dialling: realWorldEnabled(), real_world_gate: 'make_call confirm=true; E.164 only; premium ranges refused', extension_1001_state: ext1001,
+      maintenance_locked: maintenanceLocked(), maintenance_idle: calls.idleForUpdate(),
       active_calls: calls.activeCount(), pending_questions: calls.pendingQuestions().length, event_seq: calls.eventSeq, server_time: new Date().toISOString(), default_context_chars: calls.defaults.profile.length + calls.defaults.instructions.length,
     };
   }));

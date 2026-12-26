@@ -7,6 +7,7 @@ import { Handoffs } from './handoff.ts';
 import { Screening, trunkCallerAllowed } from './screening.ts';
 import { CallStore } from './call-store.ts';
 import path from 'node:path';
+import { maintenanceLocked } from './maintenance.ts';
 import { config, log, realWorldEnabled, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
@@ -101,6 +102,7 @@ export class CallManager extends EventEmitter {
   private records = new CallStore(this.calls, this.questions, e => this.emitEvent(e));
   inbound: InboundContext;
   private stopping = false;
+  private inboundInFlight = 0;
   private byChannel = new Map<string, string>();
   private screening: Screening;
   private handoffs: Handoffs;
@@ -229,9 +231,12 @@ export class CallManager extends EventEmitter {
 
   activeCount(): number { return [...this.calls.values()].filter((r) => ACTIVE.includes(r.rec.status)).length; }
 
+  idleForUpdate(): boolean { return !this.stopping && this.inboundInFlight === 0 && this.activeCount() === 0; }
+
   async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode }): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
     let dest = p.destination.trim();
     let endpoint: string;
     if (/^\d{2,6}$/.test(dest)) {
@@ -485,14 +490,18 @@ export class CallManager extends EventEmitter {
           const rt = this.calls.get(args[1]);
           if (!rt || rt.ended || rt.callerChannelId !== ch.id) { await this.ari.hangup(ch.id).catch(() => undefined); return; }
           await this.onAnswered(rt);
-        } else if (args[0] === 'inbound') {
-          await this.onInbound(ch, args);
+        } else if (args[0] === 'inbound' || args[0] === 'screened-cancel' || args[0] === 'screened-missed') {
+          this.inboundInFlight++;
+          try {
+            if (args[0] === 'inbound') await this.onInbound(ch, args);
+            else await this.screening.onScreenedMissed(ch, args[0] === 'screened-cancel' ? args[1] : ch.id);
+          } finally {
+            this.inboundInFlight--;
+          }
         } else if (args[0] === 'handoff') {
           const rt = this.calls.get(args[1]);
           if (!rt || rt.handoff?.ownerChannelId !== ch.id) { await this.ari.hangup(ch.id).catch(() => undefined); return; }
           await this.handoffs.onOwnerAnswered(rt);
-        } else if (args[0] === 'screened-cancel' || args[0] === 'screened-missed') {
-          await this.screening.onScreenedMissed(ch, args[0] === 'screened-cancel' ? args[1] : ch.id);
         }
         return;
       }
@@ -552,6 +561,10 @@ export class CallManager extends EventEmitter {
   }
 
   private async onInbound(ch: any, args: string[]): Promise<void> {
+    if (maintenanceLocked()) {
+      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
+      return;
+    }
     if (this.stopping || this.activeCount() >= config.maxConcurrent) {
       log('calls', `rejecting inbound call from ${maskNumber(String(ch.caller?.number ?? ''))}: too many active calls`);
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);

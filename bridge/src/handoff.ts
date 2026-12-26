@@ -3,6 +3,7 @@ import type { CallStore } from './call-store.ts';
 import { BUSY_CAUSES, NOANSWER_CAUSES, type CallEvent, type Runtime, type HandoffInfo, type HandoffState } from './call-types.ts';
 import { config, log, type HandoffMode } from './config.ts';
 import { fireHandoffUnansweredWebhook, formatOwnerTime } from './operator.ts';
+import { maintenanceLocked } from './maintenance.ts';
 
 const nowIso = () => new Date().toISOString();
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -31,6 +32,7 @@ export class Handoffs {
   // realtime session are then dropped. monitored: her media leg is muted at Asterisk (direction=in) and her
   // output is discarded/cancelled in the bridge, but she keeps receiving audio for the transcript.
   checkHandoff(rt: Runtime, mode?: HandoffMode): Exclude<HandoffMode, 'off'> {
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
     const m = mode ?? rt.rec.handoffMode ?? 'off';
     if (rt.ended || rt.ending || rt.rec.status !== 'answered' || rt.aiDetached) throw new Error(`Call ${rt.rec.id} is not answered/active.`);
     if (m === 'off') throw new Error('Handoff is off for this call.');
@@ -65,6 +67,7 @@ export class Handoffs {
   }
 
   private async dialOwner(rt: Runtime): Promise<void> {
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
     const rec = rt.rec, h = rt.handoff!;
     this.host.trackChannel(h.ownerChannelId, rec.id);
     const num = /^\+?\d{3,15}$/.test(rec.remoteParty) ? rec.remoteParty : config.callerIdNum;
@@ -137,6 +140,10 @@ export class Handoffs {
     this.emitHandoff(rt, 'ringing');
     await this.waitForQuiet(rt);
     if (rt.ended || rec.handoff.state !== 'ringing') return;
+    if (maintenanceLocked()) {
+      await this.failHandoff(rt, 'unavailable');
+      return;
+    }
     try {
       const hold = await this.host.ari.createBridge(`${rec.id}-hold`);
       if (rt.ended) { await this.host.ari.destroyBridge(hold.id).catch(() => undefined); return; }
