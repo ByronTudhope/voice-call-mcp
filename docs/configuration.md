@@ -174,6 +174,29 @@ MCP_LANDLINE_ALLOW_COUNTRIES=44
 MCP_LANDLINE_DIAL_FORMAT=pstn
 ```
 
+### Carrier rates
+
+Set `MCP_CARRIER_CURRENCY` to one uppercase currency code for both gateways (default `USD`).
+`MCP_ANDROID_RATES` and `MCP_LANDLINE_RATES` default to empty. Each entry pairs an international
+digit prefix with a non-negative price per minute. A leading `+` is optional. Duplicate prefixes
+on one line, invalid amounts and unknown currencies prevent startup.
+
+```dotenv
+MCP_CARRIER_CURRENCY=GBP
+MCP_ANDROID_RATES=44:0.10,447:0.20
+MCP_LANDLINE_RATES=44:0,447:0.15
+```
+
+The longest matching prefix wins before dial formatting. In this example a `+447` call costs 0.20
+per minute on Android and 0.15 on the landline. Other `+44` calls are free on the landline. An
+unmatched destination has an unknown rate. Rates do not change gateway permissions or fixed selection.
+
+Restart the bridge with `docker compose up -d bridge` after edits. Each outbound MCP gateway call
+keeps its original currency, prefix and rate. [Call results](mcp.md) use the time from answer to
+hangup, including time after handoff. An unanswered call at a known rate costs zero. A 90-second
+call at 0.10 per minute costs 0.15. Only the displayed total is rounded, to four decimal places.
+There are no connection fees or billing increments in the estimate. Existing records are never repriced.
+
 ### Siperb
 
 | Variable | Default | Notes |

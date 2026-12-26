@@ -1,6 +1,7 @@
 // One store per bridge. Active records take precedence over persisted snapshots.
 import fs from 'node:fs';
 import path from 'node:path';
+import { carrierEstimate } from './rates.ts';
 import { config, log } from './config.ts';
 import { callsDir, writeJson, readJson, appendLine } from './store.ts';
 import { TERMINAL, type CallEvent, type Runtime, type Role, type CallRecord, type OperatorQuestion } from './call-types.ts';
@@ -66,9 +67,12 @@ export class CallStore {
   }
 
   writeTranscriptMd(r: CallRecord): void {
+    const carrier = carrierEstimate(r);
     const lines = [`# ${r.id}`, '', `- Direction: ${r.direction}`, `- Party: ${r.remoteParty}`, `- Status: ${r.status} (${r.endReason ?? ''})`,
       `- Mode: ${r.mode}`, ...(r.handoff ? [`- Handoff: ${r.handoff.mode} ${r.handoff.state}${r.handoff.failedReason ? ` (${r.handoff.failedReason})` : ''}${r.handoff.message ? `; message from ${r.handoff.message.from}: ${r.handoff.message.message}${r.handoff.message.callback_number ? ` (call back ${r.handoff.message.callback_number})` : ''}` : ''}`] : []), `- Objective: ${r.objective}`, `- Outcome: ${r.outcome ?? '-'}`, `- Summary: ${r.summary ?? '-'}`,
-      `- Follow-ups: ${r.followUps.join('; ') || '-'}`, `- AI session: ${r.aiSeconds.toFixed(1)} s, text inputs ${r.textItems}, est. $${r.estimatedCostUsd.toFixed(4)}`, '', '## Transcript', '',
+      `- Follow-ups: ${r.followUps.join('; ') || '-'}`, `- AI session: ${r.aiSeconds.toFixed(1)} s, text inputs ${r.textItems}, est. $${r.estimatedCostUsd.toFixed(4)}`,
+      ...(carrier ? [`- Carrier (${r.gateway}): ${carrier.connected_seconds} s, est. ${carrier.estimated_cost ?? 'unknown'} ${carrier.currency}`] : []),
+      '', '## Transcript', '',
       ...r.transcript.map((e) => `- \`${e.t.slice(11, 19)}\` **${e.role}**: ${e.text}`)];
     try { fs.writeFileSync(path.join(callsDir(), `${r.id}.transcript.md`), lines.join('\n') + '\n'); } catch (e: any) { log('store', e.message); }
   }

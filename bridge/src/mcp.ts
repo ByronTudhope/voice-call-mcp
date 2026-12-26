@@ -107,7 +107,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_call_result', {
     title: 'Get call result',
-    description: 'Outcome, summary, transcript, caller details for voicemail, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
+    description: 'Outcome, summary, transcript, caller details for voicemail, duration, separate AI and carrier cost estimates and follow-up actions.',
     inputSchema: { call_id: z.string() },
   }, wrap((a: any) => calls.result(a.call_id)));
 

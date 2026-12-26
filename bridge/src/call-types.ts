@@ -29,6 +29,7 @@ export interface CallRecord {
   id: string;
   direction: 'outbound' | 'inbound';
   gateway?: GatewayId;
+  carrierRate?: { currency: string; prefix: string | null; perMinute: number | null };
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
   voicemail?: boolean;

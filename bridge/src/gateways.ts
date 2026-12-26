@@ -1,3 +1,5 @@
+import { readRates, type Rate } from './rates.ts';
+
 export type GatewayId = 'android' | 'landline';
 
 export interface Gateway {
@@ -7,6 +9,7 @@ export interface Gateway {
   dialFormat: 'e164' | 'pstn';
   allow: string[];
   block: string[];
+  rates: Rate[];
 }
 
 // ITU national numbering plans, excluding global networks. Shared codes occur once.
@@ -32,7 +35,9 @@ function countries(value: string | undefined, key: string): string[] {
   });
 }
 
-export function readGateways(env: NodeJS.ProcessEnv): { fixed: GatewayId; lines: Gateway[] } {
+export function readGateways(env: NodeJS.ProcessEnv): { fixed: GatewayId; currency: string; lines: Gateway[] } {
+  const currency = env.MCP_CARRIER_CURRENCY || 'USD';
+  if (!Intl.supportedValuesOf('currency').includes(currency)) throw new Error('Invalid MCP_CARRIER_CURRENCY');
   const legacy = env.ANDROID_GW_ENDPOINT === 'ht813-gw' ? 'landline' : 'android';
   const fixed = env.MCP_GATEWAY || legacy;
   if (fixed !== 'android' && fixed !== 'landline') throw new Error('Invalid MCP_GATEWAY');
@@ -49,6 +54,7 @@ export function readGateways(env: NodeJS.ProcessEnv): { fixed: GatewayId; lines:
     if (dialFormat !== 'pstn' && dialFormat !== 'e164') throw new Error(`Invalid ${prefix}DIAL_FORMAT`);
     return {
       id, enabled: on ? /^(true|yes|on|1)$/i.test(on) : id === fixed, endpoint, dialFormat,
+      rates: readRates(env[prefix + 'RATES'], prefix + 'RATES'),
       allow: countries(env[prefix + 'ALLOW_COUNTRIES'], prefix + 'ALLOW_COUNTRIES'),
       block: countries(env[prefix + 'BLOCK_COUNTRIES'], prefix + 'BLOCK_COUNTRIES'),
     };
@@ -58,7 +64,7 @@ export function readGateways(env: NodeJS.ProcessEnv): { fixed: GatewayId; lines:
   if (lines.every(line => line.enabled) && lines[0].endpoint === lines[1].endpoint) {
     throw new Error('Enabled MCP gateways need distinct endpoints');
   }
-  return { fixed, lines };
+  return { fixed, currency, lines };
 }
 
 interface Policy {

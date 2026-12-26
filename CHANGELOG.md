@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Carrier rates](docs/configuration.md#carrier-rates) estimate Android and landline charges separately
+  from AI costs. Each outbound MCP gateway call keeps the price in effect when dialled.
 - [Set separate country rules](docs/configuration.md#mcp-gateway-policy) for outgoing MCP calls on Android
   and landline gateways. Existing fixed routes and direct owner dialling stay unchanged.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
