@@ -27,19 +27,23 @@ const DIGITS: Record<string, string> = {
   zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6',
   seven: '7', eight: '8', nine: '9', star: '*', pound: '#',
 };
-const KEY = '([0-9*#]|zero|one|two|three|four|five|six|seven|eight|nine|star|pound)';
-const HUMAN_ROUTE = '(?:(?:(?:speak|talk|connect) (?:to|with)|reach) )?(?:an? |the )?(?:live (?:person|agent)|representative|operator|reception(?:ist)?|human|customer service)';
-const PRESS = `(?:press|dial|select) (?:the |option )?${KEY}(?![a-z0-9])`;
+const PRESS = /\b(?:press|dial|select) (?:the |option )?([0-9*#]|zero|one|two|three|four|five|six|seven|eight|nine|star|pound)(?![a-z0-9])/g;
+const HUMAN_ROUTE = /^(?:(?:(?:speak|talk|connect) (?:to|with)|reach) )?(?:an? |the )?(?:live (?:person|agent)|representative|operator|reception(?:ist)?|human|customer service)\b/;
 export const MENU_LABEL = /^[a-z][a-z '-]{0,63}$/i;
 
 export function operatorMenuKey(transcript: string, label?: string): string | undefined {
   if (label !== undefined && !MENU_LABEL.test(label)) return;
-  const route = label ?? HUMAN_ROUTE;
-  const keyFirst = new RegExp(`\\b${PRESS}[ ,]+(?:for|to) ${route}\\b`, 'gi');
-  const labelFirst = new RegExp(`\\b(?:for|to) ${route}\\b[ ,]*${PRESS}`, 'gi');
-  const choices = new Set([...transcript.matchAll(keyFirst), ...transcript.matchAll(labelFirst)]
-    .filter(match => !/\b(?:do not|don't|never)\s*$/i.test(transcript.slice(Math.max(0, match.index - 16), match.index)))
-    .map(match => match[1].toLowerCase()).map(key => DIGITS[key] ?? key));
+  const words = transcript.toLowerCase().replace(/\s+/g, ' ');
+  const matches = (option?: string) => option && (label ? option.trim() === label.toLowerCase() : HUMAN_ROUTE.test(option));
+  const choices = new Set<string>();
+  for (const match of words.matchAll(PRESS)) {
+    const before = words.slice(Math.max(0, match.index - 100), match.index);
+    if (/\b(?:do not|don't|never) $/.test(before)) continue;
+    const after = words.slice(match.index + match[0].length, match.index + 110);
+    const first = before.match(/\b(?:for|to) ([a-z '-]{1,85})[, ]*$/);
+    const last = after.match(/^[ ,]+(?:for|to) ([a-z '-]{1,85})/);
+    if (matches(first?.[1]) || matches(last?.[1])) choices.add(DIGITS[match[1]] ?? match[1]);
+  }
   return choices.size === 1 ? [...choices][0] : undefined;
 }
 
