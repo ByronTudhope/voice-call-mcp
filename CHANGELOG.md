@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Return-call tasks](docs/mcp.md#return-call-tasks) can temporarily admit a dialled number through screening.
+  They expire 72 hours after the outgoing call by default. The agent must confirm the purpose before resuming.
 - A private [phone book](docs/configuration.md#phone-book) supports personal greetings, shared business lines
   and separate notes for each number. Voice agent suggestions require owner approval. Screening still uses the trusted list.
 - [Automatic routing](docs/configuration.md#automatic-gateway-selection) can choose the lowest permitted

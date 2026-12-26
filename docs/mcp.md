@@ -11,7 +11,9 @@ The tool descriptions the server sends are the authoritative reference; this pag
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `language`, `greeting_id`, `handoff` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
+| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `language`, `greeting_id`, `handoff`, `callback` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
+| `list_callbacks` | none | Numbers, task IDs, claim and status. Times are Unix milliseconds. Excludes private task details |
+| `close_callback` | `task_id`, `status` | With owner approval, mark a task `completed` or `cancelled`. Stops any active AI session using its details |
 | `get_call_status` | `call_id` | Status (`queued`, `ringing`, `answered`, `completed`, `failed`, `busy`, `no_answer`, `rejected`), timings, `end_reason`, handoff state |
 | `get_call_transcript` | `call_id`, optional `since_index` | Transcript so far. Roles: `assistant`, `caller`, `operator`, `dtmf_in`, `dtmf_out`, `event` |
 | `update_call_context` | `call_id`, optional `instructions`, `additional_context`, `language`, `greeting_id`, `mode` (`session`, `inject`, `both`), `respond_now` | Steers an active call |
@@ -50,6 +52,44 @@ rate and total. Free rates return zero. Older calls without a saved rate snapsho
   the model to switch only within policy. Model speech is best effort. Exact scripts, disclosures and
   `say` are spoken as written, so supply them in a permitted language.
 - Set `handoff` to `off` or a mode allowed by `HANDOFF_ALLOWED_MODES`. The default is `HANDOFF_DEFAULT_MODE` when allowed, otherwise `off`.
+- `callback`: optional [return-call task](#return-call-tasks) for the exact number dialled.
+
+### Return-call tasks
+
+Use `callback` only with explicit approval. For example, include this object in `make_call` for a restaurant
+that may call back about a dinner booking.
+
+```json
+{
+  "callback": {
+    "purpose": "dinner booking",
+    "permitted_actions": ["Change the time of the existing reservation"],
+    "constraints": "Friday between 6 and 7 pm only. No fees or changes to party size.",
+    "context": "Table for two",
+    "progress": "Waiting for an available time",
+    "expires_in_hours": 72
+  }
+}
+```
+
+The task ID is the originating call ID. The original objective and the supplied callback details can reach
+a future voice session. The original context pack, operator messages, contact details and transcript stay
+separate. Give only the minimum needed. The permitted actions and constraints guide the voice model.
+Use operator approval for decisions requiring independent verification.
+
+After an unfinished outgoing call ends, an exact normalised number match can pass screening until the
+deadline. This grants no trust or owner privileges. The default window is 72 hours. Voicemail never
+loads a task. The agent asks neutrally what the call concerns. Its `confirm_callback` tool checks the
+caller's most recent transcribed utterance for exactly one matching `purpose` phrase, ignoring case and
+punctuation. Choose a distinctive phrase the caller can say naturally. If ambiguous, the agent asks
+for clarification without disclosing candidates. Caller ID and the phrase cannot authenticate a person.
+
+Only one call can claim a task at a time. The confirmed voice session receives the approved details,
+which are excluded from the call-start webhook. An interrupted return call releases the task without
+extending the deadline. A successful `end_call` completes the task. On unfinished calls the agent can
+update `callback_progress`. Use `close_callback` to revoke access. Closing or expiring a task preserves
+call history. On bridge restart, interrupted claims are released and unfinished originating calls grant
+no access.
 
 ### `say`
 
@@ -106,6 +146,7 @@ These are the functions the Grok voice session can call. They're listed so you k
 
 | Function | When |
 |---|---|
+| `confirm_callback()` | Checks the caller's spoken purpose before loading a [return-call task](#return-call-tasks) |
 | `ask_operator(question, urgency)` | It needs a fact or decision it doesn't have |
 | `suggest_contact(name?, kind?, note?, numberNote?)` | Proposes a lasting contact or note for [owner review](configuration.md#review-suggestions) |
 | `send_dtmf(digits)` | Navigating a phone menu |

@@ -171,7 +171,7 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `ANDROID_GW_USERNAME` / `ANDROID_GW_PASSWORD` | `android-gw` / generated | **render** |
 | `HT813_GW_ENABLED` | `false` | **render.** Renders the landline ATA trunk |
 | `HT813_GW_USERNAME` / `HT813_GW_PASSWORD` | `ht813-gw` / generated | **render** |
-| `INBOUND_SCREENING` | `true` | Only [trusted callers](#trusted-callers) reach the agent on Android and landline calls. Set to `false` to turn screening off for both |
+| `INBOUND_SCREENING` | `true` | Admit [trusted callers](#trusted-callers) and exact matches for [active callbacks](mcp.md#return-call-tasks) on Android and landline calls. Set to `false` to turn screening off for both |
 | `SCREENED_RING_EXTENSION` | (empty) | **render** too. Both screened gateways send unknown or withheld callers to this extension. Empty returns 486 Busy |
 
 ### MCP gateway policy
@@ -352,8 +352,8 @@ trusted numbers using the format below.
 - The voice session can include the caller's name, note and owner flag. Incoming calls never receive the
   standing owner profile. Global instructions and incoming call context can still reach the voice model.
 - Short extensions can match internal calls only. Use a full international number for a gateway.
-- `INBOUND_SCREENING` applies the same rules to Android and landline calls. Unknown or withheld
-  callers get a busy signal or ring `SCREENED_RING_EXTENSION` for 30 seconds. Internal extensions bypass screening.
+- `INBOUND_SCREENING` applies the same rules to Android and landline calls. Unknown numbers without an active callback
+  and withheld numbers get a busy signal or ring `SCREENED_RING_EXTENSION` for 30 seconds. Internal extensions bypass screening.
 - **Upgrading** from an earlier version? Your existing `INBOUND_LANDLINE_SCREENING` value now controls both
   gateways. Rename it to `INBOUND_SCREENING` when convenient. The new name takes precedence if both are set.
 - If the file is missing or invalid, a warning is logged and all callers are treated as untrusted. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.

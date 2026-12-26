@@ -1,3 +1,4 @@
+import type { CallbackPack } from './callbacks.ts';
 import type { PhoneMatch } from './phone-book.ts';
 import type { GatewayChoice, GatewayId } from './gateways.ts';
 import type { CallerInfo } from './callers.ts';
@@ -47,6 +48,7 @@ export interface CallRecord {
   handoffMode?: HandoffMode;    // whether/how the agent may hand this call to the owner (handoff_to_owner)
   handoff?: HandoffInfo;        // the latest handoff attempt on this call
   contactId?: string;
+  callbackTaskId?: string;
   callerInfo?: CallerInfo;
   liveUpdates: string[];
   maxDurationSec: number;
@@ -119,6 +121,9 @@ export interface Runtime {
   lastStatus?: CallStatus;
   baseTemplate?: BaseTemplate;
   phoneMatch?: PhoneMatch;
+  expectedCallback?: boolean;
+  callbackPack?: CallbackPack;
+  callbackProgress?: string;
   responseActive: boolean;
   wantResponse: boolean;
   responseQueued: boolean;
