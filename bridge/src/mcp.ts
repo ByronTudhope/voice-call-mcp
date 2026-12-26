@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled } from './config.ts';
 import type { CallManager } from './calls.ts';
 import { callbackSchema, listCallbacks } from './callbacks.ts';
+import { MENU_LABEL } from './answer-detector.ts';
 import { readOperatorRules } from './operator.ts';
 import { maintenanceLocked } from './maintenance.ts';
 import type { Ari } from './ari.ts';
@@ -50,13 +51,15 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
         : 'Transfers are disabled. Omit this argument or use "off".'),
       handoff_on_human: (humanHandoffs.length ? z.enum(humanHandoffs) : z.never()).optional()
         .describe('Ring the owner once only after a likely person answers. Use warm for a private brief or cold to connect directly.'),
+      menu_choices: z.array(z.string().trim().regex(MENU_LABEL)).min(1).max(3).optional()
+        .describe('With handoff_on_human, navigate announced department or language labels in order, e.g. ["English", "reservations"]. Never use for payments, confirmations or account credentials.'),
       confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
     },
   }, wrap(async (a: any) => {
     const voicemail = a.outbound_voicemail;
     const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, callback: a.callback, confirm: a.confirm,
       outboundVoicemail: voicemail && { name: voicemail.name, reason: voicemail.reason, callbackNumber: voicemail.callback_number },
-      handoffOnHuman: a.handoff_on_human,
+      handoffOnHuman: a.handoff_on_human, menuChoices: a.menu_choices,
     });
     return { call_id: r.id, callback_task_id: r.callbackTaskId, status: r.status, gateway: r.gateway, gateway_reason: r.gatewayReason, carrier_rate: r.carrierRate && { currency: r.carrierRate.currency, prefix: r.carrierRate.prefix, per_minute: r.carrierRate.perMinute }, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
   }));
@@ -229,6 +232,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
   }, wrap(async () => {
     let ext1001: unknown = 'unknown';
     try { const e = await ari.endpoint('PJSIP', '1001'); ext1001 = e.state; } catch { /* ignore */ }
+    const channels = await ari.req('GET', '/channels').catch(() => undefined);
     return {
       e2e_isolated: process.env.E2E_ISOLATED === 'true' && config.mode === 'mock'
         && config.mockUrl === 'ws://127.0.0.1:8091/v1/realtime'
@@ -236,7 +240,8 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
         && config.handoffDefaultMode === 'off' && config.handoffInboundMode === 'off',
       ari_connected: ari.connected, voice_mode: config.mode, model: config.model, live_key_present: !!config.xaiKey, agent_name: config.agentName, disclosure_greeting: config.disclosureGreeting,
       allowed_extensions: config.allowedExtensions, real_world_dialling: realWorldEnabled(), real_world_gate: 'make_call confirm=true; E.164 only; premium ranges and gateway country rules enforced', extension_1001_state: ext1001,
-      maintenance_locked: maintenanceLocked(), maintenance_idle: calls.idleForUpdate(),
+      maintenance_locked: maintenanceLocked(),
+      maintenance_idle: calls.idleForUpdate() && ari.connected && Array.isArray(channels) && channels.length === 0,
       active_calls: calls.activeCount(), pending_questions: calls.pendingQuestions().length, event_seq: calls.eventSeq, server_time: new Date().toISOString(), default_context_chars: calls.defaults.profile.length + calls.defaults.instructions.length,
     };
   }));

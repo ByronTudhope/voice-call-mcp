@@ -230,8 +230,12 @@ class UpdaterTests(unittest.TestCase):
         with patch.dict(scope, {"Project": lambda *_: project, "apply": unexpected,
                                 "target": lambda _: VERSION, "settings": lambda _: settings}):
             self.assertEqual(update["main"](["scheduled"]), 0)
+            status = self.data / "update-status.json"
+            self.assertEqual(json.loads(status.read_text())["revision"], OLD)
+            self.assertEqual(status.stat().st_mode & 0o077, 0)
             project.current = lambda: (NEW, COMMIT, VERSION.name)
             self.assertEqual(update["main"](["apply", "--commit", COMMIT]), 0)
+            self.assertEqual(json.loads(status.read_text())["revision"], COMMIT)
 
 
 if __name__ == "__main__":

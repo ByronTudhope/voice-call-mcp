@@ -25,6 +25,8 @@ Keep `--track` the same for a check and its approval, or set `UPDATE_TRACK` in `
 The check prints the current version and target commit. For a bridge built outside the updater, it prints the
 current image ID when a revision label is unavailable. Apply requires the full target commit from the check.
 If GitHub's target has changed, check again before approving.
+The last successful check is recorded in `data/update-status.json` with its timestamp, track, running
+revision and target. Run another check after changing the image outside the updater.
 
 The updater resolves published tags through GitHub, fetches and checks the exact Git objects, and builds
 the bridge from that source. It starts the resulting image by content ID. Targets without data compatibility
@@ -48,7 +50,8 @@ UPDATE_AUTO_INSTALL=true
 UPDATE_MAINTENANCE_WINDOW=03:00-04:00
 ```
 
-A scheduled install defers if the bridge is busy, its idle state is unknown, or the window has closed.
+A scheduled install defers if the bridge is busy, Asterisk has active channels, the idle state is
+unknown, or the window has closed. This includes calls ringing a phone directly.
 Data migrations that require manual intervention need explicit approval through `apply`. The updater checks again after building
 the candidate and takes a maintenance lock before stopping services. The lock briefly refuses new bridge calls.
 

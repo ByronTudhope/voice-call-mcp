@@ -12,21 +12,21 @@ exten => 600,1,NoOp(Echo test)
  same => n,Echo()
  same => n,Hangup()
 
-exten => 1001,1,Dial(PJSIP/1001,30)
+exten => 1001,1,Dial(PJSIP/1001,\${IF($["\${SCHEDULE_RING_SECONDS}" = ""]?30:\${SCHEDULE_RING_SECONDS})})
  same => n,Hangup()
 
-exten => 1005,1,Dial(PJSIP/1005,30)
+exten => 1005,1,Dial(PJSIP/1005,\${IF($["\${SCHEDULE_RING_SECONDS}" = ""]?30:\${SCHEDULE_RING_SECONDS})})
  same => n,Hangup()
 
 ; Siperb app (push + CallKit). At most 2 concurrent calls through the Siperb endpoint.
 exten => 1006,1,Set(GROUP(siperb)=siperb)
  same => n,GotoIf($[\${GROUP_COUNT(siperb@siperb)} > 2]?busy)
- same => n,Dial(PJSIP/siperb,45)
+ same => n,Dial(PJSIP/siperb,\${IF($["\${SCHEDULE_RING_SECONDS}" = ""]?45:\${SCHEDULE_RING_SECONDS})})
  same => n,Hangup()
  same => n(busy),Busy(5)
 
 ; Automated test phone (bridge/test)
-exten => 1003,1,Dial(PJSIP/1003,30)
+exten => 1003,1,Dial(PJSIP/1003,\${IF($["\${SCHEDULE_RING_SECONDS}" = ""]?30:\${SCHEDULE_RING_SECONDS})})
  same => n,Hangup()
 
 ; AI agent: hand the call to the grok-bridge Stasis app
@@ -148,7 +148,8 @@ exten => _X.,1,Dial(Local/\${CUT(EXTEN,*,1)}@from-internal/n,\${CUT(EXTEN,*,2)})
 
 [scheduled-ring]
 ; Private route: phone*seconds*source*fallback. A direct call never re-enters Stasis.
-exten => _X.,1,Dial(Local/\${CUT(EXTEN,*,1)}@from-internal/n,\${CUT(EXTEN,*,2)})
+exten => _X.,1,Set(__SCHEDULE_RING_SECONDS=\${CUT(EXTEN,*,2)})
+ same => n,Dial(Local/\${CUT(EXTEN,*,1)}@from-internal/n,\${SCHEDULE_RING_SECONDS})
  same => n,GotoIf($["\${CUT(EXTEN,*,4)}" = "none"]?done)
  same => n,GotoIf($["\${DIALSTATUS}" = "NOANSWER" | "\${DIALSTATUS}" = "BUSY" | "\${DIALSTATUS}" = "CHANUNAVAIL" | "\${DIALSTATUS}" = "CONGESTION"]?fallback:done)
  same => n(fallback),Stasis(grok-bridge,inbound,unknown,\${CUT(EXTEN,*,3)},\${CUT(EXTEN,*,4)})

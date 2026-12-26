@@ -55,10 +55,16 @@ Set `make_call.handoff_on_human` to `warm` for a private brief or `cold` to conn
 The selected mode must be [allowed](#handoff-permissions). The bridge validates it before dialling.
 The call's usual agent-initiated `handoff` mode is a separate setting.
 
-The bridge listens silently for up to 60 seconds after SIP answer. It can select an announced operator or
+The bridge listens silently until the call’s `maximum_duration` limit. It can select an announced operator or
 customer-service option from an English keypad menu, up to three selections, and waits through queue
-announcements. The owner phone rings once a person seems likely. During this phase live listen and the
-opening greeting stay off. If a recording becomes clear while the owner phone is ringing, the bridge
+announcements. For intermediate prompts, pass `menu_choices` such as `["English", "reservations"]`.
+The bridge matches each label to an announced key in order, then listens for the operator option.
+It skips ambiguous or repeated prompts. Use only language or department names, never account
+numbers or payment confirmations. The three-key limit includes intermediate prompts.
+
+The owner phone rings once a person seems likely. During this phase live listen and the
+opening greeting stay off. The other party hears the configured handoff audio while your phone rings.
+If a recording becomes clear while the owner phone is ringing, the bridge
 cancels the ring. An opted-in [outbound voicemail](configuration.md#outbound-voicemail) can still leave a
 message after a recording cue.
 
