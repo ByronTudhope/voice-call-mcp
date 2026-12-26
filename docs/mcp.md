@@ -15,7 +15,7 @@ The tool descriptions the server sends are the authoritative reference; this pag
 | `get_call_status` | `call_id` | Status (`queued`, `ringing`, `answered`, `completed`, `failed`, `busy`, `no_answer`, `rejected`), timings, `end_reason`, handoff state |
 | `get_call_transcript` | `call_id`, optional `since_index` | Transcript so far. Roles: `assistant`, `caller`, `operator`, `dtmf_in`, `dtmf_out`, `event` |
 | `update_call_context` | `call_id`, optional `instructions`, `additional_context`, `language`, `mode` (`session`, `inject`, `both`), `respond_now` | Steers an active call |
-| `handoff_call` | `call_id`, optional `mode` (`warm`, `cold`, `monitored`), `brief` | Puts an answered call through to the owner now. See [handoff.md](handoff.md) |
+| `handoff_call` | `call_id`, optional `mode`, `brief` | Puts an answered call through to the owner now. The call's mode is used if omitted and allowed. Available when at least one [handoff mode is allowed](handoff.md#handoff-permissions) |
 | `say` | `call_id`, `text`, optional `interrupt`, `interruptible` | Makes the voice agent speak exactly `text` (see below) |
 | `send_dtmf` | `call_id`, `digits` | Presses keys (0-9, `*`, `#`) |
 | `hang_up` | `call_id` | Ends an active or ringing call |
@@ -37,7 +37,7 @@ The tool descriptions the server sends are the authoritative reference; this pag
   to change either an incoming or outgoing call. The bridge rejects disallowed selections and instructs
   the model to switch only within policy. Model speech is best effort. Exact scripts, disclosures and
   `say` are spoken as written, so supply them in a permitted language.
-- `handoff`: `off`, `warm`, `cold` or `monitored`. Default `HANDOFF_DEFAULT_MODE` (`off`).
+- Set `handoff` to `off` or a mode allowed by `HANDOFF_ALLOWED_MODES`. The default is `HANDOFF_DEFAULT_MODE` when allowed, otherwise `off`.
 
 ### `say`
 
