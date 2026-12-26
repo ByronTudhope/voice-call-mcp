@@ -101,7 +101,22 @@ calls.setInboundContext({ context: 'changed' });
 assert.equal(fs.readFileSync(file('base.md'), 'utf8'), prompt);
 assert.equal(fs.readFileSync(file(stem + '.transcript.jsonl'), 'utf8'), log);
 saveSetting('AGENT_NAME', 'Stored');
+saveSetting('INBOUND_VOICE_LANGUAGE', 'es');
+saveSetting('OUTBOUND_VOICE_LANGUAGE', 'es');
+const { CallStore } = await import('../src/call-store.ts');
+db.exec('PRAGMA query_only = ON');
+const records = new CallStore(new Map(), () => {});
+assert.doesNotThrow(() => records.saveQuestion({ ...q, urgency: 'normal', status: 'expired' }));
+db.exec('PRAGMA query_only = OFF');
 closeStore();
+
+const partial = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  import { database } from './src/store.ts';
+  import { config } from './src/config.ts';
+  database();
+  if (config.languages.defaults.inbound !== 'es' || config.languages.defaults.outbound !== 'es') process.exit(1);
+`], { env: { ...process.env, VOICE_LANGUAGE_POLICY: 'allowlist', VOICE_LANGUAGES: 'es' } });
+assert.equal(partial.status, 0);
 
 const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
   import { DatabaseSync } from 'node:sqlite';
