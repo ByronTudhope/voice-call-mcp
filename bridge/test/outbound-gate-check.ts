@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 // Outbound gate: make_call(confirm=true) is the single gate; any well-formed E.164 passes (with both flags on) except
 // premium/short-code ranges. Fake ARI that THROWS if originate is called: no call can be placed from this test.
 //   cd bridge && node test/outbound-gate-check.ts
@@ -30,7 +31,15 @@ ari.connected = true;
 ari.originate = async ({ endpoint }: { endpoint: string }) => { route = endpoint; };
 ari.hangup = async () => {};
 config.callWebhookUrl = '';
-await tryCall('1006');
+const { languagePolicy } = await import('../src/languages.ts');
+config.languages = languagePolicy({ VOICE_LANGUAGE_POLICY: 'blocklist', VOICE_LANGUAGES: 'fr' });
+const params = { destination: '1006', objective: 'test', confirm: true };
+await assert.rejects(cm.makeCall({ ...params, language: 'fr-CA' }), /not permitted/);
+ck('blocked before dialling', !route);
+const call = await cm.makeCall({ ...params, language: 'es' });
+cm.updateContext(call.id, { language: 'de' });
+ck('active language override is isolated', call.language === 'de' && config.languages.defaults.outbound === 'en');
+await cm.hangUp(call.id);
 ck('Siperb extension respects the PBX group limit', route === 'Local/1006@from-internal/n');
 await cm.shutdown();
 fs.rmSync('/tmp/mcp-voice-calls-gate-test', { recursive: true, force: true });

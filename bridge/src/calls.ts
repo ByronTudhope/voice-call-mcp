@@ -229,7 +229,7 @@ export class CallManager extends EventEmitter {
 
   activeCount(): number { return [...this.calls.values()].filter((r) => ACTIVE.includes(r.rec.status)).length; }
 
-  async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode }): Promise<CallRecord> {
+  async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode; language?: string }): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
     let dest = p.destination.trim();
@@ -255,6 +255,7 @@ export class CallManager extends EventEmitter {
 
     const rt = this.newRuntime({
       direction: 'outbound', destination: dest, remoteParty: dest, objective: p.objective,
+      language: p.language === undefined ? config.languages.defaults.outbound : config.languages.check(p.language),
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
       handoffMode: p.handoff ?? config.handoffDefaultMode,
@@ -349,17 +350,19 @@ export class CallManager extends EventEmitter {
     return { interrupted };
   }
 
-  updateContext(callId: string, p: { instructions?: string; additionalContext?: string; mode?: 'session' | 'inject' | 'both'; respondNow?: boolean }): CallRecord {
+  updateContext(callId: string, p: { instructions?: string; additionalContext?: string; language?: string; mode?: 'session' | 'inject' | 'both'; respondNow?: boolean }): CallRecord {
     const rt = this.calls.get(callId);
     if (!rt || rt.ended) throw new Error(`Call ${callId} is not active.`);
     if (rt.rec.voicemail) throw new Error('This call is taking a voicemail.');
-    const text = [p.instructions ? `Instructions: ${p.instructions}` : '', p.additionalContext ? `Context: ${p.additionalContext}` : ''].filter(Boolean).join('\n');
-    if (!text) throw new Error('Provide instructions and/or additional_context.');
+    const language = p.language === undefined ? undefined : config.languages.check(p.language);
+    const text = [p.instructions ? `Instructions: ${p.instructions}` : '', p.additionalContext ? `Context: ${p.additionalContext}` : '', language ? `Speak in ${language}.` : ''].filter(Boolean).join('\n');
+    if (!text) throw new Error('Provide instructions, additional_context or language.');
+    if (language) rt.rec.language = language;
     const mode = p.mode ?? 'both';
     rt.rec.liveUpdates.push(text);
     this.records.addTranscript(rt, 'operator', `[${mode}] ${text}`);
     if (rt.grok?.open) {
-      if (mode === 'session' || mode === 'both') rt.grok.send({ type: 'session.update', session: this.sessionConfig(rt) });
+      if (mode !== 'inject' || language) rt.grok.send({ type: 'session.update', session: this.sessionConfig(rt) });
       if (mode === 'inject' || mode === 'both') this.operatorMessage(rt, `Update from the operator. Follow it from now on and act on it now:\n${text}`);
       if (p.respondNow !== false && mode !== 'session') this.requestResponse(rt);
     }
@@ -428,7 +431,7 @@ export class CallManager extends EventEmitter {
 
   // ------------------------------------------------------------ internals
 
-  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec'> & { callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
+  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' | 'language'> & { callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
     const id = `call_${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${crypto.randomBytes(3).toString('hex')}`;
     const rec: CallRecord = {
       id, ...p, liveUpdates: [], mode: config.mode, status: 'queued', createdAt: nowIso(), followUps: [], transcript: [],
@@ -581,6 +584,7 @@ export class CallManager extends EventEmitter {
     const rt = this.newRuntime({
       direction: 'inbound', destination: afterRing ? config.callerIdNum : ch.dialplan?.exten ?? config.callerIdNum, remoteParty: from,
       voicemail: voicemail || undefined,
+      language: voicemail ? undefined : config.languages.defaults.inbound,
       objective: voicemail ? 'Take a voicemail.' : `Answer an inbound call${source === 'cellular' ? ' (cellular)' : source === 'landline' ? ' (landline)' : ''} for ${config.ownerName}: help the caller or take a message.`,
       instructions: voicemail ? '' : this.inbound.instructions, conversationContext: voicemail ? '' : this.inbound.context, contextPack: '', contact: '', calleeIsOwner: callerInfo.isOwner, callerInfo,
       maxDurationSec: Math.min(voicemail ? config.voicemailMaxSeconds : config.defaultCallSeconds, config.maxCallSeconds),
@@ -1152,6 +1156,8 @@ export class CallManager extends EventEmitter {
       PACK: r.contextPack ? `# Context pack (PRIVATE reference for this call)\n${r.contextPack}` : '',
       LIVE_UPDATES: r.liveUpdates.length ? ['# Live updates from the operator (most recent last)', ...r.liveUpdates.map((u, i) => `${i + 1}. ${u}`)].join('\n') : '',
     };
-    return renderPrompt(tpl.text, { agentName: config.agentName, owner: config.ownerName, now, tz: config.timezone, direction: r.direction, disclosureOn: config.disclosureGreeting }, sections);
+    const template = tpl.text.replace(' Reply in the language they are using; default to English.', '');
+    const prompt = renderPrompt(template, { agentName: config.agentName, owner: config.ownerName, now, tz: config.timezone, direction: r.direction, disclosureOn: config.disclosureGreeting }, sections);
+    return prompt + '\n' + config.languages.instructions(r.language ?? config.languages.defaults[r.direction]);
   }
 }

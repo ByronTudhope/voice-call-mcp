@@ -36,7 +36,10 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 | `MOCK_GROK_URL` | `ws://127.0.0.1:8091/v1/realtime` | The mock-grok container (`--profile mock`) |
 | `GROK_MODEL` | `grok-voice-latest` | |
 | `GROK_VOICE` | `eve` | |
-| `GROK_LANGUAGE_HINT` | `en` | |
+| `GROK_LANGUAGE_HINT` | `en` | Transcription hint |
+| `INBOUND_VOICE_LANGUAGE` / `OUTBOUND_VOICE_LANGUAGE` | `en` | Preferred spoken language for each direction, e.g. `es` or `pt-BR` |
+| `VOICE_LANGUAGE_POLICY` | `all` | `all`, `allowlist` or `blocklist` |
+| `VOICE_LANGUAGES` | (empty) | Comma-separated language codes. Each entry covers every regional variant. Both defaults must be permitted |
 | `GROK_TOOL_FORMAT` | `flat` | `flat` or `nested` function-tool JSON shape |
 | `OUTBOUND_GREET_WAIT_MS` | `2500` | How long the agent waits for the other side to speak first on outbound calls |
 | `BARGE_IN_SEND_CANCEL` | `false` | Send `response.cancel` when the caller talks over the agent |
