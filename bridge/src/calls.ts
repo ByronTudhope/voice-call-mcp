@@ -1,5 +1,6 @@
 // Call orchestration: ARI call lifecycle <-> chan_websocket media <-> Grok realtime.
 import { startVoicemail, finishVoicemail } from './voicemail.ts';
+import { greetingChoices, greetingTool } from './greetings.ts';
 import * as playback from './playback.ts';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -75,7 +76,8 @@ const handoffTools = () => [
 function handoffAllowed(r: CallRecord): boolean { return transfersEnabled() && !!r.handoffMode && r.handoffMode !== 'off' && !r.calleeIsOwner; }
 
 function toolDefs(rt?: Runtime) {
-  return [...tools(), ...(rt && handoffAllowed(rt.rec) ? handoffTools() : [])].map((t) => (config.toolFormat === 'nested'
+  const available = rt?.greetingChoices ? [greetingTool(rt.greetingChoices)] : [...tools(), ...(rt && handoffAllowed(rt.rec) ? handoffTools() : [])];
+  return available.map((t) => (config.toolFormat === 'nested'
     ? { type: 'function', function: t }
     : { type: 'function', name: t.name, description: t.description, parameters: t.parameters }));
 }
@@ -230,7 +232,7 @@ export class CallManager extends EventEmitter {
 
   activeCount(): number { return [...this.calls.values()].filter((r) => ACTIVE.includes(r.rec.status)).length; }
 
-  async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode; language?: string }): Promise<CallRecord> {
+  async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode; greetingId?: string; language?: string }): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
     const handoffMode = p.handoff ?? outboundHandoffDefault();
@@ -256,9 +258,11 @@ export class CallManager extends EventEmitter {
     if (this.activeCount() >= config.maxConcurrent) throw new Error(`Too many active calls (limit ${config.maxConcurrent}).`);
     if (!this.ari.connected) throw new Error('Asterisk ARI is not connected.');
 
+    const language = p.language === undefined ? config.languages.defaults.outbound : config.languages.check(p.language);
+    if (p.greetingId !== undefined) greetingChoices(config.greetings, 'outbound', language, p.greetingId);
     const rt = this.newRuntime({
       direction: 'outbound', destination: dest, remoteParty: dest, objective: p.objective,
-      language: p.language === undefined ? config.languages.defaults.outbound : config.languages.check(p.language),
+      language, greetingId: p.greetingId,
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
       handoffMode,
@@ -314,6 +318,7 @@ export class CallManager extends EventEmitter {
     const rt = this.calls.get(callId);
     if (!rt || rt.ended || rt.rec.status !== 'answered') throw new Error(`Call ${callId} is not answered/active.`);
     if (rt.rec.voicemail) throw new Error('This call is taking a voicemail.');
+    if (rt.greetingChoices) throw new Error('Wait for the opening greeting before using say.');
     const line = text.trim();
     if (!line) throw new Error('text must not be empty.');
     if (line.length > 1000) throw new Error('text is too long (max 1000 characters); say it in shorter pieces.');
@@ -353,17 +358,24 @@ export class CallManager extends EventEmitter {
     return { interrupted };
   }
 
-  updateContext(callId: string, p: { instructions?: string; additionalContext?: string; language?: string; mode?: 'session' | 'inject' | 'both'; respondNow?: boolean }): CallRecord {
+  updateContext(callId: string, p: { instructions?: string; additionalContext?: string; greetingId?: string; language?: string; mode?: 'session' | 'inject' | 'both'; respondNow?: boolean }): CallRecord {
     const rt = this.calls.get(callId);
     if (!rt || rt.ended) throw new Error(`Call ${callId} is not active.`);
     if (rt.rec.voicemail) throw new Error('This call is taking a voicemail.');
     const language = p.language === undefined ? undefined : config.languages.check(p.language);
+    if (language && rt.greetingChoices) throw new Error('Wait for greeting selection before switching languages.');
+    if (p.greetingId !== undefined && rt.grok) throw new Error('The voice session has already started.');
+    if (p.greetingId !== undefined || (!rt.rec.sessionContext && language && rt.rec.greetingId)) {
+      const id = p.greetingId ?? rt.rec.greetingId;
+      greetingChoices(config.greetings, rt.rec.direction, language ?? rt.rec.language!, id);
+      rt.rec.greetingId = id;
+    }
     const text = [p.instructions ? `Instructions: ${p.instructions}` : '', p.additionalContext ? `Context: ${p.additionalContext}` : '', language ? `Speak in ${language}.` : ''].filter(Boolean).join('\n');
-    if (!text) throw new Error('Provide instructions, additional_context or language.');
+    if (!text && p.greetingId === undefined) throw new Error('Provide instructions, additional_context, greeting_id or language.');
     if (language) rt.rec.language = language;
     const mode = p.mode ?? 'both';
-    rt.rec.liveUpdates.push(text);
-    this.records.addTranscript(rt, 'operator', `[${mode}] ${text}`);
+    if (text) rt.rec.liveUpdates.push(text);
+    this.records.addTranscript(rt, 'operator', `[${mode}] ${text || 'Greeting selected'}`);
     if (rt.grok?.open) {
       if (mode !== 'inject' || language) rt.grok.send({ type: 'session.update', session: this.sessionConfig(rt) });
       if (mode === 'inject' || mode === 'both') this.operatorMessage(rt, `Update from the operator. Follow it from now on and act on it now:\n${text}`);
@@ -435,7 +447,7 @@ export class CallManager extends EventEmitter {
 
   // ------------------------------------------------------------ internals
 
-  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' | 'language'> & { callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
+  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' | 'language' | 'greetingId'> & { callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
     const id = `call_${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${crypto.randomBytes(3).toString('hex')}`;
     const rec: CallRecord = {
       id, ...p, liveUpdates: [], mode: config.mode, status: 'queued', createdAt: nowIso(), followUps: [], transcript: [],
@@ -725,7 +737,9 @@ export class CallManager extends EventEmitter {
     const grok = new GrokSession(rt.rec.id);
     rt.grok = grok;
     if (!rt.rec.voicemail) grok.on('event', (ev: any) => this.onGrok(rt, ev));
-    grok.on('binary_audio', (buf: Buffer) => playback.playAudio(rt, buf, 'binary'));
+    grok.on('binary_audio', (buf: Buffer) => {
+      if (!rt.greetingChoices || !rt.disclosed) playback.playAudio(rt, buf, 'binary');
+    });
     grok.on('close', (code: number, reason: string) => {
       if (!rt.ended && (rt.aiDetached || rt.rec.handoff?.state === 'connected')) {
         // After a handoff the call belongs to the owner: losing the AI only ends monitoring.
@@ -750,6 +764,10 @@ export class CallManager extends EventEmitter {
     }
     if (rt.ended || rt.rec.endReason) { grok.close(); return; }
     log('grok', `${rt.rec.id} connected to ${live ? 'xAI realtime' : 'MOCK realtime'} (${config.model})`);
+    if (!rt.rec.voicemail && config.greetings.length) {
+      const choices = greetingChoices(config.greetings, rt.rec.direction, rt.rec.language!, rt.rec.greetingId);
+      if (choices.length) rt.greetingChoices = choices;
+    }
     const sc = this.sessionConfig(rt);
     const ins = sc.instructions;
     rt.rec.sessionContext = {
@@ -788,7 +806,8 @@ export class CallManager extends EventEmitter {
   private sessionConfig(rt: Runtime) {
     return {
       voice: config.voice,
-      instructions: rt.rec.voicemail ? 'Transcribe the caller. Remain silent.' : this.buildInstructions(rt),
+      instructions: rt.rec.voicemail ? 'Transcribe the caller. Remain silent.' : this.buildInstructions(rt) +
+        (rt.greetingChoices ? '\nCall choose_greeting now without speaking. Use only the supplied IDs.' : ''),
       turn_detection: { type: 'server_vad' },
       audio: {
         input: { format: { type: 'audio/pcmu' }, transcription: { language_hint: config.languageHint } },
@@ -798,8 +817,37 @@ export class CallManager extends EventEmitter {
     };
   }
 
+  private finishGreetingSelection(rt: Runtime): void {
+    const choices = rt.greetingChoices!;
+    const calls = rt.fnCalls.splice(0);
+    const selection = calls.find(c => c.name === 'choose_greeting');
+    let id: unknown;
+    try { id = JSON.parse(selection?.arguments ?? '{}')?.id; } catch {}
+    const greeting = choices.find(g => g.id === id);
+    rt.greetingChoices = undefined;
+    rt.wantResponse = false;
+    for (const call of calls) {
+      rt.grok?.send({ type: 'conversation.item.create', item: {
+        type: 'function_call_output', call_id: call.call_id,
+        output: JSON.stringify({ greeting: call === selection ? greeting?.id ?? null : null }),
+      } });
+    }
+    rt.grok?.send({ type: 'session.update', session: this.sessionConfig(rt) });
+    if (!greeting || rt.muted || rt.ending || rt.rec.handoff) {
+      if (id !== '') this.requestResponse(rt);
+      return;
+    }
+    rt.rec.greetingId = greeting.id;
+    rt.responseActive = true;
+    rt.grok?.send({
+      type: 'conversation.item.create',
+      item: { type: 'force_message', role: 'assistant', interruptible: true, content: [{ type: 'output_text', text: greeting.text }] },
+    });
+  }
+
   private onGrok(rt: Runtime, ev: any): void {
     if (rt.ended || rt.aiDetached) return;
+    if (rt.greetingChoices && rt.disclosed && /^response\.(output_)?audio/.test(ev.type)) return;
     switch (ev.type) {
       case 'session.updated': return;
       case 'response.created':
@@ -838,7 +886,7 @@ export class CallManager extends EventEmitter {
         const fc: Runtime['fnCalls'][number] = { call_id: ev.call_id, name: ev.name, arguments: ev.arguments ?? '{}' };
         // ask_operator is queued the instant the model decides to call it, not when the turn finishes,
         // so the operator can pick the question up (wait_for_question) while the filler line is still playing.
-        if (ev.name === 'ask_operator') {
+        if (ev.name === 'ask_operator' && !rt.greetingChoices) {
           let a: any = {}; try { a = JSON.parse(fc.arguments); } catch { /* bad JSON */ }
           fc.question = this.queueQuestion(rt, a);
         }
@@ -860,6 +908,11 @@ export class CallManager extends EventEmitter {
           rt.disclosed = true;
           // after the disclosure, let the agent open the conversation
           void playback.waitForPlayback(rt).then(() => this.requestResponse(rt));
+          return;
+        }
+        if (rt.greetingChoices) {
+          if (ev.response?.status !== 'cancelled') this.finishGreetingSelection(rt);
+          else rt.fnCalls.length = 0;
           return;
         }
         if (rt.fnCalls.length) { const calls = rt.fnCalls; rt.fnCalls = []; void this.handleFunctionCalls(rt, calls); return; }

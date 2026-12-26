@@ -1,4 +1,5 @@
 import { languagePolicy } from './languages.ts';
+import { readGreetings } from './greetings.ts';
 
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
@@ -10,7 +11,7 @@ export const settingKeys = new Set([
   'VOICEMAIL_RING_SECONDS', 'VOICEMAIL_MAX_SECONDS', 'MAX_CONCURRENT_CALLS', 'COST_PER_MINUTE_USD',
   'COST_PER_TEXT_ITEM_USD', 'CALL_WEBHOOK_TIMEOUT_MS', 'SCREENED_CALL_DEBOUNCE_MS', 'WAIT_DEFAULT_SECONDS',
   'WAIT_MAX_SECONDS', 'MAX_CONTEXT_PACK_CHARS', 'OPERATOR_QUESTION_TIMEOUT_SECONDS', 'HANDOFF_CONNECT_TONE', 'HANDOFF_WAIT_AUDIO',
-  'INBOUND_VOICE_LANGUAGE', 'OUTBOUND_VOICE_LANGUAGE', 'VOICE_LANGUAGE_POLICY', 'VOICE_LANGUAGES',
+  'INBOUND_VOICE_LANGUAGE', 'OUTBOUND_VOICE_LANGUAGE', 'VOICE_LANGUAGE_POLICY', 'VOICE_LANGUAGES', 'VOICE_GREETINGS',
   'HANDOFF_RING_SECONDS', 'HANDOFF_BRIEF_MAX_SECONDS', 'HANDOFF_MONITOR_MAX_SECONDS',
 ]);
 
@@ -38,6 +39,7 @@ const parseConfig = (env: NodeJS.ProcessEnv) => ({
   outboundGreetWaitMs: Number(env.OUTBOUND_GREET_WAIT_MS ?? 2500),
   languageHint: str(env.GROK_LANGUAGE_HINT, 'en'),
   languages: languagePolicy(env),
+  greetings: readGreetings(env.VOICE_GREETINGS),
   toolFormat: (str(env.GROK_TOOL_FORMAT, 'flat') === 'nested' ? 'nested' : 'flat') as 'flat' | 'nested',
   bargeInCancel: bool(env.BARGE_IN_SEND_CANCEL),
 

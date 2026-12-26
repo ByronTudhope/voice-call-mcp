@@ -84,6 +84,21 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `DISCLOSURE_TEXT`, `INBOUND_DISCLOSURE_TEXT` | generic AI notice | |
 | `COST_PER_MINUTE_USD` / `COST_PER_TEXT_ITEM_USD` | `0.08` / `0.004` | For the per-call cost estimate |
 
+### Greeting scripts
+
+Leave `VOICE_GREETINGS` empty or set it to `[]` for the usual conversation. To supply exact openings,
+put a JSON array on one line in `.env`. For example:
+
+```dotenv
+VOICE_GREETINGS='[{"id":"desk","direction":"inbound","language":"en","text":"Hello, this is reception. How can I help?"},{"id":"booking","direction":"outbound","language":"en","when":"Restaurant bookings","text":"Hello. Could I ask about a reservation?"}]'
+```
+
+Use up to 50 unique IDs. Each script has a direction, a spoken language, up to 1,000 characters
+of text and an optional `when` hint. A general language such as `en` also matches `en-GB`.
+The agent chooses from the matching scripts using the call context. An enabled disclosure plays first.
+If no script matches or the agent returns an invalid choice, the usual opening applies. Menu and
+mailbox detection depends on the voice model. Incoming voicemail has its own greeting.
+
 ### Voicemail
 
 Screening runs first. Voicemail takes messages only on incoming calls that would otherwise reach the agent.
