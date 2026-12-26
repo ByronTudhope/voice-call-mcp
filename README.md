@@ -16,7 +16,7 @@ What it does:
   and landline calls. By default, only trusted callers reach the agent. Other callers ring a fallback
   phone or get a busy signal. Webhooks can notify your operator of missed calls.
 - **Ask the operator**: the voice agent asks your agent for a fact or decision and relays the answer.
-- **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored), with hold music if configured.
+- **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored). The other party hears ringing, music or silence while they wait.
 - **[Live listen](docs/handoff.md#live-listen)** rings your phone so you can hear both sides on mute. Press a key to take over.
 - **Say exactly this**: the `say` tool makes the voice agent speak your exact words mid-call, optionally interrupting her.
 - **[Voicemail](docs/configuration.md#voicemail)** can take every incoming call that passes screening or just the ones you miss.
@@ -46,8 +46,8 @@ flowchart LR
 
 ## Requirements
 
-- Linux with Docker and Docker Compose v2. Run the installer as a non-root user. The bridge uses host networking, so Linux only for now.
-- **Your own Asterisk 22.8 or later in the 22 series** with `chan_websocket` and `res_websocket_client` on the same host. It isn't bundled. The repo has templates and a
+- Docker and Docker Compose on Linux, or [Docker Desktop on macOS or Windows](docs/desktop.md) with a separate Linux PBX. Run the installer as a non-root user.
+- **Your own Asterisk 22.8 or later in the 22 series** with `chan_websocket` and `res_websocket_client` on Linux. It isn't bundled. The repo has templates and a
   render script. See [docs/asterisk.md](docs/asterisk.md).
 - An xAI API key for live calls. Mock mode works without one. Grok plans include [voice conversations in the app](https://docs.grok.com/grok/faq).
   Check your account's API access and [realtime voice rates](https://docs.grok.com/developers/models/speech-to-speech) for phone calls.

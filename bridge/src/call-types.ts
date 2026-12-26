@@ -1,9 +1,12 @@
+import type { CallbackPack } from './callbacks.ts';
 import type { PhoneMatch } from './phone-book.ts';
+import type { GatewayChoice, GatewayId } from './gateways.ts';
 import type { CallerInfo } from './callers.ts';
 import type { HandoffMode } from './config.ts';
 import type { BaseTemplate } from './prompt.ts';
 import type { MediaConn } from './media.ts';
 import type { GrokSession } from './grok.ts';
+import type { Greeting } from './greetings.ts';
 
 export type CallStatus = 'queued' | 'ringing' | 'answered' | 'completed' | 'failed' | 'busy' | 'no_answer' | 'rejected';
 export type Role = 'assistant' | 'caller' | 'operator' | 'system' | 'dtmf_in' | 'dtmf_out' | 'event';
@@ -28,9 +31,14 @@ export interface HandoffInfo {
 export interface CallRecord {
   id: string;
   direction: 'outbound' | 'inbound';
+  gateway?: GatewayId;
+  gatewayReason?: GatewayChoice['reason'];
+  carrierRate?: { currency: string; prefix: string | null; perMinute: number | null };
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
   voicemail?: boolean;
+  language?: string;
+  greetingId?: string;
   objective: string;
   instructions: string;
   conversationContext: string;
@@ -40,6 +48,7 @@ export interface CallRecord {
   handoffMode?: HandoffMode;    // whether/how the agent may hand this call to the owner (handoff_to_owner)
   handoff?: HandoffInfo;        // the latest handoff attempt on this call
   contactId?: string;
+  callbackTaskId?: string;
   callerInfo?: CallerInfo;
   liveUpdates: string[];
   maxDurationSec: number;
@@ -93,6 +102,7 @@ export interface Runtime {
   abandoned?: boolean;          // caller hung up during the answer delay
   voicemailListening?: boolean;
   greetTimer?: NodeJS.Timeout;
+  greetingChoices?: Greeting[];
   rec: CallRecord;
   callerChannelId?: string;
   mediaChannelId?: string;
@@ -111,6 +121,9 @@ export interface Runtime {
   lastStatus?: CallStatus;
   baseTemplate?: BaseTemplate;
   phoneMatch?: PhoneMatch;
+  expectedCallback?: boolean;
+  callbackPack?: CallbackPack;
+  callbackProgress?: string;
   responseActive: boolean;
   wantResponse: boolean;
   responseQueued: boolean;

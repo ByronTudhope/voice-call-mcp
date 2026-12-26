@@ -16,6 +16,8 @@ whenever a step says so. Human-oriented docs are in [docs/](docs/).
 
 ## 0. Check prerequisites
 
+These steps assume one Linux host. For macOS or Windows use [Docker Desktop setup](docs/desktop.md) instead.
+
 ```bash
 uname -s                                   # must be Linux
 docker --version && docker compose version # Docker Engine + Compose v2
