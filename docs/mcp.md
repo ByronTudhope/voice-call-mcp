@@ -84,8 +84,8 @@ A typical loop: `make_call`, then repeat `wait_for_call_event(call_id, since_seq
 |---|---|---|
 | `set_default_context` | optional `profile`, `instructions`, `append` | Profile only for outbound calls with `callee_is_owner: true`. Instructions apply to agent conversations. Voicemail uses its own greeting. Keep private information out of global instructions. |
 | `set_inbound_context` | optional `instructions`, `context` | Standing context for inbound calls. Omit both to read |
-| `get_base_prompt` | | Reads `data/prompts/base.md` |
-| `set_base_prompt` | `text` or `reset` | Replaces the base prompt (one `.bak` kept). Applies from the next call |
+| `get_base_prompt` | | Returns the effective prompt and source (`file`, `sqlite` or `builtin`) |
+| `set_base_prompt` | `text` or `reset` | Stores the prompt in SQLite. Supersedes `base.md` from the next call |
 | `get_system_status` | | ARI health, voice mode, allowlist, real-world dialling, active calls |
 
 ## Voice agent tools

@@ -1,16 +1,15 @@
-import { config, log, validateConfig } from './config.ts';
+import { config, log } from './config.ts';
 import { Ari } from './ari.ts';
 import { startMediaServer } from './media.ts';
 import { CallManager } from './calls.ts';
 import { startMcp } from './mcp.ts';
-import { ensureDirs } from './store.ts';
+import { database } from './store.ts';
 
 function fatal(msg: string, code = 78): never {
   console.error(`\n[mcp-voice-calls-bridge] ${msg}\n`);
   process.exit(code);
 }
 
-try { validateConfig(); } catch (e: any) { fatal(e.message); }
 if (config.mode === 'live' && !config.xaiKey) {
   fatal('GROK_MODE=live but XAI_API_KEY is not set. Add it to .env (./scripts/set-xai-key.sh), or set GROK_MODE=mock to test without it.');
 }
@@ -18,7 +17,7 @@ if (!config.ariPassword) fatal('ARI_PASSWORD is not set. Run ./scripts/init-env.
 if (!config.mcpToken || config.mcpToken.length < 32) fatal('MCP_TOKEN is missing or too short. Run ./scripts/init-env.sh.');
 if (!config.mediaPassword) fatal('MEDIA_WS_PASSWORD is not set. Run ./scripts/init-env.sh.');
 
-ensureDirs();
+try { database(); } catch (e: any) { fatal(e.message); }
 log('main', `starting mcp-voice-calls bridge: voice=${config.mode === 'live' ? 'LIVE xAI' : 'MOCK'} model=${config.model} allowlist=${config.allowedExtensions.join(',')}`);
 const ari = new Ari(config.ariUrl, config.ariUser, config.ariPassword, config.ariApp);
 const calls = new CallManager(ari);

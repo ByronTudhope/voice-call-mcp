@@ -1,10 +1,8 @@
+import { testDataDir } from './test-data.ts';
 // Offline check of the handoff state machine: fake ARI (no Asterisk, no calls), local webhook sink.
 // Run: node test/handoff-check.ts
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import os from 'node:os';
-import fs from 'node:fs';
-import path from 'node:path';
 import { EventEmitter, once } from 'node:events';
 import type { HandoffMode } from '../src/config.ts';
 
@@ -12,8 +10,7 @@ const hooks: any[] = [];
 const sink = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push(JSON.parse(b)); res.end('ok'); }); });
 await new Promise<void>((r) => sink.listen(0, '127.0.0.1', () => r()));
 process.env.CALL_WEBHOOK_URL = `http://127.0.0.1:${(sink.address() as any).port}/hook`;
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-'));
-process.env.DATA_DIR = dataDir;
+process.env.DATA_DIR = testDataDir();
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.HANDOFF_DEFAULT_MODE = 'warm';
 delete process.env.HANDOFF_ALLOWED_MODES;
@@ -23,7 +20,6 @@ delete process.env.HANDOFF_WAIT_AUDIO;
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 const { CallManager } = await import('../src/calls.ts');
 const { config } = await import('../src/config.ts');
-(await import('../src/store.ts')).ensureDirs();
 
 class FakeAri extends EventEmitter {
   connected = true; log: string[] = [];
@@ -131,7 +127,7 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   ok(ari.log.includes(`mute media-${rec.id} in`), 'monitored: Asterisk mute direction=in on media leg');
   ari.emit('event', { type: 'ChannelDestroyed', cause: 16, channel: { id: `out-${rec.id}` } }); await sleep(100);
   ok(rt.ended && ari.log.includes(`hangup ${ownerId(rt)}`) && ari.log.includes(`hangup media-${rec.id}`), 'remote hangup ends owner + Ava legs');
-  ok(fs.existsSync(path.join(process.env.DATA_DIR!, 'calls', `${rec.id}.transcript.md`)), 'transcript saved'); }
+  ok(!!(await import('../src/store.ts')).database().prepare('SELECT markdown FROM calls WHERE id = ?').get(rec.id)?.markdown, 'transcript saved'); }
 
 // 4) no answer -> back to Ava, take_message -> webhook + event
 { const { ari, calls, rec, rt } = await setup('warm');
@@ -364,5 +360,4 @@ for (const action of ['leave', 'key', 'warm']) {
 
 console.log(`\n${pass} passed, ${fail} failed`);
 sink.close();
-fs.rmSync(dataDir, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);

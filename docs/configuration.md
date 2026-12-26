@@ -1,8 +1,15 @@
 # Configuration
 
-All settings live in `.env` (created by `./scripts/init-env.sh` from `.env.example`). The bridge reads them at start
-(`docker compose up -d bridge` after a change). Values used in Asterisk templates need `./scripts/render-config.sh`
-and an Asterisk reload as well; they are marked **render**.
+Create `.env` with `./scripts/init-env.sh`. The first bridge start imports the preferences in
+[`settingKeys`](../bridge/src/config.ts), including voice, names, greetings, timeouts and costs.
+At startup an explicit environment value (even empty) wins over SQLite, followed by built-in defaults.
+An override leaves the original database value intact. Removing the override restores that value.
+Recreate the bridge after editing `.env` with `docker compose up -d bridge`.
+
+Secrets, endpoints, service paths, mode, dialling permissions, screening and opt-ins such as live listen
+and transcript webhooks stay in the environment. Asterisk reads its installed configuration independently.
+For **render** settings, run `./scripts/render-config.sh`, install the rendered files and reload Asterisk.
+See [SQLite upgrade and recovery](setup.md#sqlite-upgrade-and-recovery).
 
 Use one `KEY=value` per line. For rendered settings use literal values without interpolation,
 inline comments or escapes. Matching outer single or double quotes are stripped. Use the generated
@@ -57,7 +64,7 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `AGENT_NAME` | `Ava` | The voice agent's name |
 | `OWNER_TIMEZONE` | `UTC` | IANA zone for times in prompts and webhooks |
 | `HOME_COUNTRY_CODE` | (empty) | Digits only. Normalises national numbers (`0...`) for caller matching and PSTN dialling |
-| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules, re-read at the start of every agent conversation |
+| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules until replaced via MCP |
 | `OPERATOR_RULES_FILE` | `/data/prompts/operator-rules.md` | Sent with every operator question |
 | `TRUSTED_CALLERS_FILE` | `/prompts/trusted-callers.json` | Re-read on every inbound call |
 
@@ -107,7 +114,7 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `WAIT_DEFAULT_SECONDS` / `WAIT_MAX_SECONDS` | `20` / `25` | Long-poll limits for `wait_for_question` and `wait_for_call_event` |
 | `MAX_CONTEXT_PACK_CHARS` | `200000` | |
 | `OPERATOR_QUESTION_TIMEOUT_SECONDS` | `300` | How long a question waits for an answer |
-| `DATA_DIR` | `/data` | Call records and transcripts |
+| `DATA_DIR` | `/data` | Private directory for `voice.sqlite` and legacy data |
 
 ### Webhooks
 
@@ -166,11 +173,13 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 The paths in the table above reflect Compose. Outside Compose, set `PROMPT_FILE` and `OPERATOR_RULES_FILE` explicitly for private copies.
 
 Compose uses private editable copies in `data/prompts/` for Markdown and a read-only mount for
-`prompts/trusted-callers.json`. Files are read fresh on each call. Keep the tracked examples generic.
+`prompts/trusted-callers.json`. The bridge imports file changes on use. If a Markdown file disappears,
+the last stored copy remains available. A missing or invalid caller list grants no trust. Keep tracked examples generic.
 
 - `base.md`: the voice agent's persona and rules. Placeholders: `{{AGENT_NAME}}`, `{{OWNER}}`, `{{NOW}}`, `{{TZ}}`,
   `{{CALL}}`, `{{CALLER}}` and direction blocks. It can also be read and replaced with the `get_base_prompt` and
-  `set_base_prompt` MCP tools (one `.bak` is kept).
+  `set_base_prompt` MCP tools. After `set_base_prompt` (including reset), SQLite takes precedence over
+  further file edits. Use the tool for subsequent changes. Calls in progress keep their original prompt.
 - `operator-rules.md`: guidance sent with every operator question.
 - `trusted-callers.json`: see below. Git-ignored.
 

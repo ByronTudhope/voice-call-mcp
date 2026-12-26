@@ -237,6 +237,26 @@ fi
 
 Read [CHANGELOG.md](../CHANGELOG.md) first.
 
+### SQLite upgrade and recovery
+
+1. Finish active calls and stop the old bridge. Run only one bridge per data directory. Check that
+   the bridge account owns `data/`, can read private prompts and has room for the database and journal.
+2. Start the new bridge. Before opening the listeners it imports the existing files into
+   `data/voice.sqlite` in one transaction. It checks counts, content and call links before committing.
+   Keep the originals private. JSON files stop receiving writes. [Prompt and setting precedence](configuration.md)
+   explains which edits still take effect.
+3. If startup fails, read `data/migration-error.txt` locally. Check disk space and permissions if no
+   report could be written. Correct the indicated source and restart. For a torn JSONL line, compare the
+   matching call JSON and Markdown and recover the complete entry before retrying. A failed import
+   rolls back automatically. Never lower the schema version or delete the database to force a retry.
+4. Verify recent calls and transcripts via MCP and check the active prompt and context. Orphaned
+   questions remain in history. Pending questions expire on restart.
+
+**Rollback.** Before accepting new writes you can stop the new bridge and restart the previous version
+with the unchanged legacy files. The old bridge cannot read SQLite. After cutover, use a release compatible
+with the database. If an older bridge wrote new files during rollback, reconcile those changes privately
+before switching again. A successful migration never reimports call history or context files.
+
 ## Running the tests
 
 ```bash

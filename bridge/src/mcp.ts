@@ -168,13 +168,13 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_base_prompt', {
     title: 'Read the base prompt',
-    description: 'The agent\'s persona and rules (the editable markdown file, read fresh for each agent conversation, excluding voicemail). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
+    description: 'The agent\'s persona and rules (editable Markdown, read fresh for each agent conversation, excluding voicemail). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
     inputSchema: {},
   }, wrap(() => calls.getBasePrompt()));
 
   s.registerTool('set_base_prompt', {
     title: 'Replace the base prompt',
-    description: 'Overwrite the base prompt file atomically (one .bak kept). Applies from the next call, no restart. Keep the {{...}} placeholders so call context still lands where you want it (any dropped section is appended at the end). reset=true restores the built-in default.',
+    description: 'Store the base prompt in SQLite. This takes precedence over future file edits. Applies from the next call, no restart. Keep the {{...}} placeholders so call context still lands where you want it (any dropped section is appended at the end). reset=true restores the built-in default.',
     inputSchema: { text: z.string().optional(), reset: z.boolean().optional() },
   }, wrap((a: any) => calls.setBasePrompt(a.text, a.reset)));
 

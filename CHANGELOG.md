@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator
+  questions into `data/voice.sqlite`. Read the [upgrade and recovery steps](docs/setup.md#sqlite-upgrade-and-recovery)
+  before switching. New calls and MCP edits are stored only in SQLite.
 - Callers hear ringing during handoffs, including private briefings. Set `HANDOFF_WAIT_AUDIO` to `music` or `silence` to change it.
 - Restrict the Call Operator's transfer modes with `HANDOFF_ALLOWED_MODES`. Set it to `off` to disable all transfers,
   including voice agent requests and keypad takeover. Live listen can still join on mute.
