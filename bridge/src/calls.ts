@@ -7,7 +7,8 @@ import { EventEmitter } from 'node:events';
 import { Handoffs } from './handoff.ts';
 import { Screening, trunkCallerAllowed } from './screening.ts';
 import { CallStore } from './call-store.ts';
-import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled, type HandoffMode } from './config.ts';
+import { fixedGateway, type GatewayId } from './gateways.ts';
+import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, transfersEnabled, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
   type CallRecord, type OperatorQuestion, type InboundContext, type DefaultContext, type CallEvent,
@@ -239,20 +240,16 @@ export class CallManager extends EventEmitter {
     assertHandoffModeAllowed(handoffMode);
     let dest = p.destination.trim();
     let endpoint: string;
+    let gateway: GatewayId | undefined;
     if (/^\d{2,6}$/.test(dest)) {
       if (!config.allowedExtensions.includes("*") && !config.allowedExtensions.includes(dest)) throw new Error(`Extension ${dest} is not in ALLOWED_EXTENSIONS (${config.allowedExtensions.join(', ')}).`);
       // Siperb is a dialplan extension with a group limit, not a numeric PJSIP endpoint.
       endpoint = dest === '1006' && config.siperbEnabled ? 'Local/1006@from-internal/n' : `PJSIP/${dest}`;
     } else if (/^\+?[\d\s\-().]{7,25}$/.test(dest) && dest.replace(/\D/g, '').length >= 7) {
-      // Real-world numbers: the gate is confirm=true (checked above) plus both global flags. Full E.164 only (no guessing a
-      // country code), and premium-rate / short-code prefixes are refused.
-      if (!realWorldEnabled()) throw new Error('Real-world dialling is disabled (needs ANDROID_GW_ENABLED=true and ENABLE_REAL_WORLD_DIALLING=true). Only local test extensions can be called.');
-      const e164 = dest.replace(/[\s\-().]/g, '');
-      if (!/^\+[1-9]\d{7,14}$/.test(e164)) throw new Error('Real-world numbers must be full E.164 with a leading + and 8-15 digits, e.g. +14155550123.');
-      const denied = config.deniedPrefixes.find((p) => e164.startsWith(p));
-      if (denied) throw new Error('Refused: premium-rate / short-code number range.');
-      dest = e164;
-      endpoint = `PJSIP/${gwDialString(dest)}@${config.gwEndpoint}`;
+      dest = dest.replace(/[\s\-().]/g, '');
+      const line = fixedGateway(dest, config);
+      gateway = line.id;
+      endpoint = `PJSIP/${gwDialString(dest, line.dialFormat)}@${line.endpoint}`;
     } else throw new Error(`Invalid destination "${dest}". Use a local extension such as ${config.allowedExtensions[0] ?? '1001'}.`);
     if ((p.contextPack?.length ?? 0) + (p.conversationContext?.length ?? 0) > config.maxPackChars) throw new Error(`Context too large (max ${config.maxPackChars} characters in conversation_context + context_pack).`);
     if (this.activeCount() >= config.maxConcurrent) throw new Error(`Too many active calls (limit ${config.maxConcurrent}).`);
@@ -261,7 +258,7 @@ export class CallManager extends EventEmitter {
     const language = p.language === undefined ? config.languages.defaults.outbound : config.languages.check(p.language);
     if (p.greetingId !== undefined) greetingChoices(config.greetings, 'outbound', language, p.greetingId);
     const rt = this.newRuntime({
-      direction: 'outbound', destination: dest, remoteParty: dest, objective: p.objective,
+      direction: 'outbound', gateway, destination: dest, remoteParty: dest, objective: p.objective,
       language, greetingId: p.greetingId,
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
@@ -447,7 +444,7 @@ export class CallManager extends EventEmitter {
 
   // ------------------------------------------------------------ internals
 
-  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' | 'language' | 'greetingId'> & { callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
+  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' | 'language' | 'greetingId'> & { gateway?: GatewayId; callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
     const id = `call_${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${crypto.randomBytes(3).toString('hex')}`;
     const rec: CallRecord = {
       id, ...p, liveUpdates: [], mode: config.mode, status: 'queued', createdAt: nowIso(), followUps: [], transcript: [],

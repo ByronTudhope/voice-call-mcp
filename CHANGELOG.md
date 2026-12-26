@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Set separate country rules](docs/configuration.md#mcp-gateway-policy) for outgoing MCP calls on Android
+  and landline gateways. Existing fixed routes and direct owner dialling stay unchanged.
 - The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator
   questions into `data/voice.sqlite`. Read the [upgrade and recovery steps](docs/setup.md#sqlite-upgrade-and-recovery)
   before switching. New calls and MCP edits are stored only in SQLite.

@@ -174,6 +174,38 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 | `INBOUND_SCREENING` | `true` | Only [trusted callers](#trusted-callers) reach the agent on Android and landline calls. Set to `false` to turn screening off for both |
 | `SCREENED_RING_EXTENSION` | (empty) | **render** too. Both screened gateways send unknown or withheld callers to this extension. Empty returns 486 Busy |
 
+### MCP gateway policy
+
+These bridge-only settings apply to outbound `make_call` numbers. They leave extensions, incoming calls and
+direct owner dialling unchanged. Both global switches and confirmation are still required. Apply changes with
+`docker compose up -d bridge`. The PBX must already have the chosen endpoint.
+
+| Setting | Default and meaning |
+|---|---|
+| `MCP_GATEWAY` | Fixed line, `landline` when `ANDROID_GW_ENDPOINT=ht813-gw`, otherwise `android` |
+| `MCP_ANDROID_ENABLED` / `MCP_LANDLINE_ENABLED` | Only the selected line defaults to enabled. Disabling it refuses calls without switching lines |
+| `MCP_ANDROID_ENDPOINT` / `MCP_LANDLINE_ENDPOINT` | PJSIP endpoint name. The legacy line inherits `ANDROID_GW_ENDPOINT`, including custom names. Otherwise `android-gw` or `ht813-gw` |
+| `MCP_ANDROID_DIAL_FORMAT` / `MCP_LANDLINE_DIAL_FORMAT` | The legacy line inherits `GW_DIAL_FORMAT`. Otherwise Android uses `e164` and landline uses `pstn` |
+| `MCP_ANDROID_ALLOW_COUNTRIES` / `MCP_LANDLINE_ALLOW_COUNTRIES` | Empty allows all countries that pass the other checks |
+| `MCP_ANDROID_BLOCK_COUNTRIES` / `MCP_LANDLINE_BLOCK_COUNTRIES` | Empty adds no denials. A block wins over an allowance |
+
+With no overrides the original endpoint and format are preserved. A custom trunk defaults to the Android
+policy. To treat it as a landline, set `MCP_GATEWAY=landline`, `MCP_LANDLINE_ENDPOINT` and its format explicitly.
+Enabled lines must have distinct endpoints.
+
+Use comma-separated [country calling codes](https://www.itu.int/oth/T0202.aspx?parent=T0202) with or without
+a leading `+`. A shared code such as `1` covers the entire numbering plan, including the US and Canada.
+Area codes and invalid entries prevent startup. The bridge checks `DENIED_PREFIXES`, then the line's blocklist,
+then its allowlist against the international number before formatting it for the gateway.
+
+For example, to keep owner calls on their existing trunk and limit MCP to UK numbers on the landline:
+
+```dotenv
+MCP_GATEWAY=landline
+MCP_LANDLINE_ALLOW_COUNTRIES=44
+MCP_LANDLINE_DIAL_FORMAT=pstn
+```
+
 ### Siperb
 
 | Variable | Default | Notes |

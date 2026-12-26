@@ -54,7 +54,7 @@ the Android gateway passes `P-Asserted-Identity`. Set `SCREENED_RING_EXTENSION` 
 
 **`make_call` to a real number is refused**: both `ANDROID_GW_ENABLED` and `ENABLE_REAL_WORLD_DIALLING` must be `true`,
 the number must be full `+E.164`, and it must not start with a `DENIED_PREFIXES` entry. `get_system_status` shows
-the current state.
+the current state. Also check the selected line and its [country rules](configuration.md#mcp-gateway-policy).
 
 **Webhooks don't arrive**: the bridge logs `[webhook] <call_id> ... failed: <reason>`. Check `CALL_WEBHOOK_URL` from
 inside the host, and that the receiver verifies the signature format in [mcp.md](mcp.md#webhooks).
