@@ -48,6 +48,7 @@ export interface HandoffUnansweredPayload {
   remote_name: string | null;
   objective: string;
   handoff_mode: string;    // warm | cold | monitored
+  callback_task_id?: string;
   reason: string;          // why the handoff failed: no_answer, busy, unavailable, owner_hung_up, ...
   message: { from: string; message: string; callback_number: string | null } | null; // null = no message taken
   summary: string | null;  // the agent's end_call summary, when the call has ended

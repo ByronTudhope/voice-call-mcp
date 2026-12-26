@@ -30,6 +30,10 @@ export function prepareCallback(record: CallRecord, request: CallbackRequest): v
   record.callbackTaskId = record.id;
 }
 
+export function pendingCallback(id: string): boolean {
+  return !!database().prepare("SELECT 1 FROM callback_tasks WHERE id = ? AND status = 'pending'").get(id);
+}
+
 export function hasActiveCallback(number: string, now = Date.now()): boolean {
   return !!database().prepare(`SELECT 1 FROM callback_tasks WHERE number = ? AND status = 'open'
     AND claimed_by IS NULL AND opened_at <= ? AND expires_at > ? LIMIT 1`).get(normalizeNumber(number), now, now);

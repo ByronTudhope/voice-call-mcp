@@ -32,6 +32,19 @@ function requestedHandoffModes(env: NodeJS.ProcessEnv): string[] | undefined {
   return value === 'off' ? [] : value?.split(',').map(mode => mode.trim()).filter(Boolean);
 }
 
+export function parseCallbackNumber(value: string): string | undefined {
+  const number = value.trim().replace(/[ ().-]/g, '');
+  return /^\+[1-9]\d{7,14}$/.test(number) ? number : undefined;
+}
+
+function lineCallbackNumber(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  const value = env[key]?.trim();
+  if (!value) return undefined;
+  const number = parseCallbackNumber(value);
+  if (!number) throw new Error(`Invalid ${key}: use an E.164 callback number`);
+  return number;
+}
+
 export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
   xaiKey: env.XAI_API_KEY ?? '',
@@ -68,6 +81,10 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   androidGwEnabled: bool(env.ANDROID_GW_ENABLED),
   realWorldDialling: bool(env.ENABLE_REAL_WORLD_DIALLING),
   gateways: readGateways(env),
+  outboundCallbackNumbers: {
+    android: lineCallbackNumber(env, 'MCP_ANDROID_CALLBACK_NUMBER'),
+    landline: lineCallbackNumber(env, 'MCP_LANDLINE_CALLBACK_NUMBER'),
+  },
   // Home country calling code (digits, e.g. 44). Used to normalise national-format numbers (0...) and for pstn dialling.
   homeCountryCode: str(env.HOME_COUNTRY_CODE, '').replace(/\D/g, ''),
   pstnNationalPrefix: env.PSTN_NATIONAL_PREFIX ?? '0',

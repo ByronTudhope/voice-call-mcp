@@ -7,6 +7,15 @@ minor versions may include breaking changes.
 
 - The optional [administrator dashboard](docs/dashboard.md) shows devices, calls and callbacks.
   Preview routing and edit contacts, prompts and settings on a private connection.
+- Check for bridge updates on the stable, beta or development track. Approve an exact version or opt in to
+  idle updates within a maintenance window. The host updater verifies health and restores compatible data
+  if the update fails.
+
+- Opt in to warm or cold handoff when the outbound answer sounds human. The bridge waits through
+  queues, follows operator menu options and collects a callback message if the owner misses the ring.
+
+- Opt in to leaving an approved outbound voicemail with a reachable return number and a callback task.
+  The bridge waits for a recording cue and reports playback separately from mailbox delivery.
 
 - [Inbound schedules](docs/configuration.md#inbound-schedules) can send calls to a phone, the agent or
   voicemail by line and local time. Install the updated dialplan before enabling phone routes.

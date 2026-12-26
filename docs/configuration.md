@@ -143,8 +143,9 @@ VOICE_GREETINGS='[{"id":"desk","direction":"inbound","language":"en","text":"Hel
 Use up to 50 unique IDs. Each script has a direction, a spoken language, up to 1,000 characters
 of text and an optional `when` hint. A general language such as `en` also matches `en-GB`.
 The agent chooses from the matching scripts using the call context. An enabled disclosure plays first.
-If no script matches or the agent returns an invalid choice, the usual opening applies. Menu and
-mailbox detection depends on the voice model. Incoming voicemail has its own greeting.
+If no script matches or the agent returns an invalid choice, the usual opening applies.
+[Outbound voicemail](#outbound-voicemail) waits for a likely human before playing an opening.
+Incoming voicemail has its own greeting.
 
 ### Voicemail
 
@@ -165,6 +166,23 @@ and unanswered calls go to voicemail. A caller who hangs up while ringing leaves
 Live mode uses Grok Voice to read the greeting and transcribe the caller. Voicemail has no conversational
 tools or access to your standing instructions. The host saves caller details and a transcript without
 an audio file. See [Call Operator delivery](mcp.md#voicemail).
+
+### Outbound voicemail
+
+Opt in for a particular call with [`make_call.outbound_voicemail`](mcp.md#fields-of-make_call) and enable
+a return-call task with `callback`. Approve a name and brief reason that can be left on a recording.
+For a call in another language, write the reason and callback request in that language.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `MCP_ANDROID_CALLBACK_NUMBER` | Empty | Reachable E.164 return number for calls placed on the Android line |
+| `MCP_LANDLINE_CALLBACK_NUMBER` | Empty | Reachable E.164 return number for calls placed on the landline |
+
+A per-call `callback_number` takes precedence. Internal extensions require a per-call return number.
+Use a line that accepts calls from the destination. While screening, the bridge holds back the opening
+and live listen. A likely human gets the normal call. The bridge waits up to 20 seconds after answer for
+classification and a recording cue. A full mailbox, unclear answer, missing cue or missing return number
+leaves no message. A new voice during the message stops playback.
 
 ### MCP
 
@@ -405,3 +423,13 @@ trusted numbers using the format below.
   gateways. Rename it to `INBOUND_SCREENING` when convenient. The new name takes precedence if both are set.
 - If the file is missing or invalid, a warning is logged and all callers are treated as untrusted. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
 - Routine bridge logs mask phone numbers. Call records, webhook payloads and PBX diagnostics can contain full numbers.
+
+## Host updater
+
+| Variable | Default | Notes |
+|---|---|---|
+| `UPDATE_TRACK` | `stable` | Selects `stable`, `beta` or `development` |
+| `UPDATE_AUTO_INSTALL` | `false` | Allows scheduled checks to apply eligible updates when idle |
+| `UPDATE_MAINTENANCE_WINDOW` | Empty | Host-local `HH:MM-HH:MM` window required for unattended installs |
+
+See [updating the bridge](updates.md) for approval, scheduling and recovery.
