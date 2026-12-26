@@ -1,18 +1,22 @@
-// Landline inbound screening + gateway dial format + missed-call reporting. No calls, no network.
+// Gateway inbound screening + dial format + missed-call reporting. No calls, loopback only.
 //   cd bridge && node test/screening-check.ts
 import fs from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 process.env.OWNER_NAME = 'Alex'; process.env.HOME_COUNTRY_CODE = '971';
 const repo = path.resolve(import.meta.dirname, '../..');
-process.env.DATA_DIR = '/tmp/mcp-voice-calls-screen-test'; fs.mkdirSync(process.env.DATA_DIR + '/calls', { recursive: true });
+const testDir = fs.mkdtempSync(path.join(tmpdir(), 'mcp-voice-calls-screen-'));
+process.env.DATA_DIR = testDir; fs.mkdirSync(path.join(testDir, 'calls'));
 process.env.PROMPT_FILE = path.join(repo, 'prompts/base.md');
-const tmp = '/tmp/mcp-voice-calls-screen-test/trusted.json';
+const tmp = path.join(testDir, 'trusted.json');
 process.env.TRUSTED_CALLERS_FILE = tmp;
 process.env.OWNER_TIMEZONE = 'Europe/London';
 process.env.SCREENED_CALL_DEBOUNCE_MS = '80';
 process.env.SCREENED_RING_EXTENSION = '';
+delete process.env.INBOUND_SCREENING;
+delete process.env.INBOUND_LANDLINE_SCREENING;
 const { config } = await import('../src/config.ts');
 const { CallManager, trunkCallerAllowed, gwDialString } = await import('../src/calls.ts');
 const { formatOwnerTime } = await import('../src/operator.ts');
@@ -57,20 +61,31 @@ const waitHooks = async (n: number, ms = 400) => {
 }
 const inbound = async (from: string, src = 'landline') => { log.length = 0; await cm.onInbound({ id: 'ch1', caller: { number: from }, dialplan: { exten: '1002' } }, ['inbound', from, src]); return [...log]; };
 
-(config as any).inboundLandlineScreening = true;
+ck('gateway screening is on by default', config.inboundScreening);
 for (const f of ['+971500000009', '0500000009', '00971500000009', '971500000009', '+971 50 000 0009']) ck(`trusted mobile in any format is answered: ${f}`, (await inbound(f)).includes('answer'));
 for (const f of ['04 400 0000', '0097144000000', '+97144000000']) ck(`trusted landline caller ID is answered: ${f}`, (await inbound(f)).includes('answer'));
 for (const f of ['+971555555555', '0555555555', '+14155550123']) { const l = await inbound(f); ck(`unknown number rejected busy, never answered: ${f}`, l.join().includes('hangup:ch1:busy') && !l.includes('answer') && !l.includes('ring')); }
 for (const f of ['anonymous', '', 'unknown', 'ht813-gw']) { const l = await inbound(f); ck(`no/withheld caller ID rejected, never answered: "${f}"`, l.join().includes('hangup:ch1:busy') && !l.includes('answer')); }
 { const l = await inbound('1001'); ck('extension-style caller ID "1001" on the trunk cannot pass as the trusted extension', l.join().includes('hangup:ch1:busy') && !l.includes('answer')); }
 ck('trunkCallerAllowed: trusted yes, unknown/withheld no', trunkCallerAllowed('0500000009') && !trunkCallerAllowed('0555555555') && !trunkCallerAllowed('anonymous'));
-{ const l = await inbound('+971555555555', 'internal'); ck('non-landline source (internal extension path) is not screened', l.includes('answer')); }
+ck('trusted Android caller is answered', (await inbound('0500000009', 'cellular')).includes('answer'));
+ck('withheld Android caller is rejected', (await inbound('anonymous', 'cellular')).includes('hangup:ch1:busy'));
+ck('internal calls bypass gateway screening', (await inbound('+971555555555', 'internal')).includes('answer'));
+log.length = 0;
+await cm.onInbound({ id: 'mobile', caller: { number: '1001' }, dialplan: { context: 'from-android-gw' } },
+  ['inbound', '1001', 'internal']);
+ck('Android context overrides the source argument and rejects a trusted extension',
+  log.includes('hangup:mobile:busy') && !log.includes('answer'));
 fs.rmSync(tmp);
-{ const l = await inbound('+971500000009'); ck('missing trusted file: landline fails closed (rejected)', l.join().includes('hangup:ch1:busy') && !l.includes('answer')); }
-fs.writeFileSync(tmp, JSON.stringify({ callers: [{ number: '+971500000009', name: 'A', is_owner: true }] }));
-(config as any).inboundLandlineScreening = false;
-{ const l = await inbound('+971555555555'); ck('INBOUND_LANDLINE_SCREENING=false: screening off, unknown caller is answered', l.includes('answer')); }
-{ const l = await inbound('anonymous'); ck('screening off: withheld number answered too', l.includes('answer')); }
+for (const source of ['landline', 'cellular']) {
+  const l = await inbound('+971500000009', source);
+  ck(`${source}: missing trusted file fails closed`, l.includes('hangup:ch1:busy') && !l.includes('answer'));
+}
+config.inboundScreening = false;
+for (const source of ['landline', 'cellular']) {
+  ck(`${source}: shared switch disables screening`, (await inbound('anonymous', source)).includes('answer'));
+}
+config.inboundScreening = true;
 
 // gateway dial format
 ck('e164 format unchanged', gwDialString('+971501234567', 'e164') === '+971501234567');
@@ -87,7 +102,6 @@ fs.writeFileSync(tmp, JSON.stringify({ callers: [
   { number: '1001', name: 'Ext', is_owner: true },
   { number: '+971500000009', name: 'Alex mobile', is_owner: true },
 ] }));
-(config as any).inboundLandlineScreening = true;
 hooks.length = 0;
 // Drain any webhooks from the earlier screening pass.
 await new Promise((r) => setTimeout(r, 250));
@@ -105,7 +119,7 @@ let firstScreenedId = '';
   firstScreenedId = rec?.id ?? '';
   ck('screened unknown: 486 busy, never answered or rung', l.join().includes('hangup:ch1:busy') && !l.includes('answer') && !l.includes('ring'));
   ck('screened unknown: one missed_call_screened webhook', !!ev && got.filter((h) => h.type === 'missed_call_screened').length === 1, got.map((h) => h.type));
-  ck('webhook carries full caller number', ev?.caller === '+971555500001', ev?.caller);
+  ck('webhook carries the source and full caller number', ev?.source === 'landline' && ev.caller === '+971555500001', ev?.caller);
   ck('webhook reason is screened_unknown_caller', ev?.reason === 'screened_unknown_caller');
   ck('webhook time is in Europe/London and matches formatOwnerTime', typeof ev?.time === 'string' && ev.time === formatOwnerTime(new Date(ev.started_at)) && ev.timezone === 'Europe/London', ev?.time);
   ck('webhook started_at is ISO and recent', typeof ev?.started_at === 'string' && Math.abs(Date.parse(ev.started_at) - before) < 5000, ev?.started_at);
@@ -166,7 +180,7 @@ let firstScreenedId = '';
 }
 
 
-// ---- SCREENED_RING_EXTENSION: ring the Show, webhook only if it does not answer ----
+// ---- SCREENED_RING_EXTENSION: webhook only if the fallback phone does not answer ----
 (config as any).screenedRingExtension = '1005';
 ari.continueInDialplan = async (id: string, context: string, exten: string, priority: number) => { log.push(`continue:${id}:${context}:${exten}:${priority}`); };
 {
@@ -191,12 +205,17 @@ ari.continueInDialplan = async (id: string, context: string, exten: string, prio
   const cancel = { type: 'StasisStart', channel: { id: 'notify' }, args: ['screened-cancel', 'ch1'] };
   await cm.onAri(cancel);
   ck('completed fallback cannot be reported again', !cm.screening.screenedRings.has('ch1'));
-  await inbound('+971555577777');
-  await cm.onAri(cancel);
-  await cm.onAri(cancel);
-  const missed = (await waitHooks(1)).filter(h => h.type === 'missed_call_screened');
-  ck('abandoned fallback records the original caller once', missed.length === 1 &&
-    missed[0].caller === '+971555577777' && cm.get(missed[0].call_id)?.screenedCount === 1);
+  // A call to one line must not swallow a missed call to the other within the debounce window.
+  for (const source of ['landline', 'cellular']) {
+    hooks.length = 0;
+    const l = await inbound('+971555577777', source);
+    await cm.onAri(cancel);
+    await cm.onAri(cancel);
+    const missed = (await waitHooks(1)).filter(h => h.type === 'missed_call_screened');
+    ck(`${source}: abandoned fallback records the original caller once`, l.includes('continue:ch1:screened-ring:s:1') &&
+      missed.length === 1 && missed[0].source === source && missed[0].caller === '+971555577777' &&
+      cm.get(missed[0].call_id)?.screenedCount === 1);
+  }
 }
 {
   hooks.length = 0;
@@ -216,6 +235,6 @@ ari.continueInDialplan = async (id: string, context: string, exten: string, prio
 }
 
 hookSrv.close(); hookSrv.closeAllConnections?.();
-fs.rmSync('/tmp/mcp-voice-calls-screen-test', { recursive: true, force: true });
+fs.rmSync(testDir, { recursive: true, force: true });
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);

@@ -27,6 +27,7 @@ export interface CallContextPayload {
 
 export interface MissedCallScreenedPayload {
   type: 'missed_call_screened';
+  source: 'landline' | 'cellular';
   call_id: string;
   direction: 'inbound';
   status: 'rejected';
@@ -57,7 +58,7 @@ export interface HandoffUnansweredPayload {
 }
 
 /** A call has ended (any direction, answered or not). Sent once per call, after the final status is known.
- *  Opt-in (CALL_ENDED_WEBHOOK) because it carries the full transcript. Screened landline calls never reach this
+ *  Opt-in (CALL_ENDED_WEBHOOK) because it carries the full transcript. Screened gateway calls never reach this
  *  event: they are covered by missed_call_screened. */
 export interface CallEndedPayload {
   type: 'call_ended';
@@ -85,7 +86,15 @@ export function formatOwnerTime(d: Date = new Date()): string {
   return d.toLocaleString('en-GB', { timeZone: config.timezone, dateStyle: 'full', timeStyle: 'short' });
 }
 
-type WebhookPayload = CallContextPayload | MissedCallScreenedPayload | HandoffUnansweredPayload | CallEndedPayload;
+interface VoicemailPayload {
+  type: 'voicemail';
+  call_id: string;
+  remote_party: string;
+  remote_name: string | null;
+  ended_at: string;
+}
+
+type WebhookPayload = VoicemailPayload | CallContextPayload | MissedCallScreenedPayload | HandoffUnansweredPayload | CallEndedPayload;
 
 function webhookLabel(payload: WebhookPayload): string {
   return 'type' in payload ? `${payload.type} webhook` : 'call-start webhook';
@@ -117,6 +126,10 @@ export function fireMissedCallWebhook(payload: MissedCallScreenedPayload): void 
 }
 
 export function fireHandoffUnansweredWebhook(payload: HandoffUnansweredPayload): void {
+  fireWebhook(payload);
+}
+
+export function fireVoicemailWebhook(payload: VoicemailPayload): void {
   fireWebhook(payload);
 }
 

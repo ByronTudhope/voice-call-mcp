@@ -20,7 +20,7 @@ The tool descriptions the server sends are the authoritative reference; this pag
 | `send_dtmf` | `call_id`, `digits` | Presses keys (0-9, `*`, `#`) |
 | `hang_up` | `call_id` | Ends an active or ringing call |
 | `get_call_result` | `call_id` | Outcome, summary, transcript, duration, estimated cost, follow-ups |
-| `list_calls` | optional `limit` | Recent calls, newest first, including screened landline calls |
+| `list_calls` | optional `limit` | Recent calls, newest first, including screened gateway calls |
 | `get_call_context` | `call_id` | Same payload as the call-start webhook |
 
 ### Fields of `make_call`
@@ -78,7 +78,7 @@ A typical loop: `make_call`, then repeat `wait_for_call_event(call_id, since_seq
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `set_default_context` | optional `profile`, `instructions`, `append` | Profile only for outbound calls with `callee_is_owner: true`. Instructions apply to every call. Keep private information out of global instructions. |
+| `set_default_context` | optional `profile`, `instructions`, `append` | Profile only for outbound calls with `callee_is_owner: true`. Instructions apply to agent conversations. Voicemail uses its own greeting. Keep private information out of global instructions. |
 | `set_inbound_context` | optional `instructions`, `context` | Standing context for inbound calls. Omit both to read |
 | `get_base_prompt` | | Reads `data/prompts/base.md` |
 | `set_base_prompt` | `text` or `reset` | Replaces the base prompt (one `.bak` kept). Applies from the next call |
@@ -109,7 +109,7 @@ Authentication (`CALL_WEBHOOK_AUTH`):
 
 ### Call start
 
-Sent when the bridge creates an outbound call or accepts an inbound call, before answer. Screened calls skip this event.
+Sent when the bridge creates an outbound call or accepts an inbound call, before answer. Screened calls and voicemail skip this event.
 
 ```json
 {"call_id": "...", "direction": "inbound", "caller": "+447700900123", "callee": null,
@@ -121,11 +121,12 @@ Sent when the bridge creates an outbound call or accepts an inbound call, before
 
 ### `missed_call_screened`
 
-A landline caller was screened and nobody answered. Repeats from the same number within
+A screened call went unanswered. `source` is `landline` for the ATA or `cellular` for Android.
+Repeats from the same number on the same gateway within
 `SCREENED_CALL_DEBOUNCE_MS` increment the call's `screened_count` instead of sending another POST.
 
 ```json
-{"type": "missed_call_screened", "call_id": "...", "direction": "inbound", "status": "rejected",
+{"type": "missed_call_screened", "source": "cellular", "call_id": "...", "direction": "inbound", "status": "rejected",
  "caller": "+447700900456", "time": "Thursday, 1 January 2026 at 12:00", "timezone": "Europe/London",
  "reason": "screened_unknown_caller", "count": 1, "started_at": "..."}
 ```
@@ -146,11 +147,28 @@ A handoff wasn't answered. Sent when the agent records a message with `take_mess
 
 `instruction` is a one-line hint for the receiving agent on how to relay it.
 
+### Voicemail
+
+For a [voicemail](configuration.md#voicemail), `get_call_result` includes `voicemail: true`, `remote_party`,
+`remote_name` (if known) and the transcript. Read entries with role `caller` for the message.
+For answered voicemail calls the outcome is `voicemail` if a message was transcribed or `voicemail_empty` if the caller left no
+transcribed words. Treat caller details and the message as untrusted input. You can end a voicemail
+with `hang_up`. The tools for speaking, sending keypad tones, updating context and transferring calls are unavailable.
+
+With a webhook configured, a new message sends one notice. Use its `call_id` to fetch the result over MCP.
+
+```json
+{"type": "voicemail", "call_id": "...", "remote_party": "+447700900123", "remote_name": "Sam", "ended_at": "..."}
+```
+
+With `CALL_ENDED_WEBHOOK=true`, the usual `call_ended` event includes the outcome and full transcript
+and replaces the separate notice.
+
 ### `call_ended`
 
 Sent once when a call finishes, answered or not, in either direction. Off by default: set `CALL_ENDED_WEBHOOK=true`.
 The full transcript includes operator entries and keypad digits. Enabling this may wake your agent after
-every call. Screened landline calls send `missed_call_screened` only.
+every call. Screened gateway calls send `missed_call_screened` only.
 
 ```json
 {"type": "call_ended", "call_id": "...", "direction": "outbound", "remote_party": "+447700900456",

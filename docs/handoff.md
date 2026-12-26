@@ -50,6 +50,7 @@ sequenceDiagram
   alt answered
     A->>O: brief (warm / monitored)
     B->>R: joined with you
+    B->>O: private connection tone (if enabled)
     Note over A: warm/cold: agent leaves<br/>monitored: agent stays muted, transcribing
   else no answer, busy or unavailable
     B->>R: back to the agent
@@ -60,6 +61,9 @@ sequenceDiagram
 
 - `HANDOFF_TARGET` (default `1006`, the Siperb app) is dialled through `from-internal`, so dialplan limits such as the
   Siperb call cap apply.
+- When you hear a short tone, you’re connected and can speak. Only your phone gets the tone, after any
+  private briefing. To turn it off for all transfer modes, set `HANDOFF_CONNECT_TONE=false` in `.env` and
+  run `docker compose up -d bridge`. Asterisk generates the tone without a sound file.
 - Hold music comes from the default music-on-hold class (`./scripts/get-moh.sh`). Without it, the caller hears silence.
 - If the brief reaches `HANDOFF_BRIEF_MAX_SECONDS`, the bridge cuts it short. It confirms the AI is muted in Asterisk before reconnecting the caller. If isolation fails or the owner drops during the private brief, the call ends to protect the conversation. An unanswered ring still returns to the agent.
 - Monitored stops listening after `HANDOFF_MONITOR_MAX_SECONDS`; the call itself continues. While monitoring, the

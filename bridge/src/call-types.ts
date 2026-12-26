@@ -29,6 +29,7 @@ export interface CallRecord {
   direction: 'outbound' | 'inbound';
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
+  voicemail?: boolean;
   objective: string;
   instructions: string;
   conversationContext: string;
@@ -47,7 +48,7 @@ export interface CallRecord {
   answeredAt?: string;
   endedAt?: string;
   endReason?: string;
-  screenedCount?: number;   // screened landline: coalesced repeats in the debounce window
+  screenedCount?: number;   // coalesced repeats on the same gateway
   hangupCause?: number;
   outcome?: string;
   summary?: string;
@@ -88,6 +89,7 @@ export const TERMINAL: CallStatus[] = ['completed', 'failed', 'busy', 'no_answer
 export interface Runtime {
   answerWait?: () => void;      // set while an inbound call is ringing before the answer delay ends
   abandoned?: boolean;          // caller hung up during the answer delay
+  voicemailListening?: boolean;
   greetTimer?: NodeJS.Timeout;
   rec: CallRecord;
   callerChannelId?: string;
@@ -125,6 +127,6 @@ export interface Runtime {
     listener?: 'ringing' | 'joining' | 'listening';
   };
   protectedSpeech?: boolean;
-  muted?: boolean;              // monitored handoff: the agent hears everything, says nothing
+  muted?: boolean;              // monitored handoff or voicemail: transcription only
   aiDetached?: boolean;         // the voice AI left the call (handoff) but the call itself goes on
 }

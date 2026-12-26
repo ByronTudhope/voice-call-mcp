@@ -34,7 +34,7 @@ flowchart TB
   the bridge's media websocket (`websocket_client.conf`, client `media_bridge`).
 - **The bridge** (`bridge/src`, TypeScript run directly by the [Node runtime in the image](../bridge/Dockerfile)):
   - `calls.ts` coordinates the call lifecycle, voice session and MCP operations. `call-types.ts` defines shared records and runtime state.
-  - `screening.ts` routes unknown landline callers and groups repeated missed calls.
+  - `screening.ts` routes unknown callers and groups repeated missed calls per gateway.
   - `handoff.ts` manages hold, owner briefing, transfer and monitoring.
   - `playback.ts` handles buffering, playback completion and interruptions.
   - `call-store.ts` persists records, questions and transcripts using the file helpers in `store.ts`.
@@ -75,11 +75,16 @@ sequenceDiagram
 
 1. A call reaches extension `1002`, or `[from-ht813-gw]` / `[from-android-gw]` from a gateway, and enters
    `Stasis(grok-bridge,inbound,<caller id>[,landline|cellular])`.
-2. With screening enabled, unknown landline callers go to `[screened-ring]` if configured or receive
+2. With `INBOUND_SCREENING` enabled, unknown callers on either gateway go to `[screened-ring]` if configured or receive
    `486 Busy`. Rejected calls and calls returned by the dialplan as unanswered produce
    `missed_call_screened`. When a caller hangs up during ringing, the dialplan sends the original channel ID to Stasis via an internal Local channel.
 3. For accepted calls the bridge creates the record and fires the call-start webhook at ring time.
 4. The bridge rings for `INBOUND_ANSWER_DELAY_MS`, answers, and starts the voice session.
+
+[Voicemail](configuration.md#voicemail) replaces steps 3 and 4. In `unavailable` mode the private
+`[voicemail-ring]` context tries the owner extension first. Only a missed call returns to Stasis.
+The message timer starts when Asterisk finishes the greeting. With webhooks enabled, the operator receives a notification
+after transcription.
 
 ## Real-world dialling
 

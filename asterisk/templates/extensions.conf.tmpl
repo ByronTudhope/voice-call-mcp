@@ -40,7 +40,7 @@ exten => _X.,1,Congestion(5)
 exten => _+X.,1,Congestion(5)
 
 [from-android-gw]
-; Inbound cellular calls from the Android gateway go to the AI agent, INBOUND ONLY.
+; INBOUND_SCREENING applies the same trusted caller rules to Android and landline calls.
 ; The gateway passes the real caller number in P-Asserted-Identity (trust_id_inbound=yes), so
 ; \${CALLERID(num)} is the number the bridge matches against trusted-callers.json. With no PAI
 ; (withheld number) the caller ID is the trunk user name; treat that as anonymous.
@@ -57,7 +57,7 @@ exten => s,1,ExecIf($["\${CALLERID(num)}" = "${ANDROID_GW_USERNAME}"]?Set(CALLER
 [from-ht813-gw]
 ; Inbound landline calls from the HT813 (FXO) go to the bridge, INBOUND ONLY. The HT813 puts the detected
 ; caller ID in the From user; with no caller ID it sends the trunk user name (or nothing): treat that as anonymous.
-; The bridge screens them (INBOUND_LANDLINE_SCREENING): callers in trusted-callers.json are answered by the agent.
+; With INBOUND_SCREENING enabled, the agent answers callers in trusted-callers.json.
 ; Unknown/withheld callers are not answered; if SCREENED_RING_EXTENSION is set they continue to [screened-ring],
 ; otherwise they get 486 Busy.
 exten => _X.,1,ExecIf($["\${CALLERID(num)}" = "${HT813_GW_USERNAME}" | "\${CALLERID(num)}" = ""]?Set(CALLERID(num)=anonymous))
@@ -71,10 +71,10 @@ exten => s,1,ExecIf($["\${CALLERID(num)}" = "${HT813_GW_USERNAME}" | "\${CALLERI
  same => n,Hangup()
 
 [screened-ring]
-; Unknown/withheld landline callers, continued here by the bridge without answering. Dial rings
-; SCREENED_RING_EXTENSION; the ATA only goes off-hook if that extension answers. On no-answer, busy,
+; Unknown/withheld gateway callers, continued here by the bridge without answering. Dial rings
+; SCREENED_RING_EXTENSION. On no-answer, busy,
 ; or unavailable, return to Stasis for missed_call_screened. The h extension handles caller cancellation.
-exten => s,1,NoOp(Screened landline: ringing ${SCREENED_RING_EXTENSION} for \${CALLERID(num)})
+exten => s,1,NoOp(Screened gateway call: ringing ${SCREENED_RING_EXTENSION})
  same => n,GotoIf($["${SCREENED_RING_EXTENSION}" = ""]?missed)
  same => n,Dial(Local/${SCREENED_RING_EXTENSION}@from-internal,30)
  same => n,GotoIf($["\${DIALSTATUS}" = "ANSWER"]?done)
@@ -137,3 +137,11 @@ exten => s,1,NoOp(Owner dial-out to +\${ARG1})
  same => n(refuse),NoOp(Refused: real-world dialling off, bad length, or premium/short-code range)
  same => n,Congestion(5)
  same => n,Return()
+
+[voicemail-ring]
+; Private route after screening. Voice Call MCP supplies extension*seconds*source.
+; Dial owns the call if answered. Never start voicemail on caller cancellation.
+exten => _X.,1,Dial(Local/\${CUT(EXTEN,*,1)}@from-internal/n,\${CUT(EXTEN,*,2)})
+ same => n,GotoIf($["\${DIALSTATUS}" = "NOANSWER" | "\${DIALSTATUS}" = "BUSY" | "\${DIALSTATUS}" = "CHANUNAVAIL" | "\${DIALSTATUS}" = "CONGESTION"]?mail:done)
+ same => n(mail),Stasis(grok-bridge,inbound,unknown,\${CUT(EXTEN,*,3)})
+ same => n(done),Hangup()

@@ -38,7 +38,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_call_status', {
     title: 'Get call status',
-    description: 'Status of a call: queued, ringing, answered, completed, failed, busy, no_answer or rejected (screened landline), plus timing, end_reason, screened_count and pending operator questions.',
+    description: 'Status of a call: queued, ringing, answered, completed, failed, busy, no_answer or rejected (screened gateway call), plus timing, end_reason, screened_count and pending operator questions.',
     inputSchema: { call_id: z.string() },
   }, wrap((a: any) => {
     const r = calls.get(a.call_id);
@@ -107,7 +107,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_call_result', {
     title: 'Get call result',
-    description: 'Outcome, summary, transcript, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
+    description: 'Outcome, summary, transcript, caller details for voicemail, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
     inputSchema: { call_id: z.string() },
   }, wrap((a: any) => calls.result(a.call_id)));
 
@@ -150,13 +150,13 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('set_default_context', {
     title: 'Set owner profile and global instructions',
-    description: `Profile is only sent on outbound calls marked callee_is_owner=true. Instructions apply to all calls, so keep them free of private data. Omit both fields to read the current values. append=true adds to the existing text instead of replacing it.`,
+    description: `Profile is only sent on outbound calls marked callee_is_owner=true. Instructions apply to agent conversations, excluding voicemail. Keep them free of private data. Omit both fields to read the current values. append=true adds to the existing text instead of replacing it.`,
     inputSchema: { profile: z.string().optional(), instructions: z.string().optional(), append: z.boolean().optional() },
   }, wrap((a: any) => (a.profile === undefined && a.instructions === undefined ? calls.defaults : calls.setDefaultContext(a))));
 
   s.registerTool('get_base_prompt', {
     title: 'Read the base prompt',
-    description: 'The agent\'s persona and rules (the editable markdown file, read fresh at the start of every call). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
+    description: 'The agent\'s persona and rules (the editable markdown file, read fresh for each agent conversation, excluding voicemail). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
     inputSchema: {},
   }, wrap(() => calls.getBasePrompt()));
 
@@ -168,13 +168,13 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('list_calls', {
     title: 'List recent calls',
-    description: 'Recent calls, newest first, inbound and outbound. Includes screened (rejected) landline calls that were never answered.',
+    description: 'Recent calls, newest first, inbound and outbound. Includes screened (rejected) gateway calls that were never answered.',
     inputSchema: { limit: z.number().int().optional() },
   }, wrap((a: any) => ({ calls: calls.list(a.limit ?? 20).map((r) => ({ call_id: r.id, direction: r.direction, remote_party: r.remoteParty, status: r.status, outcome: r.outcome, created_at: r.createdAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount })) })));
 
   s.registerTool('set_inbound_context', {
     title: 'Set context for inbound calls',
-    description: 'Standing instructions and context the voice agent uses when it answers calls to extension 1002 (and, later, the cellular gateway). Omit both to just read the current values.',
+    description: 'Standing instructions and context for calls the agent answers from an extension or gateway. Omit both to read the current values.',
     inputSchema: { instructions: z.string().optional(), context: z.string().optional() },
   }, wrap((a: any) => (a.instructions === undefined && a.context === undefined ? calls.inbound : calls.setInboundContext(a))));
 

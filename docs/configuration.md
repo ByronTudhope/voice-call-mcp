@@ -49,7 +49,7 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 | `AGENT_NAME` | `Ava` | The voice agent's name |
 | `OWNER_TIMEZONE` | `UTC` | IANA zone for times in prompts and webhooks |
 | `HOME_COUNTRY_CODE` | (empty) | Digits only. Normalises national numbers (`0...`) for caller matching and PSTN dialling |
-| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules, re-read at the start of every call |
+| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules, re-read at the start of every agent conversation |
 | `OPERATOR_RULES_FILE` | `/data/prompts/operator-rules.md` | Sent with every operator question |
 | `TRUSTED_CALLERS_FILE` | `/prompts/trusted-callers.json` | Re-read on every inbound call |
 
@@ -69,6 +69,26 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 | `DISCLOSURE_TEXT`, `INBOUND_DISCLOSURE_TEXT` | generic AI notice | |
 | `COST_PER_MINUTE_USD` / `COST_PER_TEXT_ITEM_USD` | `0.08` / `0.004` | For the per-call cost estimate |
 
+### Voicemail
+
+Screening runs first. Voicemail takes messages only on incoming calls that would otherwise reach the agent.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `VOICEMAIL_MODE` | `off` | `off` keeps the usual conversation. `always` rings then plays your greeting. `unavailable` tries your phone first |
+| `VOICEMAIL_RING_SECONDS` | `20` | Replaces `INBOUND_ANSWER_DELAY_MS`. Set to `0` for immediate pickup in `always` mode |
+| `VOICEMAIL_GREETING` | Please leave your name, number and a message. | Spoken verbatim after the optional inbound disclosure. Up to 1,000 characters |
+| `VOICEMAIL_MAX_SECONDS` | `45` | Message time after the greeting finishes, capped by `MAX_CALL_SECONDS` |
+
+For `unavailable`, set `HANDOFF_TARGET` to a phone extension. On upgrades, run `./scripts/render-config.sh`
+and [install and reload the updated dialplan](asterisk.md) before enabling this mode. Asterisk rings the
+phone for up to the configured time. If you pick up, you talk directly to the caller. Busy, unreachable
+and unanswered calls go to voicemail. A caller who hangs up while ringing leaves no message.
+
+Live mode uses Grok Voice to read the greeting and transcribe the caller. Voicemail has no conversational
+tools or access to your standing instructions. The host saves caller details and a transcript without
+an audio file. See [Call Operator delivery](mcp.md#voicemail).
+
 ### MCP
 
 | Variable | Default | Notes |
@@ -85,12 +105,12 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 
 | Variable | Default | Notes |
 |---|---|---|
-| `CALL_WEBHOOK_URL` | (off) | POST target for call-start, `missed_call_screened`, `handoff_unanswered` and (if enabled) `call_ended` |
+| `CALL_WEBHOOK_URL` | (off) | POST target for call-start, `missed_call_screened`, `handoff_unanswered`, `voicemail` and (if enabled) `call_ended` |
 | `CALL_ENDED_WEBHOOK` | `false` | Also send `call_ended` (outcome, duration, full transcript) when a call finishes |
 | `CALL_WEBHOOK_SECRET` | | Signs or authorises each POST |
 | `CALL_WEBHOOK_AUTH` | `hmac` | `hmac`: `X-Hub-Signature-256: sha256=<hex>`. `bearer`: `Authorization: Bearer <secret>` |
 | `CALL_WEBHOOK_TIMEOUT_MS` | `3000` | |
-| `SCREENED_CALL_DEBOUNCE_MS` | `120000` | Repeat screened calls from one number within this window share one webhook |
+| `SCREENED_CALL_DEBOUNCE_MS` | `120000` | Repeat screened calls from one number on the same gateway within this window share one webhook |
 
 ### Handoff
 
@@ -101,6 +121,7 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 | `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument |
 | `HANDOFF_INBOUND_MODE` | `off` | Same, for inbound calls the agent answers |
 | `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |
+| `HANDOFF_CONNECT_TONE` | `true` | Play a short tone only to the person receiving the handoff once connected |
 | `HANDOFF_RING_SECONDS` | `30` | |
 | `HANDOFF_BRIEF_MAX_SECONDS` | `30` | Cuts the brief short. Reconnection requires confirmed mute. See [handoff](handoff.md#what-happens) |
 | `HANDOFF_MONITOR_MAX_SECONDS` | `3600` | Monitored: the agent stops listening after this; the call continues |
@@ -118,8 +139,8 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 | `ANDROID_GW_USERNAME` / `ANDROID_GW_PASSWORD` | `android-gw` / generated | **render** |
 | `HT813_GW_ENABLED` | `false` | **render.** Renders the landline ATA trunk |
 | `HT813_GW_USERNAME` / `HT813_GW_PASSWORD` | `ht813-gw` / generated | **render** |
-| `INBOUND_LANDLINE_SCREENING` | `true` | Only trusted callers on the landline are answered by the agent |
-| `SCREENED_RING_EXTENSION` | (empty) | **render** too. Unknown landline callers ring this extension; empty rejects them with 486 Busy |
+| `INBOUND_SCREENING` | `true` | Only [trusted callers](#trusted-callers) reach the agent on Android and landline calls. Set to `false` to turn screening off for both |
+| `SCREENED_RING_EXTENSION` | (empty) | **render** too. Both screened gateways send unknown or withheld callers to this extension. Empty returns 486 Busy |
 
 ### Siperb
 
@@ -164,8 +185,9 @@ trusted numbers using the format below.
 - The voice session can include the caller's name, note and owner flag. Incoming calls never receive the
   standing owner profile. Global instructions and incoming call context can still reach the voice model.
 - Short extensions can match internal calls only. Use a full international number for a gateway.
-- With `INBOUND_LANDLINE_SCREENING=true`, unknown or withheld landline calls get a busy signal or ring
-  `SCREENED_RING_EXTENSION` for 30 seconds. Internal and cellular calls bypass this filter. See the
-  [landline guide](devices.md#landline-ata-grandstream-ht813) for details.
+- `INBOUND_SCREENING` applies the same rules to Android and landline calls. Unknown or withheld
+  callers get a busy signal or ring `SCREENED_RING_EXTENSION` for 30 seconds. Internal extensions bypass screening.
+- **Upgrading** from an earlier version? Your existing `INBOUND_LANDLINE_SCREENING` value now controls both
+  gateways. Rename it to `INBOUND_SCREENING` when convenient. The new name takes precedence if both are set.
 - If the file is missing or invalid, a warning is logged and all callers are treated as unknown. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
 - Routine bridge logs mask phone numbers. Call records, webhook payloads and PBX diagnostics can contain full numbers.

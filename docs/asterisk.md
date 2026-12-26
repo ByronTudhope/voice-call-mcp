@@ -51,9 +51,12 @@ If Asterisk already runs other things, copy only what the bridge needs:
    exten => 1002,1,Stasis(grok-bridge,inbound,${CALLERID(num)})
     same => n,Hangup()
    ```
-   For landline screening copy both `[screened-ring]` and `[screened-cancel]` and load `app_originate.so` for abandoned rings.
+   For screening on either gateway copy both `[screened-ring]` and `[screened-cancel]` and load `app_originate.so` for abandoned rings.
    For handoffs the bridge dials
    `Local/<HANDOFF_TARGET>@from-internal`, so that context must reach your phone.
+   To [try your phone before voicemail](configuration.md#voicemail), copy the private
+   `[voicemail-ring]` context from the rendered dialplan and load `func_cut.so`. This route also uses
+   `HANDOFF_TARGET`. Keep the context separate from the ones your devices can dial directly.
 6. PJSIP endpoints and trunks: copy the blocks you want from `pjsip.conf` and the gateway files, renaming
    transports if yours differ.
 
