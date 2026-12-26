@@ -12,8 +12,8 @@ What it does:
 
 - **Outbound calls** from an MCP tool (`make_call`), with an objective, minimal context and a duration limit.
 - **Inbound calls** to extension 1002, or from a landline or mobile gateway, answered by the voice agent.
-- **Caller screening** lets you choose which lines to screen. On a screened Android phone or landline,
-  [trusted numbers](docs/configuration.md#trusted-callers) reach the agent. Other callers ring a fallback
+- **Caller screening** uses one [trusted numbers list](docs/configuration.md#trusted-callers) for Android
+  and landline calls. By default, only trusted callers reach the agent. Other callers ring a fallback
   phone or get a busy signal. Webhooks can notify your operator of missed calls.
 - **Ask the operator**: the voice agent asks your agent for a fact or decision and relays the answer.
 - **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored), with hold music if configured.

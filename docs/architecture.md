@@ -75,7 +75,7 @@ sequenceDiagram
 
 1. A call reaches extension `1002`, or `[from-ht813-gw]` / `[from-android-gw]` from a gateway, and enters
    `Stasis(grok-bridge,inbound,<caller id>[,landline|cellular])`.
-2. On a screened landline or Android gateway, unknown callers go to `[screened-ring]` if configured or receive
+2. With `INBOUND_SCREENING` enabled, unknown callers on either gateway go to `[screened-ring]` if configured or receive
    `486 Busy`. Rejected calls and calls returned by the dialplan as unanswered produce
    `missed_call_screened`. When a caller hangs up during ringing, the dialplan sends the original channel ID to Stasis via an internal Local channel.
 3. For accepted calls the bridge creates the record and fires the call-start webhook at ring time.

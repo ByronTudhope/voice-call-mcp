@@ -109,7 +109,7 @@ How it behaves:
   (`identify_by=username,auth_username`).
 - The trunk's AOR limits the registration expiry to 120 to 180 seconds (`default_expiration`, `maximum_expiration`),
   so after an Asterisk restart the ATA re-registers within about two minutes instead of waiting for a long timer.
-- Screening: with `INBOUND_LANDLINE_SCREENING=true` (default), only callers in `trusted-callers.json` reach the agent.
+- Screening: with `INBOUND_SCREENING=true` (default for both gateways), only callers in `trusted-callers.json` reach the agent.
   Others ring `SCREENED_RING_EXTENSION` for 30 seconds (the ATA only picks up the line if someone answers), or get
   `486 Busy` if it's empty. Busy and timeout results produce a `missed_call_screened` webhook.
   For callers who hang up during ringing, install the updated [screening contexts](asterisk.md#option-2-merge-into-an-existing-asterisk).
@@ -154,12 +154,11 @@ The app passes the real caller number in `P-Asserted-Identity` (the trunk trusts
 the trunk user name and is treated as anonymous. Real-world calls through the gateway use
 `ANDROID_GW_ENDPOINT=android-gw` and `GW_DIAL_FORMAT=e164`. The app always refuses emergency numbers.
 
-To screen mobile calls, set `INBOUND_ANDROID_SCREENING=true` in `.env` and recreate the bridge.
-By default the agent answers all mobile callers. With screening enabled, only
-[trusted numbers](configuration.md#trusted-callers) reach it. Unknown or withheld numbers get
-`486 Busy` unless you set `SCREENED_RING_EXTENSION` to ring a phone for 30 seconds. The fallback
-extension is shared with landline screening. If you change it, render and reload the
-[screening contexts](asterisk.md#option-2-merge-into-an-existing-asterisk) too.
+Android and landline calls share `INBOUND_SCREENING` (on by default). Add
+[trusted numbers](configuration.md#trusted-callers) before your first incoming call.
+Unknown or withheld callers get `486 Busy` unless you set `SCREENED_RING_EXTENSION` to ring a phone
+for 30 seconds. If you change that extension, render and reload the
+[screening contexts](asterisk.md#option-2-merge-into-an-existing-asterisk).
 
 ### Controlling the phone over USB
 

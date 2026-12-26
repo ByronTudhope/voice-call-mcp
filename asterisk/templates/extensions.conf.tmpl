@@ -40,7 +40,7 @@ exten => _X.,1,Congestion(5)
 exten => _+X.,1,Congestion(5)
 
 [from-android-gw]
-; The bridge screens incoming Android calls when INBOUND_ANDROID_SCREENING is enabled.
+; INBOUND_SCREENING applies the same trusted caller rules to Android and landline calls.
 ; The gateway passes the real caller number in P-Asserted-Identity (trust_id_inbound=yes), so
 ; \${CALLERID(num)} is the number the bridge matches against trusted-callers.json. With no PAI
 ; (withheld number) the caller ID is the trunk user name; treat that as anonymous.
@@ -57,7 +57,7 @@ exten => s,1,ExecIf($["\${CALLERID(num)}" = "${ANDROID_GW_USERNAME}"]?Set(CALLER
 [from-ht813-gw]
 ; Inbound landline calls from the HT813 (FXO) go to the bridge, INBOUND ONLY. The HT813 puts the detected
 ; caller ID in the From user; with no caller ID it sends the trunk user name (or nothing): treat that as anonymous.
-; The bridge screens them (INBOUND_LANDLINE_SCREENING): callers in trusted-callers.json are answered by the agent.
+; With INBOUND_SCREENING enabled, the agent answers callers in trusted-callers.json.
 ; Unknown/withheld callers are not answered; if SCREENED_RING_EXTENSION is set they continue to [screened-ring],
 ; otherwise they get 486 Busy.
 exten => _X.,1,ExecIf($["\${CALLERID(num)}" = "${HT813_GW_USERNAME}" | "\${CALLERID(num)}" = ""]?Set(CALLERID(num)=anonymous))

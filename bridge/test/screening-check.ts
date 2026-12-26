@@ -15,8 +15,8 @@ process.env.TRUSTED_CALLERS_FILE = tmp;
 process.env.OWNER_TIMEZONE = 'Europe/London';
 process.env.SCREENED_CALL_DEBOUNCE_MS = '80';
 process.env.SCREENED_RING_EXTENSION = '';
-delete process.env.INBOUND_ANDROID_SCREENING;
-process.env.INBOUND_LANDLINE_SCREENING = 'true';
+delete process.env.INBOUND_SCREENING;
+delete process.env.INBOUND_LANDLINE_SCREENING;
 const { config } = await import('../src/config.ts');
 const { CallManager, trunkCallerAllowed, gwDialString } = await import('../src/calls.ts');
 const { formatOwnerTime } = await import('../src/operator.ts');
@@ -61,29 +61,31 @@ const waitHooks = async (n: number, ms = 400) => {
 }
 const inbound = async (from: string, src = 'landline') => { log.length = 0; await cm.onInbound({ id: 'ch1', caller: { number: from }, dialplan: { exten: '1002' } }, ['inbound', from, src]); return [...log]; };
 
-(config as any).inboundLandlineScreening = true;
+ck('gateway screening is on by default', config.inboundScreening);
 for (const f of ['+971500000009', '0500000009', '00971500000009', '971500000009', '+971 50 000 0009']) ck(`trusted mobile in any format is answered: ${f}`, (await inbound(f)).includes('answer'));
 for (const f of ['04 400 0000', '0097144000000', '+97144000000']) ck(`trusted landline caller ID is answered: ${f}`, (await inbound(f)).includes('answer'));
 for (const f of ['+971555555555', '0555555555', '+14155550123']) { const l = await inbound(f); ck(`unknown number rejected busy, never answered: ${f}`, l.join().includes('hangup:ch1:busy') && !l.includes('answer') && !l.includes('ring')); }
 for (const f of ['anonymous', '', 'unknown', 'ht813-gw']) { const l = await inbound(f); ck(`no/withheld caller ID rejected, never answered: "${f}"`, l.join().includes('hangup:ch1:busy') && !l.includes('answer')); }
 { const l = await inbound('1001'); ck('extension-style caller ID "1001" on the trunk cannot pass as the trusted extension', l.join().includes('hangup:ch1:busy') && !l.includes('answer')); }
 ck('trunkCallerAllowed: trusted yes, unknown/withheld no', trunkCallerAllowed('0500000009') && !trunkCallerAllowed('0555555555') && !trunkCallerAllowed('anonymous'));
-ck('Android screening is opt-in', (await inbound('anonymous', 'cellular')).includes('answer'));
-config.inboundAndroidScreening = true;
 ck('trusted Android caller is answered', (await inbound('0500000009', 'cellular')).includes('answer'));
 ck('withheld Android caller is rejected', (await inbound('anonymous', 'cellular')).includes('hangup:ch1:busy'));
-ck('internal calls bypass both filters', (await inbound('+971555555555', 'internal')).includes('answer'));
-fs.rmSync(tmp);
-{ const l = await inbound('+971500000009'); ck('missing trusted file: landline fails closed (rejected)', l.join().includes('hangup:ch1:busy') && !l.includes('answer')); }
-fs.writeFileSync(tmp, JSON.stringify({ callers: [{ number: '1001', name: 'Ext', is_owner: true }] }));
-(config as any).inboundLandlineScreening = false;
-{ const l = await inbound('+971555555555'); ck('INBOUND_LANDLINE_SCREENING=false: screening off, unknown caller is answered', l.includes('answer')); }
-{ const l = await inbound('anonymous'); ck('screening off: withheld number answered too', l.includes('answer')); }
+ck('internal calls bypass gateway screening', (await inbound('+971555555555', 'internal')).includes('answer'));
 log.length = 0;
 await cm.onInbound({ id: 'mobile', caller: { number: '1001' }, dialplan: { context: 'from-android-gw' } },
-  ['inbound', '1001', 'landline']);
-ck('Android context overrides the source argument and rejects a trusted extension even with landline screening off',
+  ['inbound', '1001', 'internal']);
+ck('Android context overrides the source argument and rejects a trusted extension',
   log.includes('hangup:mobile:busy') && !log.includes('answer'));
+fs.rmSync(tmp);
+for (const source of ['landline', 'cellular']) {
+  const l = await inbound('+971500000009', source);
+  ck(`${source}: missing trusted file fails closed`, l.includes('hangup:ch1:busy') && !l.includes('answer'));
+}
+config.inboundScreening = false;
+for (const source of ['landline', 'cellular']) {
+  ck(`${source}: shared switch disables screening`, (await inbound('anonymous', source)).includes('answer'));
+}
+config.inboundScreening = true;
 
 // gateway dial format
 ck('e164 format unchanged', gwDialString('+971501234567', 'e164') === '+971501234567');
@@ -100,7 +102,6 @@ fs.writeFileSync(tmp, JSON.stringify({ callers: [
   { number: '1001', name: 'Ext', is_owner: true },
   { number: '+971500000009', name: 'Alex mobile', is_owner: true },
 ] }));
-(config as any).inboundLandlineScreening = true;
 hooks.length = 0;
 // Drain any webhooks from the earlier screening pass.
 await new Promise((r) => setTimeout(r, 250));

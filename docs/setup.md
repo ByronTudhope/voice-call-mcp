@@ -201,6 +201,9 @@ agent knows how to answer (for example, "be brief"). Edit it any time; no restar
 - Landline: [Grandstream HT813 or similar FXO ATA](devices.md#landline-ata-grandstream-ht813).
 - Mobile number: [Android gateway](devices.md#android-gateway).
 
+Android and landline calls share one [trusted list](configuration.md#trusted-callers). Screening is on
+by default. Add the numbers you want your agent to answer before testing incoming calls.
+
 Real-world dialling stays off until you set both `ANDROID_GW_ENABLED=true` and `ENABLE_REAL_WORLD_DIALLING=true`.
 
 ## Moving from a bundled installation

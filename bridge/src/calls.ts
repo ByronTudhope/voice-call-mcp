@@ -552,8 +552,7 @@ export class CallManager extends EventEmitter {
     const trunk = source === 'landline' || source === 'cellular';
     const raw = String(ch.caller?.number || args[1] || 'unknown');
     const from = trunk && !/^\+?[0-9 ().-]{1,32}$/.test(raw) ? 'unknown' : raw;
-    const screen = source === 'cellular' ? config.inboundAndroidScreening : config.inboundLandlineScreening;
-    if (trunk && screen && !trunkCallerAllowed(from)) {
+    if (trunk && config.inboundScreening && !trunkCallerAllowed(from)) {
       await this.screening.rejectScreenedCall(ch, from, source);
       return;
     }
