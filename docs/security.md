@@ -5,7 +5,8 @@ Voice Call MCP can make phone calls that cost money and can speak on your behalf
 ## Checklist
 
 - [ ] `.env` is chmod 600 and never committed. `asterisk/etc/` (rendered, contains passwords) is git-ignored.
-- [ ] ARI (8088), the media websocket (9099) and MCP (8790) listen on `127.0.0.1` only.
+- [ ] ARI (8088), media (9099) and MCP (8790) are restricted to host loopback. On [Docker Desktop](desktop.md)
+  only MCP is published, on `127.0.0.1`. Keep the SSH key private and verify the PBX host key.
 - [ ] MCP is reachable only over a private network (Tailscale Serve or a VPN), never Tailscale Funnel or a public proxy.
 - [ ] No router port forwards for SIP (5060, 5070). Forward the RTP range only if you need audio for remote Siperb calls.
 - [ ] Real-world dialling stays off until you need it (`ANDROID_GW_ENABLED`, `ENABLE_REAL_WORLD_DIALLING`).
@@ -31,6 +32,7 @@ may include identifying details. Review and redact logs before sharing them.
 - `make_call` needs `confirm=true`. Your agent should only set it after you approve that specific call.
 - Local extensions are limited to `ALLOWED_EXTENSIONS`.
 - Real-world numbers must be full `+E.164` (8 to 15 digits); malformed numbers and `DENIED_PREFIXES` are refused.
+- [Gateway country rules](configuration.md#mcp-gateway-policy) apply only to outgoing MCP calls after global denials.
 - Caller ID can be spoofed. Treat trusted caller matches as routing hints. Verify sensitive requests separately.
 - Only explicit outbound owner calls receive the standing profile. Global instructions, inbound defaults,
   trusted caller notes and per-call context can still reach the model. Keep secrets out of those fields.

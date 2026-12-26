@@ -1,7 +1,7 @@
 import type { Ari } from './ari.ts';
 import type { CallStore } from './call-store.ts';
 import { BUSY_CAUSES, NOANSWER_CAUSES, type CallEvent, type Runtime, type HandoffInfo, type HandoffState } from './call-types.ts';
-import { config, log, type HandoffMode } from './config.ts';
+import { assertHandoffModeAllowed, config, log, transfersEnabled, type HandoffMode } from './config.ts';
 import { fireHandoffUnansweredWebhook, formatOwnerTime } from './operator.ts';
 
 const nowIso = () => new Date().toISOString();
@@ -30,10 +30,12 @@ export class Handoffs {
   // remote party is moved back in. cold: moved back in as soon as they answer. warm/cold: the agent's media leg and
   // realtime session are then dropped. monitored: her media leg is muted at Asterisk (direction=in) and her
   // output is discarded/cancelled in the bridge, but she keeps receiving audio for the transcript.
-  checkHandoff(rt: Runtime, mode?: HandoffMode): Exclude<HandoffMode, 'off'> {
-    const m = mode ?? rt.rec.handoffMode ?? 'off';
+  checkHandoff(rt: Runtime, p: { mode?: HandoffMode; by?: 'agent' | 'operator' } = {}): Exclude<HandoffMode, 'off'> {
+    if (!transfersEnabled()) throw new Error('Transfers are disabled by HANDOFF_ALLOWED_MODES.');
+    const m = p.mode ?? rt.rec.handoffMode ?? 'off';
     if (rt.ended || rt.ending || rt.rec.status !== 'answered' || rt.aiDetached) throw new Error(`Call ${rt.rec.id} is not answered/active.`);
     if (m === 'off') throw new Error('Handoff is off for this call.');
+    if (p.by === 'operator') assertHandoffModeAllowed(m);
     if (rt.rec.calleeIsOwner) throw new Error(`The other party is ${config.ownerName} themselves.`);
     const st = rt.rec.handoff?.state;
     if (st === 'ringing' || st === 'briefing' || st === 'connected') throw new Error(`A handoff is already ${st} on this call.`);
@@ -43,7 +45,7 @@ export class Handoffs {
 
   /** MCP handoff_call: the operator puts the call through (the agent tells the other party to hold first). */
   async handoff(rt: Runtime, p: { mode?: HandoffMode; brief?: string }): Promise<HandoffInfo> {
-    this.checkHandoff(rt, p.mode);
+    this.checkHandoff(rt, { mode: p.mode, by: 'operator' });
     this.host.operatorMessage(rt, `${config.ownerName} is taking over this call. Tell the other person in one short sentence that you're putting them through to them and ask them to hold. Say nothing else and do not call any tool.`);
     this.host.requestResponse(rt);
     const started = this.startHandoff(rt, { mode: p.mode, brief: p.brief, by: 'operator' });
@@ -103,7 +105,7 @@ export class Handoffs {
   /** Only the owner's ARI channel can trigger this, never caller or media DTMF. */
   async takeOver(rt: Runtime): Promise<void> {
     const h = rt.handoff;
-    if (h?.listener !== 'listening' || h.ownerGone || rt.ended || rt.ending || rt.rec.handoff) return;
+    if (!transfersEnabled() || h?.listener !== 'listening' || h.ownerGone || rt.ended || rt.ending || rt.rec.handoff) return;
     const at = nowIso();
     rt.rec.handoff = {
       requestedBy: 'owner', mode: rt.rec.handoffMode === 'monitored' ? 'monitored' : 'cold',
@@ -112,9 +114,24 @@ export class Handoffs {
     await this.connectOwner(rt);
   }
 
+  private async startWaitAudio(bridgeId: string): Promise<void> {
+    const id = encodeURIComponent(bridgeId);
+    if (config.handoffWaitAudio === 'music') await this.host.ari.startBridgeMoh(bridgeId);
+    if (config.handoffWaitAudio === 'ringback') {
+      await this.host.ari.req('POST', `/bridges/${id}/play/ring-${id}`, { media: 'tone:ring' });
+    }
+  }
+
+  async stopWaitAudio(bridgeId: string): Promise<void> {
+    if (config.handoffWaitAudio === 'music') await this.host.ari.stopBridgeMoh(bridgeId);
+    if (config.handoffWaitAudio === 'ringback') {
+      await this.host.ari.req('DELETE', `/playbacks/ring-${encodeURIComponent(bridgeId)}`);
+    }
+  }
+
   async startHandoff(rt: Runtime, p: { mode?: HandoffMode; brief?: string; by: 'agent' | 'operator' }): Promise<void> {
     const rec = rt.rec;
-    const mode = this.checkHandoff(rt, p.mode);
+    const mode = this.checkHandoff(rt, p);
     const h: NonNullable<Runtime['handoff']> = rt.handoff?.listener ? rt.handoff : { ownerChannelId: `owner-${rec.id}-${Date.now().toString(36)}` };
     rt.handoff = h;
     rec.handoff = { mode, state: 'ringing', requestedBy: p.by, target: config.handoffTarget, brief: p.brief || undefined, requestedAt: nowIso() };
@@ -129,7 +146,8 @@ export class Handoffs {
       await this.host.ari.removeFromBridge(rt.bridgeId!, rt.callerChannelId!);
       await this.host.ari.addToBridge(hold.id, rt.callerChannelId!);
       if (rt.ended) return;
-      this.host.ari.startBridgeMoh(hold.id).catch(() => undefined); // no MOH class configured = silence
+      await this.startWaitAudio(hold.id).catch(() => log('calls', `${rec.id} handoff audio unavailable`));
+      if (rt.ended || rt.handoff !== h) return;
       h.callerHeld = true;
       if (h.listener) {
         if (h.ownerGone) await this.failHandoff(rt, 'unavailable');
@@ -207,7 +225,7 @@ export class Handoffs {
       await this.host.ari.mute(rt.mediaChannelId, 'in');
       if (stale()) return;
       if (h.holdBridgeId) {
-        await this.host.ari.stopBridgeMoh(h.holdBridgeId).catch(() => undefined);
+        await this.stopWaitAudio(h.holdBridgeId).catch(() => undefined);
         await this.host.ari.removeFromBridge(h.holdBridgeId, rt.callerChannelId!).catch(() => undefined);
         if (stale()) return;
         await this.host.ari.addToBridge(rt.bridgeId!, rt.callerChannelId!);
@@ -323,7 +341,7 @@ export class Handoffs {
     if (!h.ownerGone) { h.ownerGone = true; await this.host.ari.hangup(h.ownerChannelId).catch(() => undefined); }
 
     if (h.holdBridgeId) {
-      await this.host.ari.stopBridgeMoh(h.holdBridgeId).catch(() => undefined);
+      await this.stopWaitAudio(h.holdBridgeId).catch(() => undefined);
       await this.host.ari.removeFromBridge(h.holdBridgeId, rt.callerChannelId!).catch(() => undefined);
       void this.host.ari.destroyBridge(h.holdBridgeId).catch(() => undefined);
       h.holdBridgeId = undefined;

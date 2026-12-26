@@ -1,6 +1,8 @@
 # Networking
 
-All containers use host networking, so there is no Docker NAT between devices and Asterisk. Each service binds to a
+The [desktop setup](desktop.md) tunnels ARI and media through SSH and publishes only MCP on desktop loopback.
+
+On a single Linux host the containers use host networking, so there is no Docker NAT between devices and Asterisk. Each service binds to a
 specific address rather than `0.0.0.0`.
 
 ## Ports

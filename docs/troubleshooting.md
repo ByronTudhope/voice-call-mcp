@@ -45,7 +45,7 @@ The landline ATA re-registers within about two minutes because of its short expi
 **Asterisk exits with `ASTdb initialization failed`**: the `astdbdir` folder (`/var/lib/asterisk/db`) is missing or
 not writable by the user Asterisk runs as. Create it: `sudo install -d -o asterisk -g asterisk /var/lib/asterisk/db`.
 
-**No hold music during handoff**: run `./scripts/get-moh.sh`, copy the files to your Asterisk MOH folder (see [asterisk.md](asterisk.md#hold-music)) and `moh reload`. Check
+**No hold music during handoff**. Set `HANDOFF_WAIT_AUDIO=music` and recreate the bridge. Run `./scripts/get-moh.sh`, copy the files to your Asterisk MOH folder (see [asterisk.md](asterisk.md#hold-music)) and run `moh reload`. Check
 `./scripts/ast.sh "moh show classes"`.
 
 **The agent rejects every call on a screened line.** Check `trusted-callers.json` and set `HOME_COUNTRY_CODE`
@@ -54,7 +54,7 @@ the Android gateway passes `P-Asserted-Identity`. Set `SCREENED_RING_EXTENSION` 
 
 **`make_call` to a real number is refused**: both `ANDROID_GW_ENABLED` and `ENABLE_REAL_WORLD_DIALLING` must be `true`,
 the number must be full `+E.164`, and it must not start with a `DENIED_PREFIXES` entry. `get_system_status` shows
-the current state.
+the current state. Also check the selected line and its [country rules](configuration.md#mcp-gateway-policy).
 
 **Webhooks don't arrive**: the bridge logs `[webhook] <call_id> ... failed: <reason>`. Check `CALL_WEBHOOK_URL` from
 inside the host, and that the receiver verifies the signature format in [mcp.md](mcp.md#webhooks).

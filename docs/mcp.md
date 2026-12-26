@@ -11,19 +11,29 @@ The tool descriptions the server sends are the authoritative reference; this pag
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `handoff`, `callback` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` |
+| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `language`, `greeting_id`, `handoff`, `callback` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
 | `list_callbacks` | none | Numbers, task IDs, claim and status. Times are Unix milliseconds. Excludes private task details |
 | `close_callback` | `task_id`, `status` | With owner approval, mark a task `completed` or `cancelled`. Stops any active AI session using its details |
 | `get_call_status` | `call_id` | Status (`queued`, `ringing`, `answered`, `completed`, `failed`, `busy`, `no_answer`, `rejected`), timings, `end_reason`, handoff state |
 | `get_call_transcript` | `call_id`, optional `since_index` | Transcript so far. Roles: `assistant`, `caller`, `operator`, `dtmf_in`, `dtmf_out`, `event` |
-| `update_call_context` | `call_id`, optional `instructions`, `additional_context`, `mode` (`session`, `inject`, `both`), `respond_now` | Steers an active call |
-| `handoff_call` | `call_id`, optional `mode` (`warm`, `cold`, `monitored`), `brief` | Puts an answered call through to the owner now. See [handoff.md](handoff.md) |
+| `update_call_context` | `call_id`, optional `instructions`, `additional_context`, `language`, `greeting_id`, `mode` (`session`, `inject`, `both`), `respond_now` | Steers an active call |
+| `handoff_call` | `call_id`, optional `mode`, `brief` | Puts an answered call through to the owner now. The call's mode is used if omitted and allowed. Available when at least one [handoff mode is allowed](handoff.md#handoff-permissions) |
 | `say` | `call_id`, `text`, optional `interrupt`, `interruptible` | Makes the voice agent speak exactly `text` (see below) |
 | `send_dtmf` | `call_id`, `digits` | Presses keys (0-9, `*`, `#`) |
 | `hang_up` | `call_id` | Ends an active or ringing call |
 | `get_call_result` | `call_id` | Outcome, summary, transcript, duration, estimated cost, follow-ups |
 | `list_calls` | optional `limit` | Recent calls, newest first, including screened gateway calls |
 | `get_call_context` | `call_id` | Same payload as the call-start webhook |
+
+For gateway calls `make_call` returns `gateway`, `carrier_rate` (currency, prefix and per_minute)
+and `gateway_reason`. The reason is `fixed`, `lowest_rate`, `primary_tie` or `unpriced_fallback`.
+See [automatic gateway selection](configuration.md#automatic-gateway-selection). Check the PBX after
+a lost dial response before requesting another call.
+
+`get_call_result` keeps voice AI usage in `estimated_cost_usd`. Outbound gateway calls also include
+`gateway` and a separate [carrier estimate](configuration.md#carrier-rates) in `carrier` with `currency`,
+`prefix`, `per_minute`, `connected_seconds` and `estimated_cost`. Missing prices return a null prefix,
+rate and total. Free rates return zero. Older calls without a saved rate snapshot omit `carrier`.
 
 ### Fields of `make_call`
 
@@ -35,7 +45,13 @@ The tool descriptions the server sends are the authoritative reference; this pag
 - `contact`: approved contact details the agent may give, one item at a time, only when asked.
 - `callee_is_owner`: `true` only when calling the owner. This includes the standing profile in the voice session. The flag cannot verify who answers.
 - `maximum_duration`: seconds, default `DEFAULT_CALL_SECONDS`. The bridge raises values below 30 to 30, then applies `MAX_CALL_SECONDS`. This limit ends at a successful handoff.
-- `handoff`: `off`, `warm`, `cold` or `monitored`. Default `HANDOFF_DEFAULT_MODE` (`off`).
+- `greeting_id`: choose a [saved opening](configuration.md#greeting-scripts) for the call's direction and language.
+  Use `update_call_context` before the voice session starts to select it on an incoming call.
+- `language`: override the spoken language for this call, e.g. `es-MX`. Use `update_call_context` with `language`
+  to change either an incoming or outgoing call. The bridge rejects disallowed selections and instructs
+  the model to switch only within policy. Model speech is best effort. Exact scripts, disclosures and
+  `say` are spoken as written, so supply them in a permitted language.
+- Set `handoff` to `off` or a mode allowed by `HANDOFF_ALLOWED_MODES`. The default is `HANDOFF_DEFAULT_MODE` when allowed, otherwise `off`.
 - `callback`: optional [return-call task](#return-call-tasks) for the exact number dialled.
 
 ### Return-call tasks
