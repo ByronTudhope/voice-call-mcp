@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Handoffs } from './handoff.ts';
 import { findContact, phoneBookSection, suggestContact } from './phone-book.ts';
+import { previewSchedule } from './schedules.ts';
 import { claimCallback, closeCallback as closeTask, finishCallback, hasActiveCallback, prepareCallback, type CallbackRequest } from './callbacks.ts';
 import { Screening } from './screening.ts';
 import { CallStore } from './call-store.ts';
@@ -131,8 +132,11 @@ export class CallManager extends EventEmitter {
   private screening: Screening;
   private handoffs: Handoffs;
 
-  constructor(ari: Ari) {
+  private hasActiveCallback: (number: string) => boolean;
+
+  constructor(ari: Ari, lookupCallback: (number: string) => boolean = hasActiveCallback) {
     super();
+    this.hasActiveCallback = lookupCallback;
     this.ari = ari;
     this.screening = new Screening(ari, this.records);
     this.handoffs = new Handoffs({
@@ -650,8 +654,7 @@ export class CallManager extends EventEmitter {
   }
 
   private async onInbound(ch: any, args: string[]): Promise<void> {
-    if (this.stopping || this.activeCount() >= config.maxConcurrent) {
-      log('calls', `rejecting inbound call from ${maskNumber(String(ch.caller?.number ?? ''))}: too many active calls`);
+    if (this.stopping) {
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
       return;
     }
@@ -662,14 +665,39 @@ export class CallManager extends EventEmitter {
     const raw = String(ch.caller?.number || args[1] || 'unknown');
     const from = trunk && !/^\+?[0-9 ().-]{1,32}$/.test(raw) ? 'unknown' : raw;
     const { match, ...callerInfo } = lookupCaller(from, trunk);
-    const expectedCallback = hasActiveCallback(callerInfo.number);
-    if (trunk && config.inboundScreening && !callerInfo.trusted && !expectedCallback) {
-      await this.screening.rejectScreenedCall(ch, from, source);
+    const expectedCallback = !!callerInfo.number && this.hasActiveCallback(callerInfo.number);
+    const scheduledReturn = context === 'scheduled-ring';
+    const afterRing = context === 'voicemail-ring' || scheduledReturn;
+    let route: 'agent' | 'voicemail' | undefined;
+    if (scheduledReturn) {
+      if (!trunk || (args[3] !== 'agent' && args[3] !== 'voicemail')) {
+        await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
+        return;
+      }
+      route = args[3];
+    } else if (trunk && !afterRing && config.inboundSchedule.length) {
+      const line = source === 'cellular' ? 'android' : 'landline';
+      const preview = previewSchedule(config.inboundSchedule, line, new Date(), config.timezone);
+      const { rule } = preview;
+      const action = expectedCallback ? preview.callback : preview.ordinary;
+      if (rule && (action === 'direct' || action === 'ring-first')) {
+        const dial = [rule.target, rule.ringSeconds ?? 30, source, rule.fallback ?? 'none'].join('*');
+        await this.ari.continueInDialplan(ch.id, 'scheduled-ring', dial)
+          .catch(() => this.ari.hangup(ch.id, 'busy').catch(() => undefined));
+        return;
+      }
+      if (action === 'agent' || action === 'voicemail') route = action;
+    }
+    if (this.activeCount() >= config.maxConcurrent) {
+      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
       return;
     }
-    const voicemail = config.voicemailMode !== 'off';
-    const afterRing = context === 'voicemail-ring';
-    if (config.voicemailMode === 'unavailable' && !afterRing) {
+    if (trunk && config.inboundScreening && !callerInfo.trusted && !expectedCallback) {
+      await this.screening.rejectScreenedCall(ch, from, source, scheduledReturn);
+      return;
+    }
+    const voicemail = route ? route === 'voicemail' : config.voicemailMode !== 'off';
+    if (!route && config.voicemailMode === 'unavailable' && !afterRing) {
       // Asterisk rings the owner before we answer or open a voice session.
       // Only validated digits and a fixed route label enter the dialplan.
       const route = [config.handoffTarget, config.voicemailRingSeconds, trunk ? source : 'internal'].join('*');
@@ -695,7 +723,7 @@ export class CallManager extends EventEmitter {
     rt.rec.ringingAt = nowIso();
     this.records.addTranscript(rt, 'event', `Inbound call from ${maskNumber(from)} (${callerInfo.known ? `known caller${callerInfo.isOwner ? ', owner' : ''}` : 'unknown number'})`);
     log('calls', `inbound call ${rt.rec.id} from ${maskNumber(from)} (${callerInfo.known ? `known${callerInfo.isOwner ? ', owner' : ''}` : 'unknown'})`);
-    const delayMs = voicemail ? (afterRing ? 0 : config.voicemailRingSeconds * 1000) : config.inboundAnswerDelayMs;
+    const delayMs = scheduledReturn ? 0 : voicemail ? (afterRing ? 0 : config.voicemailRingSeconds * 1000) : config.inboundAnswerDelayMs;
     if (delayMs > 0) {
       if (rt.ended) return;
       await this.ari.ring(ch.id).catch((e) => log('calls', `${rt.rec.id} ring indication failed: ${e.message}`));
@@ -709,7 +737,7 @@ export class CallManager extends EventEmitter {
       rt.answerWait = undefined;
       if (rt.abandoned || rt.ended) return; // caller hung up while ringing; already cleaned up
     }
-    if (trunk && config.inboundScreening && !callerInfo.trusted && expectedCallback && !hasActiveCallback(callerInfo.number)) {
+    if (trunk && config.inboundScreening && !callerInfo.trusted && expectedCallback && !this.hasActiveCallback(callerInfo.number)) {
       rt.rec.status = 'rejected';
       rt.rec.endReason = 'callback_unavailable';
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);

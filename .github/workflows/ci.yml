@@ -134,6 +134,8 @@ jobs:
           for e in 1001 1003 1005 android-gw ht813-gw siperb; do grep -q "Endpoint:  $e" /tmp/ep.txt; done
           docker exec ast asterisk -rx "dialplan show screened-ring" | grep -F 'Originate(Local/9'
           docker exec ast asterisk -rx "dialplan show screened-cancel" | grep -F 'Stasis(grok-bridge,screened-cancel'
+          docker exec ast asterisk -rx "dialplan show scheduled-ring" | grep -F 'Set(__SCHEDULE_RING_SECONDS='
+          docker exec ast asterisk -rx "dialplan show 1005@from-internal" | grep -F 'SCHEDULE_RING_SECONDS'
           docker exec ast asterisk -rx "dialplan show owner-dialout" | grep -q Dial
           docker exec ast asterisk -rx "core show settings" | grep -q "/var/lib/asterisk/db/astdb"
       - name: Asterisk log on failure

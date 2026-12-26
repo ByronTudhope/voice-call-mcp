@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Inbound schedules](docs/configuration.md#inbound-schedules) can send calls to a phone, the agent or
+  voicemail by line and local time. Install the updated dialplan before enabling phone routes.
 - [Return-call tasks](docs/mcp.md#return-call-tasks) can temporarily admit a dialled number through screening.
   They expire 72 hours after the outgoing call by default. The agent must confirm the purpose before resuming.
 - A private [phone book](docs/configuration.md#phone-book) supports personal greetings, shared business lines

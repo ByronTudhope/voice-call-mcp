@@ -31,8 +31,8 @@ export class Screening {
    *  [screened-ring] dial that extension. Otherwise reject with 486, never answering.
    *  The missed_call_screened webhook is fired only when the extension does not answer (see onScreenedMissed)
    *  or immediately in the 486 path. */
-  async rejectScreenedCall(ch: any, from: string, source: Gateway): Promise<void> {
-    const dest = config.screenedRingExtension;
+  async rejectScreenedCall(ch: any, from: string, source: Gateway, alreadyRang = false): Promise<void> {
+    const dest = alreadyRang ? '' : config.screenedRingExtension;
     if (dest) {
       log('calls', `${source} call from ${maskNumber(from) || 'withheld number'} screened: ringing extension ${dest}, not answering`);
       try {

@@ -1,3 +1,4 @@
+import { readSchedule } from './schedules.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -81,6 +82,7 @@ export function closeStore(): void {
 
 export function saveSetting(key: string, value: string | null): void {
   if (!settingKeys.has(key)) throw new Error('Unsupported stored setting');
+  if (key === 'INBOUND_SCHEDULE' && value !== null) readSchedule(value);
   if (value === null) database().prepare('DELETE FROM settings WHERE key = ?').run(key);
   else database().prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(key, value);
 }

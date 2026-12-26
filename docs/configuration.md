@@ -84,6 +84,49 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `DISCLOSURE_TEXT`, `INBOUND_DISCLOSURE_TEXT` | generic AI notice | |
 | `COST_PER_MINUTE_USD` / `COST_PER_TEXT_ITEM_USD` | `0.08` / `0.004` | For the per-call cost estimate |
 
+### Inbound schedules
+
+No schedule is active by default. Only calls from the two gateways are affected. First
+[install the updated dialplan](asterisk.md) with `[scheduled-ring]` and reload it for phone routes.
+Set `OWNER_TIMEZONE` to the owner's time zone. For example, save these rules as `data/schedule.json`:
+
+```json
+[
+  {"name":"Work","line":"android","days":[1,2,3,4,5],"start":"09:00","end":"17:00","route":"direct","target":"1005"},
+  {"name":"Weekend","line":"landline","days":[6,7],"route":"ring-first","target":"1006","ringSeconds":20,"fallback":"agent"},
+  {"name":"Holiday","line":"android","date":"2027-12-24","through":"2027-12-31","route":"voicemail"},
+  {"name":"On call","line":"android","date":"2027-12-26","route":"direct","target":"1005","callbackPriority":true}
+]
+```
+
+Preview before saving. Include a UTC offset or `Z` to distinguish repeated local times.
+The result gives local time, winning rule, ordinary route and expected callback route. A `default`
+result keeps the existing screening and voicemail settings.
+
+```bash
+docker compose exec -T bridge node src/schedule-cli.ts preview android 2027-12-26T12:00:00Z < data/schedule.json
+docker compose exec -T bridge node src/schedule-cli.ts save < data/schedule.json
+docker compose restart bridge
+```
+
+Save replaces the complete rule list in SQLite. Use `[]` to clear it. Restart only when calls have
+finished. An explicit `INBOUND_SCHEDULE` in the environment (single-line JSON) overrides SQLite and
+disables CLI saves. Invalid rules are rejected before saving.
+
+- Use `days` (Monday 1 through Sunday 7) or `date` with optional inclusive `through`. A single date
+  overrides a date range, which overrides a weekly window. Same-priority overlaps on one line are invalid.
+- Times default to `00:00` through `24:00`. Start is inclusive and end exclusive. An earlier end
+  continues into the next day. Rules follow the local clock, so skipped times never match and
+  repeated times match twice.
+- `direct` and `ring-first` ring the specified internal phone `target` for `ringSeconds` (1–180,
+  default 30) even for unknown callers. Neither creates an AI session while the phone rings.
+  `direct` ends if unanswered. `ring-first` requires `fallback` set to `agent` or `voicemail`.
+  Busy, unreachable and timeout use that fallback once. Answer or caller cancellation ends routing.
+- `agent` and `voicemail` override the usual voicemail mode. Screening applies before either answers,
+  including on fallback. A screened caller who already rang the phone does not ring it again.
+- The schedule wins for expected callbacks unless the rule sets `callbackPriority` to `true`.
+  Then an active match goes to the agent. A match does not grant owner access.
+
 ### Greeting scripts
 
 Leave `VOICE_GREETINGS` empty or set it to `[]` for the usual conversation. To supply exact openings,
