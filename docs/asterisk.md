@@ -58,7 +58,8 @@ If Asterisk already runs other things, copy only what the bridge needs:
    `[voicemail-ring]` context from the rendered dialplan and load `func_cut.so`. This route also uses
    `HANDOFF_TARGET`. Keep the context separate from the ones your devices can dial directly.
    For [scheduled calls](configuration.md#inbound-schedules), also install the private `[scheduled-ring]`
-   context and load `func_cut.so`. Its targets must be phone extensions reachable in `[from-internal]`.
+   context and load `func_cut.so` and `func_logic.so`. Phone extensions in `[from-internal]` inherit
+   `SCHEDULE_RING_SECONDS`. Use it for the inner `Dial` timeout on custom phones too.
 6. PJSIP endpoints and trunks: copy the blocks you want from `pjsip.conf` and the gateway files, renaming
    transports if yours differ.
 
