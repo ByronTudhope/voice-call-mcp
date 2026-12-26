@@ -1,5 +1,7 @@
 # Setup
 
+For a macOS or Windows bridge and separate Linux PBX, follow [Docker Desktop setup](desktop.md).
+
 This guide takes you from a fresh Linux host to a working phone line for your agent. Steps 1 to 5 work in mock
 mode with no API key.
 

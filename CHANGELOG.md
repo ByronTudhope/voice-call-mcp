@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Run the bridge on Docker Desktop](docs/desktop.md) on macOS or Windows with a separate Linux Asterisk over SSH.
+  Existing Linux installs need no changes.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
 - Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
   message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.
