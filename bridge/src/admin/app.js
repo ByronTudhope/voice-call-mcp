@@ -23,6 +23,7 @@ $('#logout').innerHTML = icon('logout');
 
 function signOut() {
   clearTimeout(sessionTimer);
+  clearTimeout(noticeTimer);
   signed = false;
   revision++;
   details.close();
@@ -35,6 +36,7 @@ function signOut() {
   $('#shell').hidden = true;
   $('#signin').hidden = false;
   $('#notice').hidden = true;
+  $('#notice').textContent = '';
   $('#login').reset();
   content.replaceChildren();
   actions.replaceChildren();

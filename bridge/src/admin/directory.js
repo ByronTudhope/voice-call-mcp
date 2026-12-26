@@ -18,6 +18,8 @@ export function callDetails({ call, carrier, questions }) {
     ${info('Objective', call.objective)}${info('Summary', call.summary)}
     ${info('Outcome', call.outcome || call.endReason)}
     ${info('Gateway', [call.gateway, call.gatewayReason && human(call.gatewayReason)].filter(Boolean).join(' · '))}
+    ${info('Outbound voicemail', call.outboundVoicemail && [call.outboundVoicemail.state, call.outboundVoicemail.reason].filter(Boolean).map(human).join(' · '))}
+    ${info('Ring on human answer', call.humanHandoffMode)}
     ${info('Handoff', call.handoff && [call.handoff.mode, call.handoff.state, call.handoff.failedReason].filter(Boolean).join(' · '))}
     ${info('Voice cost', Number.isFinite(call.estimatedCostUsd) ? 'USD ' + call.estimatedCostUsd.toFixed(4) : '')}
     ${carrier ? info('Carrier', `${carrier.connected_seconds} s · ${carrier.prefix || 'No rate'} · ${carrier.currency} ${carrier.estimated_cost ?? 'unknown'}`) : ''}

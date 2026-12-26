@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Ari } from '../ari.ts';
 import type { CallManager } from '../calls.ts';
 import { config } from '../config.ts';
+import { maintenanceLocked } from '../maintenance.ts';
 import { database, saveDocument } from '../store.ts';
 import { readOperatorRules } from '../operator.ts';
 import { listContacts, listSuggestions, saveContact, deleteContact, reviewSuggestion } from '../phone-book.ts';
@@ -63,6 +64,9 @@ export function adminApi(calls: CallManager, ari: Ari) {
 
   return async (input: unknown) => {
     const data = request.parse(input);
+    if (maintenanceLocked() && ['saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings'].includes(data.action)) {
+      throw new InvalidEdit('An update is in progress. Try saving again when it finishes.');
+    }
     switch (data.action) {
       case 'status': {
         let stale = true;

@@ -13,6 +13,8 @@ docker compose -f docker-compose.yml -f compose.desktop.yml -f compose.desktop-d
 
 The overlay publishes only on host loopback. Use it with the Desktop network, never on Linux host
 networking. Leave the container-only `DASHBOARD_DESKTOP` flag out of `.env`.
+The [updater](updates.md) preserves the overlay with `--layout desktop`. During an update,
+the dashboard pauses edits until the bridge is ready.
 
 ## Access
 

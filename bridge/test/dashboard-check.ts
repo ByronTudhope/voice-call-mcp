@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServer } from 'node:net';
 import type { Ari } from '../src/ari.ts';
 import { testDataDir } from './test-data.ts';
@@ -56,6 +58,11 @@ try {
   const stale = await (await post('status')).json();
   assert(!stale.connected && stale.stale && stale.refreshed === state.refreshed);
   const text = 'Check the booking before proceeding.';
+  const marker = join(process.env.DATA_DIR!, '.update-maintenance');
+  writeFileSync(marker, '');
+  assert.equal((await post('savePrompt', { key: 'base', text })).status, 400);
+  unlinkSync(marker);
+  assert.notEqual(manager.getBasePrompt().text, text);
   await post('savePrompt', { key: 'base', text });
   assert.equal(manager.getBasePrompt().text, text);
   assert.equal((await post('savePrompt', { key: 'base', text: '' })).status, 400);

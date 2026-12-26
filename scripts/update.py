@@ -185,6 +185,15 @@ class Project:
         container = self.container("bridge")
         if not container:
             raise Deferred("The local Compose bridge is not running.")
+        files = self.inspect(container, '{{json (index .Config.Labels "com.docker.compose.project.config_files")}}')
+        overlays = {Path(name).name for name in (files or "").split(",")}
+        if ("compose.desktop.yml" in overlays) != ("tunnel" in self.peers):
+            raise Deferred("Select the layout used by the running bridge with --layout linux or --layout desktop.")
+        dashboard = "compose.desktop-dashboard.yml"
+        if dashboard in overlays and dashboard not in self.args:
+            if "tunnel" not in self.peers:
+                raise Deferred("The dashboard overlay requires the Desktop layout.")
+            self.args += ["-f", dashboard]
         image = self.inspect(container, "{{json .Image}}")
         if not image or not IMAGE.fullmatch(image):
             raise UpdateError("The current bridge image ID could not be verified.")
