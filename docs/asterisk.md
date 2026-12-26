@@ -1,13 +1,13 @@
 # Configuring your Asterisk
 
-Voice Call MCP doesn't ship Asterisk. You run Asterisk 22.8+ in the 22 series (tested with 22.11 and 22.12) on the same Linux host as the bridge,
+Voice Call MCP doesn't ship Asterisk. You run Asterisk 22.8+ in the 22 series (tested with 22.11 and 22.12) on Linux,
 natively or in your own container with host networking. This page covers what to install from this repo.
 
 ## Requirements
 
 - Asterisk 22.8 or later in the 22 series with `chan_websocket` and `res_websocket_client` for JSON media commands and transport data. See the [WebSocket driver requirements](https://docs.asterisk.org/Configuration/Channel-Drivers/WebSocket/).
 - `res_ari`, `res_stasis`, `res_pjsip`, `res_musiconhold` loaded (they are by default).
-- Asterisk and the bridge on the same host: ARI (8088), the media websocket (9099) and MCP (8790) all use loopback.
+- Run the bridge on the same host or use the [desktop SSH tunnel](desktop.md). Both use loopback for ARI (8088) and media (9099).
 
 ## Option 1: use the rendered files as your config
 
