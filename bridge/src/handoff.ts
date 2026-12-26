@@ -32,6 +32,7 @@ export class Handoffs {
   // output is discarded/cancelled in the bridge, but she keeps receiving audio for the transcript.
   checkHandoff(rt: Runtime, p: { mode?: HandoffMode; by?: 'agent' | 'operator' } = {}): Exclude<HandoffMode, 'off'> {
     if (!transfersEnabled()) throw new Error('Transfers are disabled by HANDOFF_ALLOWED_MODES.');
+    if (rt.outboundAnswer?.active) throw new Error('The outbound answer is still being handled.');
     const m = p.mode ?? rt.rec.handoffMode ?? 'off';
     if (rt.ended || rt.ending || rt.rec.status !== 'answered' || rt.aiDetached) throw new Error(`Call ${rt.rec.id} is not answered/active.`);
     if (m === 'off') throw new Error('Handoff is off for this call.');
@@ -78,7 +79,7 @@ export class Handoffs {
 
   /** The owner's existing leg can become a handoff. Missing this call never interrupts the agent. */
   async startListening(rt: Runtime): Promise<void> {
-    if (rt.ended || rt.ending || rt.handoff || rt.rec.calleeIsOwner || rt.rec.remoteParty === config.handoffTarget) return;
+    if (rt.ended || rt.ending || rt.outboundAnswer?.active || rt.handoff || rt.rec.calleeIsOwner || rt.rec.remoteParty === config.handoffTarget) return;
     const h: NonNullable<Runtime['handoff']> = { ownerChannelId: `listen-${rt.rec.id}`, listener: 'ringing' };
     rt.handoff = h;
     try {

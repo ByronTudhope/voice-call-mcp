@@ -1,5 +1,6 @@
 // Call orchestration: ARI call lifecycle <-> chan_websocket media <-> Grok realtime.
 import { startVoicemail, finishVoicemail } from './voicemail.ts';
+import { approveOutboundMessage, OutboundAnswer, type OutboundVoicemailInput } from './outbound-voicemail.ts';
 import { greetingChoices, greetingTool } from './greetings.ts';
 import * as playback from './playback.ts';
 import crypto from 'node:crypto';
@@ -233,7 +234,7 @@ export class CallManager extends EventEmitter {
 
   activeCount(): number { return [...this.calls.values()].filter((r) => ACTIVE.includes(r.rec.status)).length; }
 
-  async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode; greetingId?: string; language?: string }): Promise<CallRecord> {
+  async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode; greetingId?: string; language?: string; outboundVoicemail?: OutboundVoicemailInput }): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
     const handoffMode = p.handoff ?? outboundHandoffDefault();
@@ -256,6 +257,7 @@ export class CallManager extends EventEmitter {
     if (!this.ari.connected) throw new Error('Asterisk ARI is not connected.');
 
     const language = p.language === undefined ? config.languages.defaults.outbound : config.languages.check(p.language);
+    const voicemail = p.outboundVoicemail && approveOutboundMessage(p.outboundVoicemail, gateway);
     if (p.greetingId !== undefined) greetingChoices(config.greetings, 'outbound', language, p.greetingId);
     const rt = this.newRuntime({
       direction: 'outbound', gateway, destination: dest, remoteParty: dest, objective: p.objective,
@@ -264,6 +266,14 @@ export class CallManager extends EventEmitter {
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
       handoffMode,
     });
+    if (voicemail) {
+      rt.outboundAnswer = new OutboundAnswer(rt, voicemail, {
+        human: () => void this.startGrok(rt, true),
+        ended: () => void this.hangupCaller(rt),
+        save: () => this.records.save(rt),
+        transcript: text => this.records.addTranscript(rt, 'caller', text),
+      });
+    }
     rt.callerChannelId = `out-${rt.rec.id}`;
     this.byChannel.set(rt.callerChannelId, rt.rec.id);
     this.records.addTranscript(rt, 'event', `Dialling ${dest} (${endpoint})`);
@@ -301,6 +311,7 @@ export class CallManager extends EventEmitter {
     const rt = this.calls.get(callId);
     if (!rt || rt.ended || rt.rec.status !== 'answered') throw new Error(`Call ${callId} is not answered/active.`);
     if (rt.rec.voicemail) throw new Error('This call is taking a voicemail.');
+    if (rt.outboundAnswer?.active) throw new Error('The outbound answer is still being handled.');
     if (!/^[0-9*#A-Da-d]{1,32}$/.test(digits)) throw new Error('digits may only contain 0-9, *, #, A-D (max 32).');
     await this.ari.sendDtmf(rt.callerChannelId!, digits.toUpperCase());
     this.records.addTranscript(rt, 'dtmf_out', `${by} pressed ${digits}`);
@@ -315,6 +326,7 @@ export class CallManager extends EventEmitter {
     const rt = this.calls.get(callId);
     if (!rt || rt.ended || rt.rec.status !== 'answered') throw new Error(`Call ${callId} is not answered/active.`);
     if (rt.rec.voicemail) throw new Error('This call is taking a voicemail.');
+    if (rt.outboundAnswer?.active) throw new Error('The outbound answer is still being handled.');
     if (rt.greetingChoices) throw new Error('Wait for the opening greeting before using say.');
     const line = text.trim();
     if (!line) throw new Error('text must not be empty.');
@@ -424,6 +436,8 @@ export class CallManager extends EventEmitter {
     return {
       call_id: r.id, direction: r.direction, destination: r.destination, remote_party: r.remoteParty, status: r.status,
       ...(r.voicemail ? { voicemail: true, remote_name: r.callerInfo?.name ?? null } : {}),
+      ...(r.outboundVoicemail ? { outbound_voicemail: r.outboundVoicemail } : {}),
+      ...(r.callbackTaskId ? { callback_task_id: r.callbackTaskId } : {}),
       outcome: callOutcome(r),
       summary: r.summary ?? (ACTIVE.includes(r.status) ? 'Call still in progress.' : 'The voice agent did not provide a summary.'),
       follow_up_actions: r.followUps,
@@ -658,6 +672,7 @@ export class CallManager extends EventEmitter {
     const rec = rt.rec;
     rec.status = 'answered';
     rec.answeredAt = nowIso();
+    rt.outboundAnswer?.answered();
     if (rec.voicemail) {
       // Bound media setup and greeting separately from the message window.
       rt.timers.push(setTimeout(() => {
@@ -708,12 +723,15 @@ export class CallManager extends EventEmitter {
     rt.media = conn;
     conn.on('start', () => { void this.startGrok(rt); });
     conn.on('audio', (buf: Buffer) => {
-      if (rt.rec.voicemail && (!rt.voicemailListening || rt.ended || rt.rec.endReason)) return;
-      rt.grok?.appendAudio(buf);
+      if (rt.media !== conn || rt.ended || rt.rec.endReason || (rt.rec.voicemail && !rt.voicemailListening)) return;
+      if (!rt.outboundAnswer?.audio(buf)) rt.grok?.appendAudio(buf);
     });
     conn.on('dtmf', (digit: string) => this.onDtmfIn(rt, digit));
     conn.on('control', (ev: any) => {
-      if (ev.event === 'MEDIA_BUFFERING_COMPLETED') playback.onPlaybackDone(rt, ev.correlation_id);
+      if (rt.media === conn && ev.event === 'MEDIA_BUFFERING_COMPLETED') {
+        playback.onPlaybackDone(rt, ev.correlation_id);
+        rt.outboundAnswer?.playbackDone(ev.correlation_id);
+      }
     });
     conn.on('close', () => {
       if (rt.ended || rt.aiDetached || rt.media !== conn) return;
@@ -726,8 +744,9 @@ export class CallManager extends EventEmitter {
     });
   }
 
-  private async startGrok(rt: Runtime): Promise<void> {
-    if (rt.grok || rt.ended) return;
+  private async startGrok(rt: Runtime, humanConfirmed = false): Promise<void> {
+    if (rt.grok || rt.ended || rt.ending) return;
+    if (rt.outboundAnswer?.active) return rt.outboundAnswer.start();
     if (!rt.rec.voicemail) rt.baseTemplate = loadBaseTemplate();
     const live = config.mode === 'live';
     const url = `${live ? config.liveUrl : config.mockUrl}?model=${encodeURIComponent(config.model)}`;
@@ -789,7 +808,7 @@ export class CallManager extends EventEmitter {
       this.records.addTranscript(rt, 'assistant', disclosure);
     } else {
       rt.disclosed = true; // nothing scripted
-      if (rt.rec.direction === 'outbound' && config.outboundGreetWaitMs > 0) {
+      if (rt.rec.direction === 'outbound' && !humanConfirmed && config.outboundGreetWaitMs > 0) {
         // Like a person: after they pick up, give them a moment to say hello first. If they speak, server VAD
         // answers their turn and the timer is cancelled; if they stay silent, open the conversation ourselves.
         rt.greetTimer = setTimeout(() => { rt.greetTimer = undefined; this.requestResponse(rt); }, config.outboundGreetWaitMs);
@@ -925,7 +944,11 @@ export class CallManager extends EventEmitter {
         if (rt.deferredResponse) this.armAfterSpeech(rt);
         return;
       case 'conversation.item.input_audio_transcription.completed':
-        if (ev.transcript?.trim()) this.records.addTranscript(rt, 'caller', ev.transcript.trim());
+        if (ev.transcript?.trim()) {
+          const text = ev.transcript.trim();
+          this.records.addTranscript(rt, 'caller', text);
+          rt.outboundAnswer?.observeConversation(text);
+        }
         return;
       case 'input_audio_buffer.timeout_triggered':
         this.records.addTranscript(rt, 'event', 'Caller silent: AI checking in');
@@ -1087,7 +1110,7 @@ export class CallManager extends EventEmitter {
 
   // ---- DTMF from the caller (buffered like xAI's SIP path) ----------------
   private onDtmfIn(rt: Runtime, digit: string): void {
-    if (!digit || rt.ended || rt.rec.voicemail) return;
+    if (!digit || rt.ended || rt.rec.voicemail || rt.outboundAnswer?.active) return;
     const now = Date.now();
     if (rt.lastDtmf && rt.lastDtmf.digit === digit && now - rt.lastDtmf.at < 80) return; // ARI + media dedupe
     rt.lastDtmf = { digit, at: now };
@@ -1125,6 +1148,7 @@ export class CallManager extends EventEmitter {
   private async teardown(rt: Runtime): Promise<void> {
     if (rt.ended) return;
     rt.ended = true;
+    rt.outboundAnswer?.teardown();
     rt.timers.forEach(clearTimeout);
     if (rt.dtmfTimer) clearTimeout(rt.dtmfTimer);
     if (rt.rec.voicemail && rt.rec.answeredAt) {
@@ -1162,8 +1186,6 @@ export class CallManager extends EventEmitter {
     rt.ended = true;
     const rec = rt.rec;
     rec.endedAt ??= nowIso();
-    if (rt.grok) { rec.aiSeconds = rt.grok.seconds(); rec.textItems = rt.grok.textItems; }
-    rec.estimatedCostUsd = (rec.aiSeconds / 60) * config.costPerMinute + rec.textItems * config.costPerTextItem;
     if (rec.handoff?.state === 'failed' && !rec.handoff.messageSentAt) this.handoffs.sendHandoffUnanswered(rt); // no take_message: still tell the operator
     this.records.save(rt);
     this.sendCallEnded(rt);

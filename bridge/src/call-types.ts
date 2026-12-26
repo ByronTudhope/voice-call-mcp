@@ -5,6 +5,7 @@ import type { BaseTemplate } from './prompt.ts';
 import type { MediaConn } from './media.ts';
 import type { GrokSession } from './grok.ts';
 import type { Greeting } from './greetings.ts';
+import type { OutboundAnswer, OutboundVoicemailResult } from './outbound-voicemail.ts';
 
 export type CallStatus = 'queued' | 'ringing' | 'answered' | 'completed' | 'failed' | 'busy' | 'no_answer' | 'rejected';
 export type Role = 'assistant' | 'caller' | 'operator' | 'system' | 'dtmf_in' | 'dtmf_out' | 'event';
@@ -33,6 +34,8 @@ export interface CallRecord {
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
   voicemail?: boolean;
+  outboundVoicemail?: OutboundVoicemailResult;
+  callbackTaskId?: string;
   language?: string;
   greetingId?: string;
   objective: string;
@@ -95,6 +98,7 @@ export interface Runtime {
   answerWait?: () => void;      // set while an inbound call is ringing before the answer delay ends
   abandoned?: boolean;          // caller hung up during the answer delay
   voicemailListening?: boolean;
+  outboundAnswer?: OutboundAnswer;
   greetTimer?: NodeJS.Timeout;
   greetingChoices?: Greeting[];
   rec: CallRecord;

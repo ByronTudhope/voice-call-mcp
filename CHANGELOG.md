@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Opt in to leaving an approved outbound voicemail with a reachable return number and a callback task.
+  The bridge waits for a recording cue and reports playback separately from mailbox delivery.
+
 - [Set separate country rules](docs/configuration.md#mcp-gateway-policy) for outgoing MCP calls on Android
   and landline gateways. Existing fixed routes and direct owner dialling stay unchanged.
 - The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator

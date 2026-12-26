@@ -40,6 +40,11 @@ The tool descriptions the server sends are the authoritative reference; this pag
   the model to switch only within policy. Model speech is best effort. Exact scripts, disclosures and
   `say` are spoken as written, so supply them in a permitted language.
 - Set `handoff` to `off` or a mode allowed by `HANDOFF_ALLOWED_MODES`. The default is `HANDOFF_DEFAULT_MODE` when allowed, otherwise `off`.
+- Set `outbound_voicemail` to an object with the approved `name` (up to 64 characters), `reason` (up to
+  180 characters) and optional E.164 `callback_number`. Supply a `callback` task too. The selected line's
+  [return number](configuration.md#outbound-voicemail) is used when no number is supplied. The bridge
+  uses these approved fields for the recording and keeps the call context out of the message.
+
 
 ### `say`
 
@@ -169,6 +174,13 @@ With a webhook configured, a new message sends one notice. Use its `call_id` to 
 
 With `CALL_ENDED_WEBHOOK=true`, the usual `call_ended` event includes the outcome and full transcript
 and replaces the separate notice.
+
+### Outbound voicemail result
+
+`get_call_status` and `get_call_result` include `outbound_voicemail` after screening or a playback attempt.
+Its `state` is `skipped`, `attempted` or `played`. `played` means the bridge received Asterisk's playback
+completion event. The remote mailbox's delivery or retention cannot be verified. A recognised mailbox
+sets `outcome` to `voicemail` and leaves an unfinished callback task open under its original expiry rules.
 
 ### `call_ended`
 
