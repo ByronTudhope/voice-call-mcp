@@ -1,10 +1,8 @@
 // Offline outbound routing tests. The only ARI implementation here is a local stub.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { readGateways, eligibleGateways, fixedGateway } from '../src/gateways.ts';
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-gates-'));
+import { testDataDir } from './test-data.ts';
+import assert from 'node:assert/strict';
+process.env.DATA_DIR = testDataDir();
 import { EventEmitter } from 'node:events';
 const { config } = await import('../src/config.ts');
 const { CallManager } = await import('../src/calls.ts');
@@ -68,7 +66,15 @@ ari.connected = true;
 ari.originate = async ({ endpoint }: { endpoint: string }) => { route = endpoint; };
 ari.hangup = async () => {};
 config.callWebhookUrl = '';
-await tryCall('1006');
+const { languagePolicy } = await import('../src/languages.ts');
+config.languages = languagePolicy({ VOICE_LANGUAGE_POLICY: 'blocklist', VOICE_LANGUAGES: 'fr' });
+const params = { destination: '1006', objective: 'test', confirm: true };
+await assert.rejects(cm.makeCall({ ...params, language: 'fr-CA' }), /not permitted/);
+ck('blocked before dialling', !route);
+const call = await cm.makeCall({ ...params, language: 'es' });
+cm.updateContext(call.id, { language: 'de' });
+ck('active language override is isolated', call.language === 'de' && config.languages.defaults.outbound === 'en');
+await cm.hangUp(call.id);
 ck('Siperb extension respects the PBX group limit', route === 'Local/1006@from-internal/n');
 config.gateways = readGateways({ ...settings, MCP_GATEWAY: 'landline' });
 config.homeCountryCode = '44';
@@ -78,6 +84,5 @@ const placed = await cm.makeCall({ destination: '+44 (20) 7946-0123', objective:
 assert.equal(placed.gateway, 'landline');
 assert.equal(route, 'PJSIP/02079460123@test-fxo');
 await cm.shutdown();
-fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);

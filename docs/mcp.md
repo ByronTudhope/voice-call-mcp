@@ -11,11 +11,11 @@ The tool descriptions the server sends are the authoritative reference; this pag
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `handoff` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
+| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `language`, `greeting_id`, `handoff` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
 | `get_call_status` | `call_id` | Status (`queued`, `ringing`, `answered`, `completed`, `failed`, `busy`, `no_answer`, `rejected`), timings, `end_reason`, handoff state |
 | `get_call_transcript` | `call_id`, optional `since_index` | Transcript so far. Roles: `assistant`, `caller`, `operator`, `dtmf_in`, `dtmf_out`, `event` |
-| `update_call_context` | `call_id`, optional `instructions`, `additional_context`, `mode` (`session`, `inject`, `both`), `respond_now` | Steers an active call |
-| `handoff_call` | `call_id`, optional `mode` (`warm`, `cold`, `monitored`), `brief` | Puts an answered call through to the owner now. See [handoff.md](handoff.md) |
+| `update_call_context` | `call_id`, optional `instructions`, `additional_context`, `language`, `greeting_id`, `mode` (`session`, `inject`, `both`), `respond_now` | Steers an active call |
+| `handoff_call` | `call_id`, optional `mode`, `brief` | Puts an answered call through to the owner now. The call's mode is used if omitted and allowed. Available when at least one [handoff mode is allowed](handoff.md#handoff-permissions) |
 | `say` | `call_id`, `text`, optional `interrupt`, `interruptible` | Makes the voice agent speak exactly `text` (see below) |
 | `send_dtmf` | `call_id`, `digits` | Presses keys (0-9, `*`, `#`) |
 | `hang_up` | `call_id` | Ends an active or ringing call |
@@ -33,7 +33,13 @@ The tool descriptions the server sends are the authoritative reference; this pag
 - `contact`: approved contact details the agent may give, one item at a time, only when asked.
 - `callee_is_owner`: `true` only when calling the owner. This includes the standing profile in the voice session. The flag cannot verify who answers.
 - `maximum_duration`: seconds, default `DEFAULT_CALL_SECONDS`. The bridge raises values below 30 to 30, then applies `MAX_CALL_SECONDS`. This limit ends at a successful handoff.
-- `handoff`: `off`, `warm`, `cold` or `monitored`. Default `HANDOFF_DEFAULT_MODE` (`off`).
+- `greeting_id`: choose a [saved opening](configuration.md#greeting-scripts) for the call's direction and language.
+  Use `update_call_context` before the voice session starts to select it on an incoming call.
+- `language`: override the spoken language for this call, e.g. `es-MX`. Use `update_call_context` with `language`
+  to change either an incoming or outgoing call. The bridge rejects disallowed selections and instructs
+  the model to switch only within policy. Model speech is best effort. Exact scripts, disclosures and
+  `say` are spoken as written, so supply them in a permitted language.
+- Set `handoff` to `off` or a mode allowed by `HANDOFF_ALLOWED_MODES`. The default is `HANDOFF_DEFAULT_MODE` when allowed, otherwise `off`.
 
 ### `say`
 
@@ -80,8 +86,8 @@ A typical loop: `make_call`, then repeat `wait_for_call_event(call_id, since_seq
 |---|---|---|
 | `set_default_context` | optional `profile`, `instructions`, `append` | Profile only for outbound calls with `callee_is_owner: true`. Instructions apply to agent conversations. Voicemail uses its own greeting. Keep private information out of global instructions. |
 | `set_inbound_context` | optional `instructions`, `context` | Standing context for inbound calls. Omit both to read |
-| `get_base_prompt` | | Reads `data/prompts/base.md` |
-| `set_base_prompt` | `text` or `reset` | Replaces the base prompt (one `.bak` kept). Applies from the next call |
+| `get_base_prompt` | | Returns the effective prompt and source (`file`, `sqlite` or `builtin`) |
+| `set_base_prompt` | `text` or `reset` | Stores the prompt in SQLite. Supersedes `base.md` from the next call |
 | `get_system_status` | | ARI health, voice mode, allowlist, real-world dialling, active calls |
 
 ## Voice agent tools
