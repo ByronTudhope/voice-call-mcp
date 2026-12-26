@@ -95,6 +95,8 @@ export interface CallEvent {
   status?: CallStatus; question_id?: string; question?: string; urgency?: string; end_reason?: string;
   handoff_status?: HandoffState | 'unanswered_message'; handoff_mode?: string; reason?: string;
   message?: HandoffInfo['message'] | null;
+  summary?: string;
+  callback_task_id?: string;
 }
 export const BUSY_CAUSES = new Set([17]);
 export const NOANSWER_CAUSES = new Set([18, 19, 20]);

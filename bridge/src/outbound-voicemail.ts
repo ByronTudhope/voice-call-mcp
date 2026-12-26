@@ -31,7 +31,6 @@ export function approveOutboundMessage(input: OutboundVoicemailInput, gateway?: 
 
 const MESSAGE_ID = 'outbound-voicemail';
 const LISTEN_MS = 20_000;
-const HUMAN_WAIT_MS = 60_000;
 const MAX_MENU_KEYS = 3;
 const PLAY_MS = 25_000;
 
@@ -43,6 +42,7 @@ interface AnswerHost {
   classified?(kind: AnswerKind): void;
   callbackEnabled?(): boolean;
   sendMenuKey?(key: string): Promise<void>;
+  menuChoices?: string[];
 }
 
 function voiceConfig() {
@@ -85,7 +85,7 @@ export class OutboundAnswer {
   textItems(): number { return this.priorTextItems + (this.classifier?.textItems ?? 0) + (this.speaker?.textItems ?? 0); }
 
   answered(): void {
-    const wait = this.rt.rec.humanHandoffMode ? HUMAN_WAIT_MS : LISTEN_MS;
+    const wait = this.rt.rec.humanHandoffMode ? this.rt.rec.maxDurationSec * 1000 : LISTEN_MS;
     this.listenUntil ??= Date.now() + wait;
     this.deadline = setTimeout(() => {
       this.finish('skipped', this.detector.kind === 'voicemail' ? 'no_recording_cue' : 'answer_uncertain');
@@ -163,7 +163,7 @@ export class OutboundAnswer {
 
   private navigateMenu(transcript: string): void {
     if (!this.host.sendMenuKey || this.menuPending || this.menus.size >= MAX_MENU_KEYS) return;
-    const key = operatorMenuKey(transcript);
+    const key = operatorMenuKey(transcript, this.host.menuChoices?.[this.menus.size]);
     const menu = transcript.toLowerCase().replace(/[^a-z0-9*#]/g, '');
     if (!key || this.menus.has(menu)) return;
     this.menus.add(menu);

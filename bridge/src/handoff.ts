@@ -117,18 +117,24 @@ export class Handoffs {
     await this.connectOwner(rt);
   }
 
-  private async startWaitAudio(bridgeId: string): Promise<void> {
-    const id = encodeURIComponent(bridgeId);
-    if (config.handoffWaitAudio === 'music') await this.host.ari.startBridgeMoh(bridgeId);
+  private async startWaitAudio(target: string, resource: 'channels' | 'bridges' = 'bridges'): Promise<void> {
+    const id = encodeURIComponent(target);
+    if (config.handoffWaitAudio === 'music') {
+      if (resource === 'bridges') await this.host.ari.startBridgeMoh(target);
+      else await this.host.ari.req('POST', `/channels/${id}/moh`);
+    }
     if (config.handoffWaitAudio === 'ringback') {
-      await this.host.ari.req('POST', `/bridges/${id}/play/ring-${id}`, { media: 'tone:ring' });
+      await this.host.ari.req('POST', `/${resource}/${id}/play/ring-${id}`, { media: 'tone:ring' });
     }
   }
 
-  async stopWaitAudio(bridgeId: string): Promise<void> {
-    if (config.handoffWaitAudio === 'music') await this.host.ari.stopBridgeMoh(bridgeId);
+  async stopWaitAudio(target: string, resource: 'channels' | 'bridges' = 'bridges'): Promise<void> {
+    if (config.handoffWaitAudio === 'music') {
+      if (resource === 'bridges') await this.host.ari.stopBridgeMoh(target);
+      else await this.host.ari.req('DELETE', `/channels/${encodeURIComponent(target)}/moh`);
+    }
     if (config.handoffWaitAudio === 'ringback') {
-      await this.host.ari.req('DELETE', `/playbacks/ring-${encodeURIComponent(bridgeId)}`);
+      await this.host.ari.req('DELETE', `/playbacks/ring-${encodeURIComponent(target)}`);
     }
   }
 
@@ -160,7 +166,13 @@ export class Handoffs {
     if (!h.humanAnswer) await this.waitForQuiet(rt);
     if (rt.ended || rec.handoff.state !== 'ringing') return;
     try {
-      if (!h.humanAnswer && !await this.holdCaller(rt, h)) return;
+      if (h.humanAnswer) {
+        await this.startWaitAudio(rt.callerChannelId!, 'channels').catch(() => log('calls', `${rec.id} handoff audio unavailable`));
+        if (h.ownerGone || rt.ended || rt.handoff !== h) {
+          await this.stopWaitAudio(rt.callerChannelId!, 'channels').catch(() => undefined);
+          return;
+        }
+      } else if (!await this.holdCaller(rt, h)) return;
       if (h.listener) {
         if (h.ownerGone) await this.failHandoff(rt, 'unavailable');
         else if (h.listener === 'listening') await this.ownerReady(rt);
@@ -189,6 +201,7 @@ export class Handoffs {
     if (h.timer) clearTimeout(h.timer);
     info.state = 'cancelled';
     info.failedReason = 'recording_detected';
+    void this.stopWaitAudio(rt.callerChannelId!, 'channels').catch(() => undefined);
     this.emitHandoff(rt, 'cancelled', { reason: info.failedReason });
     void this.host.ari.hangup(h.ownerChannelId).catch(() => undefined);
     return true;
@@ -210,6 +223,7 @@ export class Handoffs {
     if (h.humanAnswer) {
       h.holding = true;
       try {
+        await this.stopWaitAudio(rt.callerChannelId!, 'channels').catch(() => undefined);
         if (!await this.holdCaller(rt, h)) return;
       } catch {
         await this.failHandoff(rt, 'unavailable');
@@ -399,6 +413,7 @@ export class Handoffs {
       await this.host.ari.addToBridge(rt.bridgeId!, rt.callerChannelId!).catch((e) => log('calls', `${rt.rec.id} return from hold: ${e.message}`));
     }
     if (h.humanAnswer) {
+      await this.stopWaitAudio(rt.callerChannelId!, 'channels').catch(() => undefined);
       rt.rec.outcome ??= 'handoff_unanswered';
       rt.rec.summary ??= 'The owner could not take the call.';
     }
@@ -434,7 +449,8 @@ export class Handoffs {
       time: formatOwnerTime(new Date(info.failedAt ?? Date.now())), timezone: config.timezone, started_at: r.createdAt,
       instruction: `${config.agentName} tried to put a call through to ${config.ownerName} and they didn't answer. Relay it to them in one or two lines: who it was, the message and any callback number. Don't call back unless they ask.`,
     });
-    this.host.emitEvent({ type: 'handoff', call_id: r.id, handoff_status: 'unanswered_message', handoff_mode: info.mode, reason: info.failedReason, message: info.message ?? null });
+    this.host.emitEvent({ type: 'handoff', call_id: r.id, handoff_status: 'unanswered_message', handoff_mode: info.mode,
+      reason: info.failedReason, message: info.message ?? null, summary: r.summary, callback_task_id: r.callbackTaskId });
     log('calls', `${r.id} handoff_unanswered sent (${info.message ? 'message taken' : 'no message'})`);
     this.host.records.save(rt);
   }

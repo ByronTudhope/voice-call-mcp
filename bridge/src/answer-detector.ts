@@ -29,11 +29,15 @@ const DIGITS: Record<string, string> = {
 };
 const KEY = '([0-9*#]|zero|one|two|three|four|five|six|seven|eight|nine|star|pound)';
 const HUMAN_ROUTE = '(?:(?:(?:speak|talk|connect) (?:to|with)|reach) )?(?:an? |the )?(?:live (?:person|agent)|representative|operator|reception(?:ist)?|human|customer service)';
-const KEY_FIRST = new RegExp(`\\bpress (?:the )?${KEY}(?![0-9])(?:\\s|,)+(?:for|to) ${HUMAN_ROUTE}\\b`, 'gi');
-const HUMAN_FIRST = new RegExp(`\\b(?:for|to) ${HUMAN_ROUTE}\\b[ ,]*press (?:the )?${KEY}(?![a-z0-9])`, 'gi');
+const PRESS = `(?:press|dial|select) (?:the |option )?${KEY}(?![a-z0-9])`;
+export const MENU_LABEL = /^[a-z][a-z '-]{0,63}$/i;
 
-export function operatorMenuKey(transcript: string): string | undefined {
-  const choices = new Set([...transcript.matchAll(KEY_FIRST), ...transcript.matchAll(HUMAN_FIRST)]
+export function operatorMenuKey(transcript: string, label?: string): string | undefined {
+  if (label !== undefined && !MENU_LABEL.test(label)) return;
+  const route = label ?? HUMAN_ROUTE;
+  const keyFirst = new RegExp(`\\b${PRESS}[ ,]+(?:for|to) ${route}\\b`, 'gi');
+  const labelFirst = new RegExp(`\\b(?:for|to) ${route}\\b[ ,]*${PRESS}`, 'gi');
+  const choices = new Set([...transcript.matchAll(keyFirst), ...transcript.matchAll(labelFirst)]
     .filter(match => !/\b(?:do not|don't|never)\s*$/i.test(transcript.slice(Math.max(0, match.index - 16), match.index)))
     .map(match => match[1].toLowerCase()).map(key => DIGITS[key] ?? key));
   return choices.size === 1 ? [...choices][0] : undefined;

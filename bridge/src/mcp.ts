@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled } from './config.ts';
 import type { CallManager } from './calls.ts';
 import { callbackSchema, listCallbacks } from './callbacks.ts';
+import { MENU_LABEL } from './answer-detector.ts';
 import { readOperatorRules } from './operator.ts';
 import type { Ari } from './ari.ts';
 
@@ -49,13 +50,15 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
         : 'Transfers are disabled. Omit this argument or use "off".'),
       handoff_on_human: (humanHandoffs.length ? z.enum(humanHandoffs) : z.never()).optional()
         .describe('Ring the owner once only after a likely person answers. Use warm for a private brief or cold to connect directly.'),
+      menu_choices: z.array(z.string().trim().regex(MENU_LABEL)).min(1).max(3).optional()
+        .describe('With handoff_on_human, navigate announced department or language labels in order, e.g. ["English", "reservations"]. Never use for payments, confirmations or account credentials.'),
       confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
     },
   }, wrap(async (a: any) => {
     const voicemail = a.outbound_voicemail;
     const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, callback: a.callback, confirm: a.confirm,
       outboundVoicemail: voicemail && { name: voicemail.name, reason: voicemail.reason, callbackNumber: voicemail.callback_number },
-      handoffOnHuman: a.handoff_on_human,
+      handoffOnHuman: a.handoff_on_human, menuChoices: a.menu_choices,
     });
     return { call_id: r.id, callback_task_id: r.callbackTaskId, status: r.status, gateway: r.gateway, gateway_reason: r.gatewayReason, carrier_rate: r.carrierRate && { currency: r.carrierRate.currency, prefix: r.carrierRate.prefix, per_minute: r.carrierRate.perMinute }, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
   }));
