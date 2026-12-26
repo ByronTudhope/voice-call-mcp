@@ -314,7 +314,8 @@ export class CallManager extends EventEmitter {
     if (rt.aiDetached || rt.muted || rt.rec.handoff?.state === 'ringing' || rt.rec.handoff?.state === 'briefing') {
       throw new Error(`The voice agent is not speaking to the other party right now (handoff to ${config.ownerName} in progress or done).`);
     }
-    const attempt = rt.rec.handoff;
+    // A transfer may reuse a listener's channel, so track the leg and the transfer itself.
+    const leg = rt.handoff, attempt = rt.rec.handoff;
     let interrupted = false;
     if (o.interrupt) {
       if (rt.greetTimer) { clearTimeout(rt.greetTimer); rt.greetTimer = undefined; }
@@ -331,7 +332,9 @@ export class CallManager extends EventEmitter {
       if (rt.responseActive || rt.play.playing) throw new Error('The agent is still speaking; try again or use interrupt=true.');
     }
     if (rt.ended || !rt.grok?.open) throw new Error('The call ended before the line could be spoken.');
-    if (rt.ending || rt.muted || rt.aiDetached || rt.rec.handoff !== attempt) throw new Error('Call leg changed while waiting to speak.');
+    if (rt.ending || rt.muted || rt.aiDetached || rt.handoff !== leg || rt.rec.handoff !== attempt) {
+      throw new Error('Call leg changed while waiting to speak.');
+    }
     rt.protectedSpeech = o.interruptible === false;
     rt.responseActive = true; // the force_message turn is the response; no response.create
     rt.grok.send({

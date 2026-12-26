@@ -89,13 +89,17 @@ const forced = (sent: any[]) => sent.filter((o) => o.type === 'conversation.item
   let err = ''; try { await calls.say(rec.id, 'x'); } catch (e: any) { err = e.message; }
   ok(/still speaking/.test(err) && forced(sent).length === 0, 'busy agent: error, nothing sent'); }
 
-// A handoff can begin while say is waiting for playback.
-{ const { calls, rec, rt, sent } = await setup();
+// A handoff can begin while say is waiting for playback, even on the same listener channel.
+for (const reuse of [false, true]) {
+  const { calls, rec, rt, sent } = await setup();
+  if (reuse) rt.handoff = { ownerChannelId: 'owner', listener: 'listening' };
   rt.responseActive = true;
   const pending = calls.say(rec.id, 'Caller only').then(() => false, () => true);
-  rt.handoff = { ownerChannelId: 'owner' };
+  if (reuse) rt.rec.handoff = { state: 'briefing' };
+  else rt.handoff = { ownerChannelId: 'owner' };
   rt.responseActive = false;
-  ok(await pending && forced(sent).length === 0, 'changed call leg prevents delayed speech'); }
+  ok(await pending && forced(sent).length === 0, reuse ? 'listener briefing prevents delayed speech' : 'changed call leg prevents delayed speech');
+}
 
 // 6) guards
 { const { calls, rec, rt } = await setup();
