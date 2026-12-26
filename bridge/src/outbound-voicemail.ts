@@ -11,12 +11,6 @@ export interface OutboundVoicemailInput {
   callbackNumber?: string;
 }
 
-interface ApprovedMessage {
-  name: string;
-  reason: string;
-  callbackNumber?: string;
-}
-
 export interface OutboundVoicemailResult {
   state: 'skipped' | 'attempted' | 'played';
   reason?: 'human_answer' | 'answer_uncertain' | 'mailbox_full' | 'no_recording_cue' |
@@ -24,7 +18,7 @@ export interface OutboundVoicemailResult {
     'playback_timeout' | 'call_ended' | 'message_disabled';
 }
 
-export function approveOutboundMessage(input: OutboundVoicemailInput, gateway?: GatewayId): ApprovedMessage {
+export function approveOutboundMessage(input: OutboundVoicemailInput, gateway?: GatewayId): OutboundVoicemailInput {
   const name = input.name.trim(), reason = input.reason.trim();
   if (!name || name.length > 64 || !reason || reason.length > 180 || /[\x00-\x1f\x7f]/.test(name + reason)) {
     throw new Error('Voicemail needs an approved name (up to 64 characters) and a brief reason (up to 180 characters).');
@@ -77,10 +71,10 @@ export class OutboundAnswer {
   private readonly menus = new Set<string>();
   private menuPending = false;
   private readonly rt: Runtime;
-  private readonly message?: ApprovedMessage;
+  private readonly message?: OutboundVoicemailInput;
   private readonly host: AnswerHost;
 
-  constructor(rt: Runtime, message: ApprovedMessage | undefined, host: AnswerHost) {
+  constructor(rt: Runtime, message: OutboundVoicemailInput | undefined, host: AnswerHost) {
     this.rt = rt;
     this.message = message;
     this.host = host;
@@ -231,7 +225,7 @@ export class OutboundAnswer {
     }
   }
 
-  private async leaveMessage(message: ApprovedMessage, number: string): Promise<void> {
+  private async leaveMessage(message: OutboundVoicemailInput, number: string): Promise<void> {
     this.phase = 'preparing';
     this.close();
     this.deadline = setTimeout(() => {

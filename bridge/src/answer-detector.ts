@@ -83,7 +83,7 @@ export class AnswerDetector {
     this.modelHint = undefined;
     const kind = classifyAnswerTranscript(text);
     if (this.kind === 'human' && kind === 'unknown') this.kind = 'unknown';
-    return kind === 'unknown' && hint ? this.observeModel(hint) : this.classify(kind, true);
+    return kind === 'unknown' && hint ? this.observeModel(hint) : this.classify(kind);
   }
 
   observeModel(kind: unknown): AnswerKind {
@@ -93,13 +93,12 @@ export class AnswerDetector {
     // Prefer explicit recording, menu and queue wording to a model's guess at a human.
     if (result === 'human' && (this.lastTranscript.length > 90 ||
         !['unknown', 'human'].includes(classifyAnswerTranscript(this.lastTranscript)))) return this.kind;
-    return this.classify(result, false);
+    return this.classify(result);
   }
 
-  private classify(kind: AnswerKind, transcript: boolean): AnswerKind {
+  private classify(kind: AnswerKind): AnswerKind {
     if (this.kind === 'mailbox_full' || kind === 'unknown') return this.kind;
     if (this.kind === 'voicemail' && kind !== 'mailbox_full') return this.kind;
-    if (!transcript && this.kind !== 'unknown' && kind === 'human' && this.kind !== 'human') return this.kind;
     this.kind = kind;
     return kind;
   }

@@ -57,7 +57,9 @@ export class CallStore {
   }
 
   saveQuestion(q: OperatorQuestion): void {
-    database().prepare('INSERT OR REPLACE INTO questions VALUES (?, ?, ?)').run(q.id, q.callId, JSON.stringify(q));
+    try {
+      database().prepare('INSERT OR REPLACE INTO questions VALUES (?, ?, ?)').run(q.id, q.callId, JSON.stringify(q));
+    } catch { log('store', 'Could not save operator question. Check database permissions and free space.'); }
   }
 
   private markdown(r: CallRecord): string {
