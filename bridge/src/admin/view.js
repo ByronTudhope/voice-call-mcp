@@ -1,7 +1,10 @@
 export const $ = selector => document.querySelector(selector);
 export const values = form => Object.fromEntries(new FormData(form));
-const escape = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
-  .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+function escape(value) {
+  const span = document.createElement('span');
+  span.textContent = String(value ?? '');
+  return span.innerHTML.replace(/["']/g, quote => quote === '"' ? '&quot;' : '&#39;');
+}
 class Markup {
   constructor(content) { this.content = content; }
   toString() { return this.content; }

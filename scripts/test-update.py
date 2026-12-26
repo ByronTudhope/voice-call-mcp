@@ -26,7 +26,12 @@ def write_database(path, schema, value):
         conn.execute("CREATE TABLE IF NOT EXISTS settings (value TEXT)")
         conn.execute("DELETE FROM settings")
         conn.execute("INSERT INTO settings VALUES (?)", (value,))
-        conn.execute(f"PRAGMA user_version = {schema}")
+        if schema == 1:
+            conn.execute("PRAGMA user_version = 1")
+        elif schema == 2:
+            conn.execute("PRAGMA user_version = 2")
+        else:
+            raise ValueError("Unknown fixture schema")
 
 
 class FakeProject:

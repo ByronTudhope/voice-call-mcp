@@ -81,7 +81,6 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       }
       const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith('voice_admin='));
       if (!session || now() >= until || token !== 'voice_admin=' + session) return send(401, { error: 'Please sign in.' });
-      res.setHeader('X-Session-Remaining', String(until - now()));
       if (input?.action === 'logout') {
         session = '';
         res.setHeader('Set-Cookie', cookie(''));
@@ -89,6 +88,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       }
       const result = await api(input);
       if (token !== 'voice_admin=' + session || now() >= until) return send(401, { error: 'Session expired.' });
+      res.setHeader('X-Session-Remaining', String(until - now()));
       send(200, result ?? {});
     } catch (error) {
       send(400, { error: error instanceof InvalidEdit ? error.message : 'Unable to process this request. Check the input and try again.' });

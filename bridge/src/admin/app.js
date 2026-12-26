@@ -13,6 +13,7 @@ const details = $('#details');
 let page = 'overview', routeTab = 'inbound', promptTab = 'base';
 let settings, rules, book, promptData, lastStatus, noticeTimer, sessionTimer;
 let signed = false, offset = 0, search = '', revision = 0, dirty = false;
+let requests = new AbortController();
 
 for (const box of document.querySelectorAll('[data-brand]')) box.append($('#brand').content.cloneNode(true));
 $('nav').innerHTML = html`${Object.entries(pages).map(([key,label]) => html`
@@ -22,6 +23,8 @@ $('#menu').innerHTML = icon('menu');
 $('#logout').innerHTML = icon('logout');
 
 function signOut() {
+  requests.abort();
+  requests = new AbortController();
   clearTimeout(sessionTimer);
   clearTimeout(noticeTimer);
   signed = false;
@@ -44,10 +47,12 @@ function signOut() {
 }
 
 async function api(action, data = {}) {
+  const { signal } = requests;
   const response = await fetch('/api', {
-    method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ...data, action }),
+    method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ...data, action }), signal,
   });
   const body = await response.json();
+  signal.throwIfAborted();
   if (response.status === 401) signOut();
   if (!response.ok) throw new Error(body.error || 'Request failed.');
   const remaining = response.headers.get('X-Session-Remaining');
@@ -68,6 +73,7 @@ function notify(text, error = false) {
 }
 
 function report(error) {
+  if (error.name === 'AbortError') return;
   if (!signed) $('#loginError').textContent = error.message;
   else if (details.open) $('#details .error').textContent = error.message;
   else notify(error.message, true);
@@ -328,8 +334,8 @@ document.addEventListener('submit', event => {
 });
 $('#menu').onclick = () => $('#shell').classList.toggle('menu');
 $('#logout').onclick = () => run($('#logout'), async () => {
-  await api('logout');
-  signOut();
+  try { await api('logout'); }
+  finally { signOut(); }
 });
 
 async function openWorkspace() {
