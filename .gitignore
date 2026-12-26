@@ -10,3 +10,5 @@ asterisk/moh/
 asterisk/db/
 prompts/trusted-callers.json
 node_modules/
+
+.pbx-ssh/

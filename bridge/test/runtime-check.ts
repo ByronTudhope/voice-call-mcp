@@ -6,6 +6,19 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import type { Ari } from '../src/ari.ts';
+import { languagePolicy } from '../src/languages.ts';
+
+const languages = languagePolicy({
+  VOICE_LANGUAGE_POLICY: 'allowlist', VOICE_LANGUAGES: 'es, en', INBOUND_VOICE_LANGUAGE: 'es',
+});
+assert.deepEqual(languages.defaults, { inbound: 'es', outbound: 'en' });
+assert.equal(languages.check('es-mx'), 'es-MX');
+assert.throws(() => languages.check('fr'));
+assert.throws(() => languages.check('unknown'));
+assert.throws(() => languagePolicy({ VOICE_LANGUAGE_POLICY: 'allowlist' }));
+assert.throws(() => languagePolicy({ VOICE_LANGUAGE_POLICY: 'blocklist', VOICE_LANGUAGES: 'en' }));
+assert.equal(languagePolicy({}).check('ja'), 'ja');
+assert.match(languages.instructions('es'), /Default to Spanish.*\nSpeak only these languages/);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-runtime-'));
 process.env.DATA_DIR = dir;
