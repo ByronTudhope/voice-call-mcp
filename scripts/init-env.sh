@@ -11,6 +11,7 @@ if [ "$(id -u)" = 0 ]; then
 fi
 [ -f .env ] || cp .env.example .env
 chmod 600 .env
+if [ -s .env ] && [ -n "$(tail -c 1 .env)" ]; then printf '\n' >> .env; fi
 gen() { openssl rand -hex 24; }
 for key in ARI_PASSWORD MEDIA_WS_PASSWORD MCP_TOKEN SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD ANDROID_GW_PASSWORD HT813_GW_PASSWORD; do
   grep -qE "^${key}=" .env || echo "${key}=" >> .env   # key added by a newer .env.example

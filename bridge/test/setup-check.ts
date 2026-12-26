@@ -38,8 +38,10 @@ try {
   assert.throws(() => updateEnv(setup.file, { OWNER_NAME: 'stale' }, original));
   assert.throws(() => updateEnv(setup.file, { OWNER_NAME: 'a\nOTHER=true' }));
   assert.throws(() => setup.save(values, state.revision), /Settings changed/);
+  fs.writeFileSync(setup.file, fs.readFileSync(setup.file, 'utf8').replace(/^HT813_GW_PASSWORD=.*\n/m, '').trimEnd());
   setup.save(setup.state().values, setup.state().revision);
   const after = readEnv(setup.file);
+  assert.ok(after.HT813_GW_PASSWORD);
   assert.equal(after.MCP_TOKEN, original.MCP_TOKEN);
   assert.ok(!after.DASHBOARD_PASSWORD);
   const admin = 'synthetic-dashboard-test';

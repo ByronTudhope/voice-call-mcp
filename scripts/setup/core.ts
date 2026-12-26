@@ -99,7 +99,7 @@ export class Setup {
         : 'Run ./scripts/render-config.sh and install the files using docs/asterisk.md. Keep ARI on loopback.',
       'Start only after reviewing .env and installing the PBX. Do not restart during calls.',
       compose + (env.GROK_MODE === 'live' ? '' : '--profile mock ') + 'up -d --build',
-      'Register 1001 on the Linux LAN address with SIP_1001_PASSWORD. Check registration below.',
+      'Register extension 1001 on the Linux LAN address using SIP_1001_PASSWORD from the Linux PBX. Check registration below.',
       'Connect your MCP client using Streamable HTTP, URL http://127.0.0.1:' + env.MCP_LISTEN_PORT + '/mcp and the private MCP_TOKEN as a bearer token. Run get_system_status. See docs/mcp.md.',
       ...(env.DASHBOARD_PASSWORD ? ['Sign in to the dashboard at ' + (env.DASHBOARD_ORIGIN || 'http://127.0.0.1:' + (env.DASHBOARD_PORT || 8789)) + '.'] : []),
     ];
