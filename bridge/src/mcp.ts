@@ -6,7 +6,9 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled } from './config.ts';
 import type { CallManager } from './calls.ts';
+import { callbackSchema, listCallbacks } from './callbacks.ts';
 import { readOperatorRules } from './operator.ts';
+import { maintenanceLocked } from './maintenance.ts';
 import type { Ari } from './ari.ts';
 
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] });
@@ -21,6 +23,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
     monitored: '"monitored" gives a private brief and then stays silent on the line, transcribing.',
   };
   const allowedHandoffs = config.handoffAllowedModes.map(mode => handoffDescriptions[mode]).join(' ');
+  const humanHandoffs = config.handoffAllowedModes.filter(mode => mode !== 'monitored');
 
   s.registerTool('make_call', {
     title: 'Place a phone call with the Grok voice agent',
@@ -35,15 +38,42 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       callee_is_owner: z.boolean().optional().describe('true ONLY when the person being called is the owner themselves. Default false: the voice agent then shares no personal information about the owner beyond what the objective explicitly requires.'),
       contact: z.string().optional().describe('APPROVED contact details the voice agent may give when explicitly asked, e.g. "Phone: +1...; Email: ...; Surname: ...". She gives one item at a time, only on request, with no ask_operator round trip. Needed for bookings. Include only what you are happy to share with this callee.'),
       context_pack: z.string().optional().describe('PRIVATE reference for THIS call, loaded into the voice session from the start. Include ONLY what the objective needs (minimum necessary: e.g. just the one fact or time slot, not a full calendar or message). The agent is told never to recite it, but anything you put here can leak, so keep it minimal. Up to ~200k chars.'),
+      callback: callbackSchema.optional().describe('Only with explicit authorisation, allow this exact number to call back about the task. Supply minimum permitted context and a distinctive phrase to check before resuming.'),
       maximum_duration: z.number().int().optional().describe(`Seconds, default ${config.defaultCallSeconds}, max ${config.maxCallSeconds}`),
+      outbound_voicemail: z.object({
+        name: z.string().trim().min(1).max(64),
+        reason: z.string().trim().min(1).max(180),
+        callback_number: z.string().optional(),
+      }).optional().describe('Opt in to leaving an approved name and brief reason after a confirmed recording cue. Enable a callback task. Omit callback_number to use the selected line’s number.'),
       handoff: z.enum(['off', ...config.handoffAllowedModes]).optional().describe(transfersEnabled()
         ? `How the voice agent may put the call through to ${config.ownerName} (extension ${config.handoffTarget}). Default "${outboundHandoffDefault()}". "off" disables handoff for the voice agent. ${allowedHandoffs} If the owner doesn't answer, the agent takes a message.`
         : 'Transfers are disabled. Omit this argument or use "off".'),
+      handoff_on_human: (humanHandoffs.length ? z.enum(humanHandoffs) : z.never()).optional()
+        .describe('Ring the owner once only after a likely person answers. Use warm for a private brief or cold to connect directly.'),
       confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
     },
   }, wrap(async (a: any) => {
-    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
-    return { call_id: r.id, status: r.status, gateway: r.gateway, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+    const voicemail = a.outbound_voicemail;
+    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, callback: a.callback, confirm: a.confirm,
+      outboundVoicemail: voicemail && { name: voicemail.name, reason: voicemail.reason, callbackNumber: voicemail.callback_number },
+      handoffOnHuman: a.handoff_on_human,
+    });
+    return { call_id: r.id, callback_task_id: r.callbackTaskId, status: r.status, gateway: r.gateway, gateway_reason: r.gatewayReason, carrier_rate: r.carrierRate && { currency: r.carrierRate.currency, prefix: r.carrierRate.prefix, per_minute: r.carrierRate.perMinute }, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+  }));
+
+  s.registerTool('list_callbacks', {
+    title: 'List return-call tasks',
+    description: 'Task IDs, numbers, states and return-call deadlines. Times are Unix milliseconds. Excludes private task details.',
+    inputSchema: {},
+  }, wrap(() => ({ callbacks: listCallbacks() })));
+
+  s.registerTool('close_callback', {
+    title: 'Close a return-call task',
+    description: 'With owner approval, mark a task completed or cancelled. This stops any active AI call using the task.',
+    inputSchema: { task_id: z.string(), status: z.enum(['completed', 'cancelled']) },
+  }, wrap((a: any) => {
+    calls.closeCallback(a.task_id, a.status);
+    return { task_id: a.task_id, status: a.status };
   }));
 
   s.registerTool('get_call_status', {
@@ -53,7 +83,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
   }, wrap((a: any) => {
     const r = calls.get(a.call_id);
     if (!r) throw new Error(`Unknown call ${a.call_id}`);
-    return { call_id: r.id, status: r.status, gateway: r.gateway, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff: r.handoff, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
+    return { call_id: r.id, status: r.status, gateway: r.gateway, gateway_reason: r.gatewayReason, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, handoff: r.handoff, outbound_voicemail: r.outboundVoicemail, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
   }));
 
   s.registerTool('get_call_transcript', {
@@ -121,7 +151,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_call_result', {
     title: 'Get call result',
-    description: 'Outcome, summary, transcript, caller details for voicemail, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
+    description: 'Outcome, summary, transcript, caller details for voicemail, duration, separate AI and carrier cost estimates and follow-up actions.',
     inputSchema: { call_id: z.string() },
   }, wrap((a: any) => calls.result(a.call_id)));
 
@@ -206,6 +236,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
         && config.handoffDefaultMode === 'off' && config.handoffInboundMode === 'off',
       ari_connected: ari.connected, voice_mode: config.mode, model: config.model, live_key_present: !!config.xaiKey, agent_name: config.agentName, disclosure_greeting: config.disclosureGreeting,
       allowed_extensions: config.allowedExtensions, real_world_dialling: realWorldEnabled(), real_world_gate: 'make_call confirm=true; E.164 only; premium ranges and gateway country rules enforced', extension_1001_state: ext1001,
+      maintenance_locked: maintenanceLocked(), maintenance_idle: calls.idleForUpdate(),
       active_calls: calls.activeCount(), pending_questions: calls.pendingQuestions().length, event_seq: calls.eventSeq, server_time: new Date().toISOString(), default_context_chars: calls.defaults.profile.length + calls.defaults.instructions.length,
     };
   }));

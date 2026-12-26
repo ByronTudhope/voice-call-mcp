@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Voice Calls</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <template id="brand">
+    <span class="brand">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+        <rect width="34" height="34" rx="10" fill="currentColor"/>
+        <path d="M7 16v3m5-9v14m5-18v22m5-16v10m5-7v4" stroke="white" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      Voice Calls
+    </span>
+  </template>
+  <main id="signin" hidden>
+    <form id="login" class="panel">
+      <div data-brand></div>
+      <h1>Administrator sign in</h1>
+      <p class="muted">Use the dashboard password for this bridge.</p>
+      <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+      <p id="loginError" role="alert"></p>
+      <button class="primary">Sign in</button>
+    </form>
+  </main>
+  <div id="shell" hidden>
+    <aside>
+      <div data-brand></div>
+      <nav aria-label="Dashboard"></nav>
+      <div class="account">
+        <span class="avatar">A</span>
+        <div><strong>Administrator</strong><small>Private workspace</small></div>
+        <button id="logout" class="icon" title="Sign out" aria-label="Sign out"></button>
+      </div>
+    </aside>
+    <main id="workspace">
+      <header>
+        <div class="row"><button id="menu" class="icon" aria-label="Toggle menu"></button><span class="crumb">Voice Calls</span><span class="divider">/</span><strong id="current"></strong></div>
+        <div class="row"><span id="connection"></span><span id="mode" class="badge"></span></div>
+      </header>
+      <section id="page">
+        <div class="title"><h1></h1><div id="actions" class="row"></div></div>
+        <div id="content"></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="details"></dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

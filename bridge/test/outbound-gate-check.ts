@@ -1,4 +1,5 @@
 // Offline outbound routing tests. The only ARI implementation here is a local stub.
+import { carrierEstimate, lookupRate } from '../src/rates.ts';
 import { readGateways, eligibleGateways, fixedGateway } from '../src/gateways.ts';
 import { testDataDir } from './test-data.ts';
 import assert from 'node:assert/strict';
@@ -76,13 +77,37 @@ cm.updateContext(call.id, { language: 'de' });
 ck('active language override is isolated', call.language === 'de' && config.languages.defaults.outbound === 'en');
 await cm.hangUp(call.id);
 ck('Siperb extension respects the PBX group limit', route === 'Local/1006@from-internal/n');
-config.gateways = readGateways({ ...settings, MCP_GATEWAY: 'landline' });
+for (const rates of ['1:-0.1', '44:', '0:1', '44:1,+44:0', '44:Infinity', '44:1.1.1']) {
+  assert.throws(() => readGateways({ MCP_ANDROID_RATES: rates }), /MCP_ANDROID_RATES/);
+}
+assert.throws(() => readGateways({ MCP_CARRIER_CURRENCY: 'invalid' }), /MCP_CARRIER_CURRENCY/);
+config.gateways = readGateways({
+  ...settings, MCP_GATEWAY: 'landline', MCP_CARRIER_CURRENCY: 'GBP',
+  MCP_ANDROID_RATES: '44:0', MCP_LANDLINE_RATES: '44:0.20,+4420:0.10',
+});
+const [android, landline] = config.gateways.lines;
+assert.equal(lookupRate(android, '+442079460123')?.perMinute, 0);
+assert.equal(lookupRate(landline, '+447700900123')?.perMinute, 0.2);
+assert.equal(lookupRate(landline, '+12025550123'), undefined);
+assert.equal(carrierEstimate({}), undefined);
+assert.equal(carrierEstimate({ carrierRate: { currency: 'GBP', prefix: null, perMinute: null } })?.estimated_cost, null);
 config.homeCountryCode = '44';
 assert.match(await tryCall('+12025550123'), /does not permit/);
 assert.equal(route, 'Local/1006@from-internal/n');
 const placed = await cm.makeCall({ destination: '+44 (20) 7946-0123', objective: 'test', confirm: true });
 assert.equal(placed.gateway, 'landline');
 assert.equal(route, 'PJSIP/02079460123@test-fxo');
+assert.equal(cm.result(placed.id).carrier.estimated_cost, 0);
+config.gateways = readGateways({ MCP_LANDLINE_RATES: '4420:9' });
+placed.answeredAt = '2026-01-01T12:00:00Z';
+placed.endedAt = '2026-01-01T12:00:30Z';
+assert.equal(cm.result(placed.id).carrier.estimated_cost, 0.05);
+placed.handoff = { state: 'connected', connectedAt: placed.endedAt };
+placed.aiSeconds = 30;
+placed.endedAt = '2026-01-01T12:01:30Z';
+assert.deepEqual(cm.result(placed.id).carrier, {
+  currency: 'GBP', prefix: '+4420', per_minute: 0.1, connected_seconds: 90, estimated_cost: 0.15,
+});
 await cm.shutdown();
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);

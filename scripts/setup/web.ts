@@ -49,7 +49,7 @@ export function startWeb(setup: Setup, port: number, ready: (url: string) => voi
       res.writeHead(400).end(JSON.stringify({ message }));
     } finally { busy = false; }
   });
-  server.on('error', () => { console.error('Cannot bind setup port. Try node scripts/setup.ts --web 8791.'); process.exitCode = 1; });
+  server.on('error', () => { console.error('Cannot bind setup port. Try node scripts/setup.ts --web 8792.'); process.exitCode = 1; });
   server.listen(port, '127.0.0.1', () => {
     port = (server.address() as { port: number }).port;
     ready(`http://127.0.0.1:${port}/#${token}`);

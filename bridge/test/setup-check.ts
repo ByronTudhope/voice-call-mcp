@@ -20,6 +20,7 @@ try {
   const values = { ...state.values, platform: 'Linux', HOST_LAN_IP: '192.168.1.22', OWNER_NAME: "D'Arcy" };
   assert.throws(() => setup.save({ ...values, OWNER_TIMEZONE: 'Bad/Zone' }, state.revision));
   assert.throws(() => setup.save({ ...values, MCP_LISTEN_PORT: '8091' }, state.revision));
+  assert.throws(() => setup.save({ ...values, DASHBOARD_PASSWORD: 'short' }, state.revision));
   assert.throws(() => setup.save({ ...values, platform: 'Docker Desktop', PBX_SSH_HOST: '192.168.1.30', ARI_PASSWORD: 'bad' }, state.revision));
   assert.equal(fs.existsSync(setup.file), false);
   setup.save({ ...values, GROK_MODE: 'live', ENABLE_REAL_WORLD_DIALLING: 'true' }, state.revision);
@@ -40,6 +41,12 @@ try {
   setup.save(setup.state().values, setup.state().revision);
   const after = readEnv(setup.file);
   assert.equal(after.MCP_TOKEN, original.MCP_TOKEN);
+  assert.ok(!after.DASHBOARD_PASSWORD);
+  const admin = 'synthetic-dashboard-test';
+  setup.save({ ...setup.state().values, platform: 'Docker Desktop', PBX_SSH_HOST: '192.168.1.26',
+    DASHBOARD_PASSWORD: admin }, setup.state().revision);
+  assert.ok(!JSON.stringify(setup.state()).includes(admin));
+  assert.ok(setup.state().guide.some(line => line.includes('compose.desktop-dashboard.yml')));
   assert.equal(after.EXTRA_SETTING, literal);
   assert.equal(fs.readFileSync(prompt, 'utf8'), 'custom');
   assert.throws(() => setup.enable('live', 'ENABLE LIVE VOICE', 'xai-synthetic-invalid'));

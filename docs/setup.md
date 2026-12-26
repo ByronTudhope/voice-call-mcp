@@ -20,13 +20,15 @@ node scripts/setup.ts --web    # local browser instead
 
 Open the private link printed by the web command on the same computer. Anyone with the link
 can change this installation. Keep it private, avoid port forwarding and stop with Ctrl+C
-when finished. If port 8789 is occupied, use `node scripts/setup.ts --web 8791`.
+when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
 
 1. **Check prerequisites.** A port in use can indicate an existing installation. Check the
    owning service before changing the MCP port. The isolated test does not use host ports.
 2. **Configure.** On Linux, enter the PBX's private LAN IPv4 address. For [Docker Desktop](desktop.md),
    prepare the separate Linux PBX and enter its SSH address and generated ARI and media passwords.
    Enter names, voice languages, time zone, owner phone extension and voicemail preference.
+   To enable the [dashboard](dashboard.md), give it a separate password of at least 16 characters.
+   Leave this field empty to keep the existing password or leave the dashboard off on a new install.
    Save to initialise missing secrets. Reopen to resume. Existing passwords are kept unless
    replaced explicitly. Custom prompts, contacts and unrelated settings are preserved.
    The wizard reads SQLite preferences when the corresponding environment setting is absent.
@@ -217,6 +219,10 @@ or newer; use the full path to `node` if Claude Desktop can't find it). It exits
 the token is missing or wrong, or the bridge can't be reached, and stops when the client closes its end. If the bridge
 restarts, check call status before retrying any interrupted request. The package also declares it as the
 `mcp-voice-calls-stdio` bin.
+
+## Updates
+
+Use the [host updater](updates.md) to check release tracks, approve an exact bridge version and schedule checks.
 
 ## Prebuilt image
 

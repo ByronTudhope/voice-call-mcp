@@ -21,7 +21,7 @@ export interface CallContextPayload {
   call_id: string; direction: 'inbound' | 'outbound';
   caller: string | null;   // inbound: number/extension of the caller
   callee: string | null;   // outbound: who is being dialled
-  caller_known: boolean | null; caller_name: string | null; caller_is_owner: boolean | null; // null for outbound calls
+  caller_known: boolean | null; caller_trusted?: boolean | null; caller_name: string | null; caller_is_owner: boolean | null; // null for outbound calls
   objective: string; instructions: string; context_pack: string; started_at: string;
 }
 
@@ -48,6 +48,7 @@ export interface HandoffUnansweredPayload {
   remote_name: string | null;
   objective: string;
   handoff_mode: string;    // warm | cold | monitored
+  callback_task_id?: string;
   reason: string;          // why the handoff failed: no_answer, busy, unavailable, owner_hung_up, ...
   message: { from: string; message: string; callback_number: string | null } | null; // null = no message taken
   summary: string | null;  // the agent's end_call summary, when the call has ended

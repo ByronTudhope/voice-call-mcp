@@ -60,6 +60,6 @@ async function cli() {
   } finally { rl.close(); }
 }
 
-if (process.argv[2] === '--web') startWeb(setup, Number(process.argv[3] ?? 8789), url =>
+if (process.argv[2] === '--web') startWeb(setup, Number(process.argv[3] ?? 8791), url =>
   console.log('Open this private setup link locally. Stop with Ctrl+C.\n' + url));
 else await cli();

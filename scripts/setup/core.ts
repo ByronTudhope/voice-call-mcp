@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { parseConfig, settingKeys, validateConfig } from '../../bridge/src/config.ts';
+import { validateFields } from '../../bridge/src/admin/fields.ts';
 import { readEnv, updateEnv } from '../env-file.ts';
 
 type Values = Record<string, string>;
@@ -18,6 +19,7 @@ export const fields: Field[] = [
   { key: 'ARI_PASSWORD', label: 'PBX ARI password', platform: 'Docker Desktop', secret: true },
   { key: 'MEDIA_WS_PASSWORD', label: 'PBX media password', platform: 'Docker Desktop', secret: true },
   { key: 'MCP_LISTEN_PORT', label: 'Local MCP port' },
+  { key: 'DASHBOARD_PASSWORD', label: 'Dashboard password (optional, 16+ characters)', secret: true },
   { key: 'OWNER_NAME', label: 'Owner name' },
   { key: 'OWNER_TIMEZONE', label: 'Time zone (e.g. Europe/London)' },
   { key: 'HOME_COUNTRY_CODE', label: 'Country calling code (optional)' },
@@ -30,9 +32,15 @@ export const fields: Field[] = [
 
 const run = promisify(execFile);
 const enabled = (v: string) => /^(true|1|yes|on)$/i.test(v);
-const desktop = (env: Values) => !!env.PBX_SSH_HOST;
+const desktop = (env: Values, exists = true) =>
+  !!env.PBX_SSH_HOST || (!exists && (process.platform === 'darwin' || !!process.env.WSL_DISTRO_NAME));
 const privateIp = (v: string) => isIPv4(v) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.)/.test(v);
-const desktopArgs = ['-f', 'docker-compose.yml', '-f', 'compose.desktop.yml'];
+function composeFiles(env: Values) {
+  if (!desktop(env)) return [];
+  const files = ['-f', 'docker-compose.yml', '-f', 'compose.desktop.yml'];
+  if (env.DASHBOARD_PASSWORD) files.push('-f', 'compose.desktop-dashboard.yml');
+  return files;
+}
 
 export async function portFree(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -85,7 +93,7 @@ export class Setup {
   }
 
   private guide(env: Values) {
-    const compose = 'docker compose ' + (desktop(env) ? desktopArgs.join(' ') + ' ' : '');
+    const compose = ['docker', 'compose', ...composeFiles(env)].join(' ') + ' ';
     return [
       desktop(env) ? 'Install Asterisk on private Linux. Match both PBX passwords. Follow docs/desktop.md to pin the SSH host key and install the forwarding key.'
         : 'Run ./scripts/render-config.sh and install the files using docs/asterisk.md. Keep ARI on loopback.',
@@ -93,6 +101,7 @@ export class Setup {
       compose + (env.GROK_MODE === 'live' ? '' : '--profile mock ') + 'up -d --build',
       'Register 1001 on the Linux LAN address with SIP_1001_PASSWORD. Check registration below.',
       'Connect your MCP client using Streamable HTTP, URL http://127.0.0.1:' + env.MCP_LISTEN_PORT + '/mcp and the private MCP_TOKEN as a bearer token. Run get_system_status. See docs/mcp.md.',
+      ...(env.DASHBOARD_PASSWORD ? ['Sign in to the dashboard at ' + (env.DASHBOARD_ORIGIN || 'http://127.0.0.1:' + (env.DASHBOARD_PORT || 8789)) + '.'] : []),
     ];
   }
 
@@ -100,7 +109,7 @@ export class Setup {
     const { exists, env } = this.load();
     const values: Values = {};
     for (const { key, secret } of fields) if (!secret) values[key] = env[key] ?? '';
-    values.platform = desktop(env) || (!exists && (process.platform === 'darwin' || process.env.WSL_DISTRO_NAME)) ? 'Docker Desktop' : 'Linux';
+    values.platform = desktop(env, exists) ? 'Docker Desktop' : 'Linux';
     const revision = exists ? String(fs.statSync(this.file, { bigint: true }).mtimeNs) : 'new';
     return { fields, values, revision, guide: this.guide(env), exists, tested: fs.existsSync(this.marker), live: env.GROK_MODE === 'live',
       dialling: enabled(env.ENABLE_REAL_WORLD_DIALLING), gateway: enabled(env.ANDROID_GW_ENABLED) };
@@ -113,13 +122,14 @@ export class Setup {
     for (const { key, label, choices, platform, secret } of fields) {
       if (platform && input.platform !== platform) continue;
       const value = input[key];
-      if (secret && !value && original[key]) continue;
+      if (secret && !value && (original[key] || key === 'DASHBOARD_PASSWORD')) continue;
       if (typeof value !== 'string' || value.length > 120 || /[\x00-\x1f]/.test(value) ||
           (!value.trim() && key !== 'HOME_COUNTRY_CODE') || (choices && !choices.includes(value))) throw new Error('Check ' + label + '.');
-      if (secret && !/^[A-Za-z0-9_.-]{16,120}$/.test(value)) throw new Error('Use the generated Linux PBX passwords.');
+      if (platform && secret && !/^[A-Za-z0-9_.-]{16,120}$/.test(value)) throw new Error('Use the generated Linux PBX passwords.');
       if (key !== 'platform' && value !== env[key]) changes[key] = value;
     }
     if (input.platform === 'Linux' && env.PBX_SSH_HOST) changes.PBX_SSH_HOST = '';
+    validateFields(changes, { ...env, ...changes });
     validate({ ...env, ...changes });
     if (!exists && fs.existsSync(path.join(this.root, 'data', 'voice.sqlite'))) {
       throw new Error('A database exists without .env. Restore the installation credentials before resuming.');
@@ -136,15 +146,16 @@ export class Setup {
   }
 
   async check() {
-    const { env } = this.load();
+    const { env, exists } = this.load();
     const results = await Promise.all([['docker', 'info'], ['docker', 'compose', 'version'], ['jq', '--version'],
       ['openssl', 'version'], ['perl', '-v'], ['bash', '--version']].map(async ([cmd, ...args]) => {
       const ok = await run(cmd, args, { timeout: 8000 }).then(() => true, () => false);
       return cmd + (args[0] === 'compose' ? ' compose' : '') + (ok ? ' ready' : ' unavailable');
     }));
-    const ports = desktop(env) ? [env.MCP_LISTEN_PORT] : [env.MCP_LISTEN_PORT, env.MEDIA_PORT || '9099', '8091'];
+    const ports = desktop(env, exists) ? [env.MCP_LISTEN_PORT] : [env.MCP_LISTEN_PORT, env.MEDIA_PORT || '9099', '8091'];
+    if (env.DASHBOARD_PASSWORD) ports.push(env.DASHBOARD_PORT || '8789');
     for (const port of ports) results.push(`Port ${port} ${await portFree(Number(port)) ? 'free' : 'busy or unavailable'}`);
-    if (desktop(env)) {
+    if (desktop(env, exists)) {
       for (const name of ['known_hosts', 'id_ed25519']) {
         const file = path.join(this.root, '.pbx-ssh', name);
         results.push(name + (fs.existsSync(file) && (name === 'known_hosts' || !(fs.statSync(file).mode & 0o077)) ? ' ready' : ' missing or insecure'));
@@ -155,7 +166,7 @@ export class Setup {
 
   async diagnose() {
     const { env } = this.load();
-    const args = ['compose', ...(desktop(env) ? desktopArgs : []), 'exec', '-T', 'bridge', 'node',
+    const args = ['compose', ...composeFiles(env), 'exec', '-T', 'bridge', 'node',
       '--input-type=module', '-e', fs.readFileSync(path.join(import.meta.dirname, 'diagnose.mjs'), 'utf8')];
     const { stdout } = await run('docker', args, { cwd: this.root, timeout: 15000 }).catch(() => {
       throw new Error('Cannot authenticate to the running bridge. Check Docker, the local MCP port and MCP_TOKEN.');

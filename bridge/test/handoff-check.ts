@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { testDataDir } from './test-data.ts';
 // Offline check of the handoff state machine: fake ARI (no Asterisk, no calls), local webhook sink.
 // Run: node test/handoff-check.ts
@@ -207,6 +209,22 @@ for (const action of ['leave', 'key', 'warm']) {
   ok(rec.handoff?.state === 'failed' && ari.log.includes(`hangup out-${rec.id}`), 'failed isolation ends caller leg');
   ok(!ari.log.includes(`add ${rec.id} out-${rec.id}`), 'no return to private bridge after mute failure');
   ok(!playbacks(ari).length, 'no tone on a failed handoff'); }
+
+// Taking a maintenance lock during the quiet period prevents a pending owner dial.
+{
+  const { ari, calls, rec } = await setup('warm');
+  const marker = path.join(config.dataDir, '.update-maintenance');
+  await calls.handoff(rec.id, {});
+  fs.writeFileSync(marker, '', { mode: 0o600 });
+  try {
+    await sleep(750);
+    ok(rec.handoff?.state === 'failed' && !ari.log.some(line =>
+      line.includes('-hold') || line.startsWith('originate Local/')), 'maintenance stops pending handoff before hold or dial');
+  } finally {
+    fs.unlinkSync(marker);
+    await calls.shutdown();
+  }
+}
 
 // Handoff policy is enforced by the bridge even if a client uses a stale schema.
 {

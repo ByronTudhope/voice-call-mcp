@@ -1,3 +1,4 @@
+import { readSchedule } from './schedules.ts';
 import { readGateways } from './gateways.ts';
 import { languagePolicy } from './languages.ts';
 import { readGreetings } from './greetings.ts';
@@ -5,7 +6,8 @@ import { readGreetings } from './greetings.ts';
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
 export const settingKeys = new Set([
-  'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
+  'MCP_ANDROID_RATES', 'MCP_LANDLINE_RATES', 'MCP_CARRIER_CURRENCY',
+  'INBOUND_SCHEDULE', 'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
   'BARGE_IN_SEND_CANCEL', 'OWNER_NAME', 'AGENT_NAME', 'OWNER_TIMEZONE', 'AI_CALLER_ID_NAME', 'AI_CALLER_ID_NUM',
   'DISCLOSURE_GREETING', 'DISCLOSURE_TEXT', 'INBOUND_DISCLOSURE_TEXT', 'DEFAULT_CALL_SECONDS',
   'MAX_CALL_SECONDS', 'RING_TIMEOUT_SECONDS', 'INBOUND_ANSWER_DELAY_MS', 'VOICEMAIL_GREETING',
@@ -25,10 +27,23 @@ const TRANSFER_MODES = ['warm', 'cold', 'monitored'] as const;
 export type HandoffMode = 'off' | (typeof TRANSFER_MODES)[number];
 const handoffMode = (v: string | undefined): HandoffMode =>
   TRANSFER_MODES.find(mode => mode === v?.trim().toLowerCase()) ?? 'off';
-const configuredHandoffModes = env.HANDOFF_ALLOWED_MODES?.trim().toLowerCase();
-const requestedHandoffModes = configuredHandoffModes === 'off'
-  ? []
-  : configuredHandoffModes?.split(',').map(mode => mode.trim()).filter(Boolean);
+function requestedHandoffModes(env: NodeJS.ProcessEnv): string[] | undefined {
+  const value = env.HANDOFF_ALLOWED_MODES?.trim().toLowerCase();
+  return value === 'off' ? [] : value?.split(',').map(mode => mode.trim()).filter(Boolean);
+}
+
+export function parseCallbackNumber(value: string): string | undefined {
+  const number = value.trim().replace(/[ ().-]/g, '');
+  return /^\+[1-9]\d{7,14}$/.test(number) ? number : undefined;
+}
+
+function lineCallbackNumber(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  const value = env[key]?.trim();
+  if (!value) return undefined;
+  const number = parseCallbackNumber(value);
+  if (!number) throw new Error(`Invalid ${key}: use an E.164 callback number`);
+  return number;
+}
 
 export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
@@ -66,12 +81,17 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   androidGwEnabled: bool(env.ANDROID_GW_ENABLED),
   realWorldDialling: bool(env.ENABLE_REAL_WORLD_DIALLING),
   gateways: readGateways(env),
+  outboundCallbackNumbers: {
+    android: lineCallbackNumber(env, 'MCP_ANDROID_CALLBACK_NUMBER'),
+    landline: lineCallbackNumber(env, 'MCP_LANDLINE_CALLBACK_NUMBER'),
+  },
   // Home country calling code (digits, e.g. 44). Used to normalise national-format numbers (0...) and for pstn dialling.
   homeCountryCode: str(env.HOME_COUNTRY_CODE, '').replace(/\D/g, ''),
   pstnNationalPrefix: env.PSTN_NATIONAL_PREFIX ?? '0',
   pstnInternationalPrefix: str(env.PSTN_INTERNATIONAL_PREFIX, '00'),
   gwDialFormat: str(env.GW_DIAL_FORMAT, 'e164'),                 // e164 | pstn (landline trunk wants national/00 dialling)
   // Honour the old landline setting on upgrades. One policy covers both gateways.
+  inboundSchedule: readSchedule(env.INBOUND_SCHEDULE),
   inboundScreening: bool(env.INBOUND_SCREENING || env.INBOUND_LANDLINE_SCREENING, true),
   // Both gateways share a fallback extension. Empty means 486 Busy.
   screenedRingExtension: (() => { const s = str(env.SCREENED_RING_EXTENSION, '').trim(); return /^\d{3,7}$/.test(s) ? s : ''; })(),
@@ -113,7 +133,7 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   liveListen: bool(env.LIVE_LISTEN_ENABLED),
   takeoverKey: str(env.LIVE_LISTEN_TAKEOVER_KEY, '*'),
   // Handoff to the owner mid-call (the agent's handoff_to_owner tool / MCP handoff_call). off | warm | cold | monitored.
-  handoffAllowedModes: TRANSFER_MODES.filter(mode => requestedHandoffModes?.includes(mode) ?? true),
+  handoffAllowedModes: TRANSFER_MODES.filter(mode => requestedHandoffModes(env)?.includes(mode) ?? true),
   handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE),   // outbound make_call when no handoff param is given
   handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE),   // inbound calls answered by the agent
   handoffTarget: (() => { const s = str(env.HANDOFF_TARGET, '1006').trim(); return /^\d{3,7}$/.test(s) ? s : '1006'; })(), // from-internal extension
@@ -124,7 +144,13 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   handoffMonitorMaxSec: Math.max(60, int(env.HANDOFF_MONITOR_MAX_SECONDS, 3600)), // monitored: stop monitoring (call continues) after this
 });
 
-export const config = parseConfig(env);
+// Load deployment paths and credentials first. A partial override may depend on a saved preference.
+const bootstrap = Object.fromEntries(Object.entries(env).filter(([key]) => !settingKeys.has(key)));
+export const config = parseConfig(bootstrap);
+
+export function loadedPreference(key: string): string | undefined {
+  return settingKeys.has(key) ? env[key] : undefined;
+}
 
 export function applySettings(saved: Record<string, string>): void {
   const effective = { ...process.env };
@@ -140,7 +166,7 @@ export function applySettings(saved: Record<string, string>): void {
 
 /** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
 export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling
-  && config.gateways.lines.some(line => line.id === config.gateways.fixed && line.enabled);
+  && config.gateways.lines.some(line => line.enabled && (config.gateways.mode === 'auto' || line.id === config.gateways.fixed));
 
 export const transfersEnabled = () => config.handoffAllowedModes.length > 0;
 
@@ -157,7 +183,7 @@ export function outboundHandoffDefault(): HandoffMode {
 
 export function validateConfig(values = env, current = config): void {
   const env = values, config = current;
-  if (requestedHandoffModes?.some(mode => !TRANSFER_MODES.some(valid => valid === mode))) {
+  if (requestedHandoffModes(env)?.some(mode => !TRANSFER_MODES.some(valid => valid === mode))) {
     throw new Error('Invalid HANDOFF_ALLOWED_MODES: use warm, cold, monitored, or off by itself');
   }
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
