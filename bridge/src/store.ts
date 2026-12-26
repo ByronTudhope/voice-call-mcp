@@ -1,10 +1,22 @@
+import { readSchedule } from './schedules.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { applySettings, config, settingKeys } from './config.ts';
 import { importLegacy, ImportError, readSource, type Source } from './migration.ts';
 
-const migrations = [importLegacy];
+const migrations = [
+  importLegacy,
+  (db: DatabaseSync) => db.exec(`
+    CREATE TABLE callback_tasks (
+      id TEXT PRIMARY KEY, number TEXT NOT NULL, purpose TEXT NOT NULL,
+      pack TEXT NOT NULL CHECK(json_valid(pack)), window_ms INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','open','completed','cancelled')),
+      opened_at INTEGER, expires_at INTEGER, claimed_by TEXT UNIQUE
+    ) STRICT;
+    CREATE INDEX callbacks_by_number ON callback_tasks(number, status, expires_at);
+  `),
+];
 let connection: DatabaseSync | undefined;
 
 function atomic<T>(db: DatabaseSync, work: (db: DatabaseSync) => T): T {
@@ -70,6 +82,7 @@ export function closeStore(): void {
 
 export function saveSetting(key: string, value: string | null): void {
   if (!settingKeys.has(key)) throw new Error('Unsupported stored setting');
+  if (key === 'INBOUND_SCHEDULE' && value !== null) readSchedule(value);
   if (value === null) database().prepare('DELETE FROM settings WHERE key = ?').run(key);
   else database().prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(key, value);
 }

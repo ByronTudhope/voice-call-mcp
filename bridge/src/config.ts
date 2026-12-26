@@ -1,3 +1,4 @@
+import { readSchedule } from './schedules.ts';
 import { readGateways } from './gateways.ts';
 import { languagePolicy } from './languages.ts';
 import { readGreetings } from './greetings.ts';
@@ -5,7 +6,8 @@ import { readGreetings } from './greetings.ts';
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
 export const settingKeys = new Set([
-  'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
+  'MCP_ANDROID_RATES', 'MCP_LANDLINE_RATES', 'MCP_CARRIER_CURRENCY',
+  'INBOUND_SCHEDULE', 'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
   'BARGE_IN_SEND_CANCEL', 'OWNER_NAME', 'AGENT_NAME', 'OWNER_TIMEZONE', 'AI_CALLER_ID_NAME', 'AI_CALLER_ID_NUM',
   'DISCLOSURE_GREETING', 'DISCLOSURE_TEXT', 'INBOUND_DISCLOSURE_TEXT', 'DEFAULT_CALL_SECONDS',
   'MAX_CALL_SECONDS', 'RING_TIMEOUT_SECONDS', 'INBOUND_ANSWER_DELAY_MS', 'VOICEMAIL_GREETING',
@@ -89,6 +91,7 @@ const parseConfig = (env: NodeJS.ProcessEnv) => ({
   pstnInternationalPrefix: str(env.PSTN_INTERNATIONAL_PREFIX, '00'),
   gwDialFormat: str(env.GW_DIAL_FORMAT, 'e164'),                 // e164 | pstn (landline trunk wants national/00 dialling)
   // Honour the old landline setting on upgrades. One policy covers both gateways.
+  inboundSchedule: readSchedule(env.INBOUND_SCHEDULE),
   inboundScreening: bool(env.INBOUND_SCREENING || env.INBOUND_LANDLINE_SCREENING, true),
   // Both gateways share a fallback extension. Empty means 486 Busy.
   screenedRingExtension: (() => { const s = str(env.SCREENED_RING_EXTENSION, '').trim(); return /^\d{3,7}$/.test(s) ? s : ''; })(),
@@ -157,7 +160,7 @@ export function applySettings(saved: Record<string, string>): void {
 
 /** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
 export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling
-  && config.gateways.lines.some(line => line.id === config.gateways.fixed && line.enabled);
+  && config.gateways.lines.some(line => line.enabled && (config.gateways.mode === 'auto' || line.id === config.gateways.fixed));
 
 export const transfersEnabled = () => config.handoffAllowedModes.length > 0;
 

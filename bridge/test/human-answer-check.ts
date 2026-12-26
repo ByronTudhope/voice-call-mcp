@@ -58,9 +58,9 @@ async function setup(mode: 'warm' | 'cold' | undefined, callback = false) {
   const manager = new CallManager(ari as unknown as Ari);
   const rec = await manager.makeCall({
     destination: '1001', objective: 'Synthetic service request', confirm: true, handoffOnHuman: mode,
+    callback: callback ? { purpose: 'service request', permitted_actions: ['confirm'], constraints: 'No charges' } : undefined,
     ...(callback && { outboundVoicemail: { name: 'Synthetic', reason: 'Please call back', callbackNumber: '+447700900004' } }),
   });
-  if (callback) rec.callbackTaskId = 'synthetic-task';
   ari.emit('event', { type: 'StasisStart', args: ['outbound', rec.id], channel: { id: `out-${rec.id}` } });
   await tick();
   const audio: Buffer[] = [];
@@ -179,7 +179,7 @@ try {
       await f.manager.shutdown();
       const missed = notices.filter(event => event.type === 'handoff_unanswered');
       assert.equal(missed.length, 1);
-      assert.equal(missed[0].callback_task_id, 'synthetic-task');
+      assert.equal(missed[0].callback_task_id, f.rec.id);
       assert.equal(missed[0].message.message, 'Will call back later');
       assert.equal(f.rec.outcome, 'handoff_unanswered');
       assert.equal(f.ari.originated.length, 2);

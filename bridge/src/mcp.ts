@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled } from './config.ts';
 import type { CallManager } from './calls.ts';
+import { callbackSchema, listCallbacks } from './callbacks.ts';
 import { readOperatorRules } from './operator.ts';
 import type { Ari } from './ari.ts';
 
@@ -36,6 +37,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       callee_is_owner: z.boolean().optional().describe('true ONLY when the person being called is the owner themselves. Default false: the voice agent then shares no personal information about the owner beyond what the objective explicitly requires.'),
       contact: z.string().optional().describe('APPROVED contact details the voice agent may give when explicitly asked, e.g. "Phone: +1...; Email: ...; Surname: ...". She gives one item at a time, only on request, with no ask_operator round trip. Needed for bookings. Include only what you are happy to share with this callee.'),
       context_pack: z.string().optional().describe('PRIVATE reference for THIS call, loaded into the voice session from the start. Include ONLY what the objective needs (minimum necessary: e.g. just the one fact or time slot, not a full calendar or message). The agent is told never to recite it, but anything you put here can leak, so keep it minimal. Up to ~200k chars.'),
+      callback: callbackSchema.optional().describe('Only with explicit authorisation, allow this exact number to call back about the task. Supply minimum permitted context and a distinctive phrase to check before resuming.'),
       maximum_duration: z.number().int().optional().describe(`Seconds, default ${config.defaultCallSeconds}, max ${config.maxCallSeconds}`),
       outbound_voicemail: z.object({
         name: z.string().trim().min(1).max(64),
@@ -51,11 +53,26 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
     },
   }, wrap(async (a: any) => {
     const voicemail = a.outbound_voicemail;
-    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm,
+    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, callback: a.callback, confirm: a.confirm,
       outboundVoicemail: voicemail && { name: voicemail.name, reason: voicemail.reason, callbackNumber: voicemail.callback_number },
       handoffOnHuman: a.handoff_on_human,
     });
-    return { call_id: r.id, status: r.status, gateway: r.gateway, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+    return { call_id: r.id, callback_task_id: r.callbackTaskId, status: r.status, gateway: r.gateway, gateway_reason: r.gatewayReason, carrier_rate: r.carrierRate && { currency: r.carrierRate.currency, prefix: r.carrierRate.prefix, per_minute: r.carrierRate.perMinute }, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+  }));
+
+  s.registerTool('list_callbacks', {
+    title: 'List return-call tasks',
+    description: 'Task IDs, numbers, states and return-call deadlines. Times are Unix milliseconds. Excludes private task details.',
+    inputSchema: {},
+  }, wrap(() => ({ callbacks: listCallbacks() })));
+
+  s.registerTool('close_callback', {
+    title: 'Close a return-call task',
+    description: 'With owner approval, mark a task completed or cancelled. This stops any active AI call using the task.',
+    inputSchema: { task_id: z.string(), status: z.enum(['completed', 'cancelled']) },
+  }, wrap((a: any) => {
+    calls.closeCallback(a.task_id, a.status);
+    return { task_id: a.task_id, status: a.status };
   }));
 
   s.registerTool('get_call_status', {
@@ -65,7 +82,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
   }, wrap((a: any) => {
     const r = calls.get(a.call_id);
     if (!r) throw new Error(`Unknown call ${a.call_id}`);
-    return { call_id: r.id, status: r.status, gateway: r.gateway, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff: r.handoff, handoff_on_human: r.humanHandoffMode, outbound_voicemail: r.outboundVoicemail, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
+    return { call_id: r.id, status: r.status, gateway: r.gateway, gateway_reason: r.gatewayReason, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, handoff: r.handoff, outbound_voicemail: r.outboundVoicemail, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
   }));
 
   s.registerTool('get_call_transcript', {
@@ -133,7 +150,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_call_result', {
     title: 'Get call result',
-    description: 'Outcome, summary, transcript, caller details for voicemail, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
+    description: 'Outcome, summary, transcript, caller details for voicemail, duration, separate AI and carrier cost estimates and follow-up actions.',
     inputSchema: { call_id: z.string() },
   }, wrap((a: any) => calls.result(a.call_id)));
 

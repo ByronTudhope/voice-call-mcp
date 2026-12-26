@@ -11,6 +11,16 @@ minor versions may include breaking changes.
 - Opt in to leaving an approved outbound voicemail with a reachable return number and a callback task.
   The bridge waits for a recording cue and reports playback separately from mailbox delivery.
 
+- [Inbound schedules](docs/configuration.md#inbound-schedules) can send calls to a phone, the agent or
+  voicemail by line and local time. Install the updated dialplan before enabling phone routes.
+- [Return-call tasks](docs/mcp.md#return-call-tasks) can temporarily admit a dialled number through screening.
+  They expire 72 hours after the outgoing call by default. The agent must confirm the purpose before resuming.
+- A private [phone book](docs/configuration.md#phone-book) supports personal greetings, shared business lines
+  and separate notes for each number. Voice agent suggestions require owner approval. Screening still uses the trusted list.
+- [Automatic routing](docs/configuration.md#automatic-gateway-selection) can choose the lowest permitted
+  rate on an available MCP gateway. Fixed routing remains the default.
+- [Carrier rates](docs/configuration.md#carrier-rates) estimate Android and landline charges separately
+  from AI costs. Each outbound MCP gateway call keeps the price in effect when dialled.
 - [Set separate country rules](docs/configuration.md#mcp-gateway-policy) for outgoing MCP calls on Android
   and landline gateways. Existing fixed routes and direct owner dialling stay unchanged.
 - The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator

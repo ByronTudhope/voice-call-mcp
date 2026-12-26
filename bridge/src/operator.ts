@@ -21,7 +21,7 @@ export interface CallContextPayload {
   call_id: string; direction: 'inbound' | 'outbound';
   caller: string | null;   // inbound: number/extension of the caller
   callee: string | null;   // outbound: who is being dialled
-  caller_known: boolean | null; caller_name: string | null; caller_is_owner: boolean | null; // null for outbound calls
+  caller_known: boolean | null; caller_trusted?: boolean | null; caller_name: string | null; caller_is_owner: boolean | null; // null for outbound calls
   objective: string; instructions: string; context_pack: string; started_at: string;
 }
 
