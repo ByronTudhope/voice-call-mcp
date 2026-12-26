@@ -3,7 +3,6 @@ import { EventEmitter, once } from 'node:events';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
-import { request } from 'node:http';
 import type { Ari } from '../src/ari.ts';
 import { testDataDir } from './test-data.ts';
 
@@ -16,11 +15,12 @@ const origin = 'http://127.0.0.1:' + address.port;
 const password = 'synthetic-admin-password';
 Object.assign(process.env, {
   DATA_DIR: testDataDir(), DASHBOARD_PORT: String(address.port), DASHBOARD_PASSWORD: password,
-  MCP_TOKEN: 'synthetic-mcp-token-for-local-test', DASHBOARD_ORIGIN: '', DASHBOARD_TAILSCALE_USER: '', CALL_WEBHOOK_URL: '',
+  MCP_TOKEN: 'synthetic-mcp-token-for-local-test', DASHBOARD_ORIGIN: '', CALL_WEBHOOK_URL: '',
   GROK_MODE: 'mock', TRUSTED_CALLERS_FILE: '/nonexistent',
 });
 
 const { startDashboard } = await import('../src/admin/server.ts');
+const { dashboardAccess } = await import('../src/admin/fields.ts');
 const { CallManager } = await import('../src/calls.ts');
 const mock = Object.assign(new EventEmitter(), {
   connected: true,
@@ -32,38 +32,22 @@ const mock = Object.assign(new EventEmitter(), {
 });
 const ari = mock as unknown as Ari;
 const manager = new CallManager(ari);
-const owner = 'owner@example.com';
-const host = 'calls.example.ts.net';
-const serve = { DASHBOARD_TAILSCALE_USER: owner, DASHBOARD_ORIGIN: 'https://' + host, DASHBOARD_PORT: String(address.port) };
-assert.throws(() => startDashboard(manager, ari, { ...serve, DASHBOARD_DESKTOP: 'true' }));
-assert.throws(() => startDashboard(manager, ari, { ...serve, DASHBOARD_ORIGIN: '' }));
-assert.throws(() => startDashboard(manager, ari, { ...serve, DASHBOARD_PASSWORD: password }));
-const privateServer = startDashboard(manager, ari, serve)!;
-await once(privateServer, 'listening');
-function viaServe(login: string, source = serve.DASHBOARD_ORIGIN) {
-  return new Promise<number | undefined>((resolve, reject) => {
-    const req = request(origin + '/api', { method: 'POST', headers: {
-      host, origin: source, 'content-type': 'application/json', ...(login && { 'Tailscale-User-Login': login }),
-    } }, response => {
-      response.resume();
-      resolve(response.statusCode);
-    });
-    req.on('error', reject);
-    req.end('{"action":"status"}');
-  });
-}
-try {
-  assert.equal(await viaServe(''), 403);
-  assert.equal(await viaServe('guest@example.com'), 403);
-  assert.equal(await viaServe(owner, 'https://other.example'), 403);
-  assert.equal(await viaServe(owner), 200);
-} finally { await new Promise<void>(resolve => privateServer.close(() => resolve())); }
 let now = Date.now();
 assert.equal(startDashboard(manager, ari, {}), undefined);
+const lan = { DASHBOARD_LAN_ENABLED: 'true', HOST_LAN_IP: '192.168.1.8', UPDATE_TRACK: 'beta' };
+assert.deepEqual(dashboardAccess(lan), { host: lan.HOST_LAN_IP, password: 'admin' });
+assert.equal(dashboardAccess({ ...lan, DASHBOARD_PASSWORD: password }).password, password);
+assert.throws(() => dashboardAccess({ ...lan, HOST_LAN_IP: '0.0.0.0' }));
+assert.equal(startDashboard(manager, ari, { ...lan, UPDATE_TRACK: 'stable' }), undefined);
+assert.equal(startDashboard(manager, ari, { ...lan, DASHBOARD_ORIGIN: 'https://private.example' }), undefined);
+const dev = startDashboard(manager, ari, { UPDATE_TRACK: 'development', DASHBOARD_PORT: String(address.port) })!;
+await once(dev, 'listening');
+let cookie = '';
+assert.equal((await post('login', { password: 'admin' })).status, 200);
+await new Promise<void>(resolve => dev.close(() => resolve()));
 assert.throws(() => startDashboard(manager, ari, { DASHBOARD_PASSWORD: password, MCP_TOKEN: password }));
 const server = startDashboard(manager, ari, process.env, () => now)!;
 await once(server, 'listening');
-let cookie = '';
 async function post(action: string, params = {}, source = origin) {
   return fetch(origin + '/api', { method: 'POST', headers: { cookie, origin: source, 'content-type': 'application/json' },
     body: JSON.stringify({ action, ...params }) });

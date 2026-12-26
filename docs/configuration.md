@@ -1,9 +1,10 @@
 # Configuration
 
-The optional [dashboard](dashboard.md) listens on `DASHBOARD_PORT` (default `8789`). Use a separate
-`DASHBOARD_PASSWORD` of at least 16 characters or a single [Tailscale login](dashboard.md#tailscale-serve)
-with `DASHBOARD_TAILSCALE_USER`. Set `DASHBOARD_ORIGIN` for a private HTTPS proxy.
-[Pending settings](dashboard-settings.md) explain which changes need a restart or PBX reload.
+The [dashboard](dashboard.md) uses `DASHBOARD_PORT` (default `8789`). Linux development and beta
+installs default to `admin` on loopback. Set `DASHBOARD_LAN_ENABLED=true` to use `HOST_LAN_IP` on
+a trusted LAN. Set `DASHBOARD_PASSWORD` (16+ characters) to override the default or enable stable,
+Docker Desktop or a private HTTPS `DASHBOARD_ORIGIN`. [Pending settings](dashboard-settings.md)
+explain which changes need a restart or PBX reload.
 
 Create `.env` with `./scripts/init-env.sh`. The first bridge start imports the preferences in
 [`settingKeys`](../bridge/src/config.ts), including voice, names, greetings, timeouts and costs.

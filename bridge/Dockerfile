@@ -11,7 +11,8 @@ WORKDIR /app
 ENV NODE_ENV=production NODE_NO_WARNINGS=1
 COPY --from=deps /app ./
 COPY src ./src
+RUN chmod -R a+rX src package*.json
 USER node
-RUN node --version
+RUN node --check src/main.ts
 EXPOSE 8790 9099 8091
 CMD ["node", "src/main.ts"]

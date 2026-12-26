@@ -21,7 +21,7 @@ function field(f) {
       placeholder="${secret ? (f.configured ? 'Saved · leave blank to keep' : 'Not set') : 'Default'}" autocomplete="${secret ? 'new-password' : 'off'}">`;
   return html`<div class="setting ${json ? 'wide' : ''}"><label><span>${title(label)} ${f.pending ? pill('pending') : ''}</span>${control}</label>
     <small>${key} · ${f.pbx ? 'PBX reload' : human(f.source)}</small>
-    ${secret && f.configured && /^(DASHBOARD_PASSWORD|CALL_WEBHOOK_URL|XAI_API_KEY|CALL_WEBHOOK_SECRET|SIPERB_PASSWORD)$/.test(key) ?
+    ${secret && f.configured && /^(CALL_WEBHOOK_URL|XAI_API_KEY|CALL_WEBHOOK_SECRET|SIPERB_PASSWORD)$/.test(key) ?
       check('Clear saved value','clear_' + key,false) : ''}</div>`;
 }
 
