@@ -13,7 +13,8 @@ await new Promise<void>((r) => sink.listen(0, '127.0.0.1', () => r()));
 const SECRET = 'call-ended-test-secret';
 process.env.CALL_WEBHOOK_URL = `http://127.0.0.1:${(sink.address() as any).port}/hook`;
 process.env.CALL_WEBHOOK_SECRET = SECRET;
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'call-ended-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'call-ended-'));
+process.env.DATA_DIR = dataDir;
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 const { config } = await import('../src/config.ts');
@@ -25,6 +26,8 @@ class FakeAri extends EventEmitter {
   async req(m: string, p: string) { this.log.push(`${m} ${p}`); return {}; }
   originate(p: any) { this.log.push(`originate ${p.endpoint}`); return Promise.resolve({}); }
   hangup(id: string) { this.log.push(`hangup ${id}`); return Promise.resolve(); }
+  answer(id: string) { this.log.push(`answer ${id}`); return Promise.resolve(); }
+  continueInDialplan(id: string, context: string, extension: string) { this.log.push(`${context} ${extension}`); return Promise.resolve(); }
   createBridge(name: string) { return Promise.resolve({ id: name }); }
   addToBridge() { return Promise.resolve(); }
   removeFromBridge() { return Promise.resolve(); }
@@ -88,6 +91,48 @@ const hangup = async (ari: FakeAri, id: string) => { ari.emit('event', { type: '
   const { rec } = calls.recordScreenedCall('+447700900001'); await sleep(300);
   ok(hooks.some((h) => h.json.type === 'missed_call_screened' && h.json.call_id === rec.id) && ended(rec.id).length === 0, 'screened call: missed_call_screened only'); }
 
+// 5) Ring the owner first. Only a missed call comes back to take a message.
+{
+  const { GrokSession } = await import('../src/grok.ts');
+  const ari = new FakeAri(), calls = new CallManager(ari as any);
+  ok(config.voicemailMode === 'off' && config.voicemailMaxSeconds === 45, 'voicemail is opt-in with 45 seconds for the message');
+  Object.assign(config, { voicemailMode: 'unavailable', voicemailRingSeconds: 12, voicemailGreeting: 'Leave a message.',
+    voicemailMaxSeconds: 1, disclosureGreeting: false, callEndedWebhook: false });
+  const channel = { id: 'incoming', caller: { number: '1001' }, dialplan: { context: 'from-internal' } };
+  const inbound = { type: 'StasisStart', args: ['inbound', '1001', 'internal'], channel };
+  ari.emit('event', inbound);
+  ok(ari.log[0] === `voicemail-ring ${config.handoffTarget}*12*internal` && calls.calls.size === 0, 'ring before answering or starting a session');
+  channel.dialplan.context = 'voicemail-ring';
+  ari.emit('event', inbound);
+  await sleep(10);
+  const rt = [...calls.calls.values()][0], sent: any[] = [];
+  const media = Object.assign(new EventEmitter(), { callId: rt.rec.id, command() {}, sendAudio() {}, close() {} });
+  calls.attachMedia(media as any);
+  const connect = GrokSession.prototype.connect;
+  try {
+    GrokSession.prototype.connect = async function () { this.send = ev => { sent.push(ev); }; };
+    await (calls as any).startGrok(rt);
+  } finally { GrokSession.prototype.connect = connect; }
+  const event = (type: string, data = {}) => rt.grok!.emit('event', { type, ...data });
+  ok(sent[0].session.tools.length === 0 && sent[1].item.content[0].text === config.voicemailGreeting, 'scripted greeting without voice tools');
+  event('response.output_audio.delta', { delta: '/w==' });
+  event('response.output_audio.done');
+  ok(!rt.voicemailListening, 'generating the greeting does not start the message clock');
+  media.emit('control', { event: 'MEDIA_BUFFERING_COMPLETED' });
+  event('response.function_call_arguments.done', { name: 'ask_operator', arguments: '{}' });
+  event('conversation.item.input_audio_transcription.completed', { transcript: 'Please call me.' });
+  await sleep(1050);
+  ok(!!rt.voicemailListening && rt.rec.endReason === 'voicemail_limit' && ari.log.includes('hangup incoming') && !calls.questions.size,
+    'playback starts the message clock and caller speech cannot invoke tools');
+  ari.emit('event', { type: 'StasisEnd', channel });
+  await sleep(300);
+  const result = calls.result(rt.rec.id), notices = hooks.filter(h => h.json.call_id === rt.rec.id);
+  ok(result.remote_party === '1001' && result.outcome === 'voicemail' && result.transcript.some(e => e.role === 'caller' && e.text === 'Please call me.'),
+    'MCP result contains caller and voicemail');
+  ok(notices.length === 1 && notices[0].json.type === 'voicemail' && !notices[0].json.transcript, 'one webhook without transcript unless explicitly enabled');
+}
+
+fs.rmSync(dataDir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 sink.close(); sink.closeAllConnections?.();
 process.exit(fail ? 1 : 0);

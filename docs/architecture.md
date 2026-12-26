@@ -81,6 +81,11 @@ sequenceDiagram
 3. For accepted calls the bridge creates the record and fires the call-start webhook at ring time.
 4. The bridge rings for `INBOUND_ANSWER_DELAY_MS`, answers, and starts the voice session.
 
+[Voicemail](configuration.md#voicemail) replaces steps 3 and 4. In `unavailable` mode the private
+`[voicemail-ring]` context tries the owner extension first. Only a missed call returns to Stasis.
+The message timer starts when Asterisk finishes the greeting. With webhooks enabled, the operator receives a notification
+after transcription.
+
 ## Real-world dialling
 
 Two paths, both off by default:

@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
+  message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.
+
 ## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
 
 [Beta release notes](docs/release-notes.md)

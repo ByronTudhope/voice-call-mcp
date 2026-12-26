@@ -17,6 +17,8 @@ What it does:
 - **Ask the operator**: the voice agent asks your agent for a fact or decision and relays the answer.
 - **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored), with hold music if configured.
 - **Say exactly this**: the `say` tool makes the voice agent speak your exact words mid-call, optionally interrupting her.
+- **[Voicemail](docs/configuration.md#voicemail)** can take every incoming call that passes screening or just the ones you miss.
+  Choose a greeting and a time limit. Your Call Operator can retrieve the caller details and transcript over MCP.
 - **Phone menus** (DTMF), **transcripts** and **cost estimates** per call, plus an optional `call_ended` webhook with the outcome and transcript.
 - **Mock mode**: a local stand-in for Grok Voice, so you can test without an API key.
 
@@ -102,7 +104,7 @@ entirely over USB with adb and scrcpy. Setup, battery settings and USB control:
 The voice agent talks to strangers, so it gets as little as possible:
 
 - **Minimise context.** Only send the facts needed for this call in `instructions` and `context_pack`.
-  Global instructions go to every session. Inbound defaults apply to every answered inbound call.
+  Global instructions and inbound defaults apply to agent conversations. Voicemail uses its own greeting.
   Live sessions send audio and the rendered prompt to xAI.
 - **Contact details on request.** The `contact` field holds details the agent may give, one item at a time, only when
   the other party asks.
@@ -126,8 +128,9 @@ The voice agent talks to strangers, so it gets as little as possible:
 3. Create a Call Operator bot with [prompts/call-operator.md](prompts/call-operator.md) (replace the placeholders).
 4. To wake the operator, [connect a Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client).
    Set `CALL_WEBHOOK_URL` and `CALL_WEBHOOK_AUTH=bearer`, then enter the routine key with
-   `./scripts/set-webhook-secret.sh`. The bridge posts call starts in both directions, missed screened calls
-   and unanswered handoffs. Enable `CALL_ENDED_WEBHOOK` to send outcomes and transcripts for finished agent calls.
+   `./scripts/set-webhook-secret.sh`. The bridge posts call starts in both directions, missed screened calls,
+   unanswered handoffs and [voicemail notices](docs/mcp.md#voicemail). Enable `CALL_ENDED_WEBHOOK` to send
+   outcomes and transcripts for finished calls.
 
 Other clients (Cursor, Claude Code, VS Code, anything that speaks Streamable HTTP): copy a template from
 [`resources/`](resources/README.md). Claude Desktop and other stdio-only clients use the bundled

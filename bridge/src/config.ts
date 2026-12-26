@@ -64,6 +64,10 @@ export const config = {
   ringTimeout: int(env.RING_TIMEOUT_SECONDS, 30),
   // Inbound calls ring this long (ARI ringing indication) before the bridge answers. 0 = answer immediately.
   inboundAnswerDelayMs: Math.max(0, int(env.INBOUND_ANSWER_DELAY_MS, 5000)),
+  voicemailMode: str(env.VOICEMAIL_MODE, 'off').trim().toLowerCase(),
+  voicemailGreeting: str(env.VOICEMAIL_GREETING, 'Please leave your name, number and a message.').trim(),
+  voicemailRingSeconds: int(env.VOICEMAIL_RING_SECONDS, 20),
+  voicemailMaxSeconds: int(env.VOICEMAIL_MAX_SECONDS, 45),
   maxConcurrent: int(env.MAX_CONCURRENT_CALLS, 2),
   costPerMinute: num(env.COST_PER_MINUTE_USD, 0.08),
   costPerTextItem: num(env.COST_PER_TEXT_ITEM_USD, 0.004),
@@ -102,6 +106,10 @@ export function validateConfig(): void {
   }
   if (env.GROK_MODE && !/^(mock|live)$/i.test(env.GROK_MODE)) throw new Error('Invalid GROK_MODE');
   if (!['e164', 'pstn'].includes(config.gwDialFormat)) throw new Error('Invalid GW_DIAL_FORMAT');
+  if (!['off', 'always', 'unavailable'].includes(config.voicemailMode)) throw new Error('Invalid VOICEMAIL_MODE');
+  if (!config.voicemailGreeting || config.voicemailGreeting.length > 1000) throw new Error('Invalid VOICEMAIL_GREETING');
+  if (config.voicemailMode === 'unavailable' && (!/^\d{3,7}$/.test(str(env.HANDOFF_TARGET, '1006').trim()) ||
+      ['1002', '600'].includes(config.handoffTarget))) throw new Error('Voicemail requires a phone extension for HANDOFF_TARGET');
   try { new Intl.DateTimeFormat('en', { timeZone: config.timezone }); }
   catch { throw new Error('Invalid OWNER_TIMEZONE'); }
   if (!/^\d{0,5}$/.test(config.pstnNationalPrefix) || !/^\d{1,5}$/.test(config.pstnInternationalPrefix)) {
@@ -109,11 +117,12 @@ export function validateConfig(): void {
   }
   for (const key of ['DEFAULT_CALL_SECONDS', 'MAX_CALL_SECONDS', 'RING_TIMEOUT_SECONDS',
     'HANDOFF_RING_SECONDS', 'HANDOFF_BRIEF_MAX_SECONDS', 'HANDOFF_MONITOR_MAX_SECONDS',
+    'VOICEMAIL_MAX_SECONDS', 'VOICEMAIL_RING_SECONDS',
     'WAIT_DEFAULT_SECONDS', 'WAIT_MAX_SECONDS', 'OPERATOR_QUESTION_TIMEOUT_SECONDS',
     'CALL_WEBHOOK_TIMEOUT_MS', 'MAX_CONCURRENT_CALLS', 'INBOUND_ANSWER_DELAY_MS']) {
     if (!env[key]) continue;
     const value = Number(env[key]);
-    const min = key === 'INBOUND_ANSWER_DELAY_MS' ? 0 : 1;
+    const min = key === 'INBOUND_ANSWER_DELAY_MS' || (key === 'VOICEMAIL_RING_SECONDS' && config.voicemailMode !== 'unavailable') ? 0 : 1;
     const max = key.endsWith('_MS') ? 2147483647 : 2147483;
     if (!Number.isInteger(value) || value < min || value > max) throw new Error('Invalid ' + key);
   }

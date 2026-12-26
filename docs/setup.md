@@ -131,8 +131,8 @@ The bridge uses a webhook to wake the operator. The operator uses MCP to read th
    run `./scripts/set-webhook-secret.sh` and enter the routine key alone at the hidden prompt. The helper stores
    it as `CALL_WEBHOOK_SECRET` and restarts the bridge. Keep this key separate from `MCP_TOKEN`.
 4. To handle incoming calls, have the routine look for [call starts](mcp.md#call-start) with `direction` equal
-   to `inbound` and no `type` field. The bridge sends these before it answers. Screened landline calls skip this
-   event. Handle outbound starts, `missed_call_screened`, `handoff_unanswered` and optional `call_ended`
+   to `inbound` and no `type` field. The bridge sends these before it answers. Screened landline calls and voicemail skip this
+   event. Handle outbound starts, `missed_call_screened`, `handoff_unanswered`, [voicemail](mcp.md#voicemail) and optional `call_ended`
    separately. The same URL receives all enabled events.
 5. Use the event's `call_id` for `get_call_context` and `wait_for_call_event`. Loop until the call ends, passing
    each `next_seq` as the next `since_seq`. On an `ask_operator` question, call `answer_question` with the

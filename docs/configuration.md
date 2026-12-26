@@ -49,7 +49,7 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 | `AGENT_NAME` | `Ava` | The voice agent's name |
 | `OWNER_TIMEZONE` | `UTC` | IANA zone for times in prompts and webhooks |
 | `HOME_COUNTRY_CODE` | (empty) | Digits only. Normalises national numbers (`0...`) for caller matching and PSTN dialling |
-| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules, re-read at the start of every call |
+| `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules, re-read at the start of every agent conversation |
 | `OPERATOR_RULES_FILE` | `/data/prompts/operator-rules.md` | Sent with every operator question |
 | `TRUSTED_CALLERS_FILE` | `/prompts/trusted-callers.json` | Re-read on every inbound call |
 
@@ -69,6 +69,26 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 | `DISCLOSURE_TEXT`, `INBOUND_DISCLOSURE_TEXT` | generic AI notice | |
 | `COST_PER_MINUTE_USD` / `COST_PER_TEXT_ITEM_USD` | `0.08` / `0.004` | For the per-call cost estimate |
 
+### Voicemail
+
+Screening runs first. Voicemail takes messages only on incoming calls that would otherwise reach the agent.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `VOICEMAIL_MODE` | `off` | `off` keeps the usual conversation. `always` rings then plays your greeting. `unavailable` tries your phone first |
+| `VOICEMAIL_RING_SECONDS` | `20` | Replaces `INBOUND_ANSWER_DELAY_MS`. Set to `0` for immediate pickup in `always` mode |
+| `VOICEMAIL_GREETING` | Please leave your name, number and a message. | Spoken verbatim after the optional inbound disclosure. Up to 1,000 characters |
+| `VOICEMAIL_MAX_SECONDS` | `45` | Message time after the greeting finishes, capped by `MAX_CALL_SECONDS` |
+
+For `unavailable`, set `HANDOFF_TARGET` to a phone extension. On upgrades, run `./scripts/render-config.sh`
+and [install and reload the updated dialplan](asterisk.md) before enabling this mode. Asterisk rings the
+phone for up to the configured time. If you pick up, you talk directly to the caller. Busy, unreachable
+and unanswered calls go to voicemail. A caller who hangs up while ringing leaves no message.
+
+Live mode uses Grok Voice to read the greeting and transcribe the caller. Voicemail has no conversational
+tools or access to your standing instructions. The host saves caller details and a transcript without
+an audio file. See [Call Operator delivery](mcp.md#voicemail).
+
 ### MCP
 
 | Variable | Default | Notes |
@@ -85,7 +105,7 @@ hex passwords for shared Asterisk credentials. Boolean switches accept true/fals
 
 | Variable | Default | Notes |
 |---|---|---|
-| `CALL_WEBHOOK_URL` | (off) | POST target for call-start, `missed_call_screened`, `handoff_unanswered` and (if enabled) `call_ended` |
+| `CALL_WEBHOOK_URL` | (off) | POST target for call-start, `missed_call_screened`, `handoff_unanswered`, `voicemail` and (if enabled) `call_ended` |
 | `CALL_ENDED_WEBHOOK` | `false` | Also send `call_ended` (outcome, duration, full transcript) when a call finishes |
 | `CALL_WEBHOOK_SECRET` | | Signs or authorises each POST |
 | `CALL_WEBHOOK_AUTH` | `hmac` | `hmac`: `X-Hub-Signature-256: sha256=<hex>`. `bearer`: `Authorization: Bearer <secret>` |
