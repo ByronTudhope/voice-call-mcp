@@ -14,6 +14,9 @@ The optional [dashboard overlay](dashboard.md) publishes a second loopback port 
 | Bridge → mock | `ws://127.0.0.1:8091/v1/realtime` inside Docker |
 | Test phone → Asterisk | SIP and RTP directly to the Linux LAN address, as in [networking](networking.md) |
 
+The [setup wizard](setup.md#guided-setup) can collect the desktop settings and run an isolated
+test call. Complete the SSH key and Linux Asterisk steps below before connecting your own PBX.
+
 ## Prepare both machines
 
 1. **Linux** — Follow [setup steps 1–4](setup.md) on the PBX, using its private IP for `HOST_LAN_IP`.

@@ -23,7 +23,8 @@ trap cleanup EXIT
 # Only seed a disposable installation from shipped templates. Never load a local .env.
 cd "$work"
 unset ENV_FILE OUT_DIR COMPOSE_FILE COMPOSE_ENV_FILES
-mkdir scripts prompts asterisk
+mkdir scripts prompts asterisk test
+cp "$root"/bridge/test/{sip-ua,e2e,inbound-hangup,inbound-delay}.ts test/
 cp "$root"/scripts/{init-env,render-config}.sh scripts/
 cp "$root"/prompts/{base,operator-rules}.md prompts/
 cp -R "$root/asterisk/templates" asterisk/
@@ -40,7 +41,7 @@ perl -pi -e 's/^icesupport=.*/icesupport=no/; s/^stunaddr=.*//' asterisk/etc/rtp
 docker compose -f docker-compose.yml --env-file .env --profile mock config --format json |
   jq -r '.services.bridge.environment | to_entries[] | "\(.key)=\(.value)"' > bridge.env
 
-# All four containers share one loopback interface with no route to the internet.
+# All containers share one loopback interface with no route to the internet.
 pbx=$(docker create --network none --entrypoint /bin/sh andrius/asterisk:22.12.0_debian-trixie -ec '
   mkdir -p /var/lib/asterisk/db
   chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk/db
@@ -48,9 +49,14 @@ pbx=$(docker create --network none --entrypoint /bin/sh andrius/asterisk:22.12.0
 docker cp asterisk/etc/. "$pbx:/etc/asterisk/"
 docker start "$pbx" >/dev/null
 network="container:$pbx"
-shared=(--network "$network" --user "$(id -u):$(id -g)" -v "$work/data:/data")
 mock=$(docker run -d --network "$network" -e MOCK_HOST=127.0.0.1 "$image" node src/mock-grok.ts)
-bridge=$(docker run -d "${shared[@]}" --env-file bridge.env -v "$work/prompts:/prompts:ro" "$image")
+bridge=$(docker create --network "$network" --user "$(id -u):$(id -g)" --env-file bridge.env "$image")
+# Docker Desktop may not share the host temporary directory with its Linux VM.
+docker cp -a data "$bridge:/data"
+docker cp -a prompts "$bridge:/prompts"
+docker cp -a .env "$bridge:/.env"
+docker cp -a test "$bridge:/app/test"
+docker start "$bridge" >/dev/null
 
 # Wait for ARI registration, not just a running process.
 docker exec "$bridge" node --input-type=module -e '
@@ -64,9 +70,7 @@ docker exec "$bridge" node --input-type=module -e '
   throw Error("Bridge did not connect to Asterisk");
 '
 
-# Mount only tests, never the checkout's source or node_modules over the built image.
-docker run --rm "${shared[@]}" -v "$root/bridge/test:/app/test:ro" \
-  --mount "type=bind,src=$work/.env,dst=/.env,readonly" "$image" sh -ec '
+docker exec "$bridge" sh -ec '
   node --version
   node test/sip-ua.ts register
   node test/sip-ua.ts echo

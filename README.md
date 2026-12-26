@@ -55,6 +55,9 @@ flowchart LR
 
 ## Quick start (mock mode)
 
+For a guided installation with a disposable test call, use the [web or terminal wizard](docs/setup.md#guided-setup).
+The manual steps below remain available.
+
 **Having an agent set this up?** Give it the [agent install guide](agent-install.md) for prerequisites, secret
 handling, verification and rollback.
 

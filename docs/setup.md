@@ -5,6 +5,52 @@ For a macOS or Windows bridge and separate Linux PBX, follow [Docker Desktop set
 This guide takes you from a fresh Linux host to a working phone line for your agent. Steps 1 to 5 work in mock
 mode with no API key.
 
+## Guided setup
+
+Use the wizard in a fresh or existing checkout as a regular user. It runs on the host and works
+before the bridge or dashboard is running. You need Node 24, Docker with Compose, Bash, Perl,
+OpenSSL and `jq`. On Windows, work inside Ubuntu in WSL 2 with Docker Desktop integration.
+From the repository root, install the bridge dependencies and choose one interface.
+
+```bash
+npm ci --prefix bridge
+node scripts/setup.ts          # interactive terminal
+node scripts/setup.ts --web    # local browser instead
+```
+
+Open the private link printed by the web command on the same computer. Anyone with the link
+can change this installation. Keep it private, avoid port forwarding and stop with Ctrl+C
+when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
+
+1. **Check prerequisites.** A port in use can indicate an existing installation. Check the
+   owning service before changing the MCP port. The isolated test does not use host ports.
+2. **Configure.** On Linux, enter the PBX's private LAN IPv4 address. For [Docker Desktop](desktop.md),
+   prepare the separate Linux PBX and enter its SSH address and generated ARI and media passwords.
+   Enter names, voice languages, time zone, owner phone extension and voicemail preference.
+   To enable the [dashboard](dashboard.md), give it a separate password of at least 16 characters.
+   Leave this field empty to keep the existing password or leave the dashboard off on a new install.
+   Save to initialise missing secrets. Reopen to resume. Existing passwords are kept unless
+   replaced explicitly. Custom prompts, contacts and unrelated settings are preserved.
+   The wizard checks edits against all saved preferences, including language restrictions.
+   Explicit `.env` values take precedence over SQLite. Edits become `.env` overrides.
+   Use one literal `KEY=value` assignment per line.
+3. **Run the isolated test.** The wizard builds the production bridge and runs
+   [the mock suite](../scripts/ci-mock-calls.sh) on a disposable, offline Docker network.
+   It verifies SIP registration, MCP authentication, synthetic audio in both directions and
+   hangup. It uses fresh synthetic settings even on a live installation. Allow time to download
+   images. Success is remembered in `data/.setup-mock-passed`. Rerun after upgrades.
+4. **Connect.** Follow the platform instructions shown to install the PBX configuration and
+   start the bridge. These actions stay under your control. Register extension 1001 using
+   [the softphone guide](devices.md#softphones). The optional running-bridge check calls
+   `get_system_status` over authenticated MCP to check ARI and SIP registration without dialling.
+   The isolated test cannot verify your own PBX, passwords or SSH link.
+5. **Optional live services.** After a successful mock test, confirm live voice separately
+   and enter your xAI key privately. Only its format is checked locally. Voice audio will
+   reach xAI once live mode starts. Configure a [gateway](devices.md) separately before opting
+   into paid phone calls. That switch affects both MCP and owner-device calls. The wizard
+   neither starts services nor changes either switch when saving ordinary setup settings.
+   Review `.env`, reinstall the dialplan for gateway changes and recreate the bridge when idle.
+
 ## 1. Prerequisites
 
 - Linux host (tested on Ubuntu) with Docker Engine and Docker Compose v2.
