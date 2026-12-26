@@ -1,4 +1,5 @@
-import { readRates, type Rate } from './rates.ts';
+import type { Ari } from './ari.ts';
+import { lookupRate, readRates, type Rate } from './rates.ts';
 
 export type GatewayId = 'android' | 'landline';
 
@@ -35,7 +36,19 @@ function countries(value: string | undefined, key: string): string[] {
   });
 }
 
-export function readGateways(env: NodeJS.ProcessEnv): { fixed: GatewayId; currency: string; lines: Gateway[] } {
+interface GatewayConfig {
+  mode: 'fixed' | 'auto';
+  fixed: GatewayId;
+  fallback?: GatewayId;
+  currency: string;
+  lines: Gateway[];
+}
+
+export function readGateways(env: NodeJS.ProcessEnv): GatewayConfig {
+  const mode = env.MCP_GATEWAY_MODE || 'fixed';
+  if (mode !== 'auto' && mode !== 'fixed') throw new Error('Invalid MCP_GATEWAY_MODE');
+  const fallback = env.MCP_GATEWAY_FALLBACK || undefined;
+  if (fallback !== undefined && fallback !== 'android' && fallback !== 'landline') throw new Error('Invalid MCP_GATEWAY_FALLBACK');
   const currency = env.MCP_CARRIER_CURRENCY || 'USD';
   if (!Intl.supportedValuesOf('currency').includes(currency)) throw new Error('Invalid MCP_CARRIER_CURRENCY');
   const legacy = env.ANDROID_GW_ENDPOINT === 'ht813-gw' ? 'landline' : 'android';
@@ -64,14 +77,14 @@ export function readGateways(env: NodeJS.ProcessEnv): { fixed: GatewayId; curren
   if (lines.every(line => line.enabled) && lines[0].endpoint === lines[1].endpoint) {
     throw new Error('Enabled MCP gateways need distinct endpoints');
   }
-  return { fixed, currency, lines };
+  return { mode, fixed, fallback, currency, lines };
 }
 
 interface Policy {
   androidGwEnabled: boolean;
   realWorldDialling: boolean;
   deniedPrefixes: string[];
-  gateways: ReturnType<typeof readGateways>;
+  gateways: GatewayConfig;
 }
 
 export function eligibleGateways(e164: string, policy: Policy): Gateway[] {
@@ -89,4 +102,48 @@ export function fixedGateway(e164: string, policy: Policy): Gateway {
   const line = eligibleGateways(e164, policy).find(line => line.id === policy.gateways.fixed);
   if (!line) throw new Error(`Refused: ${policy.gateways.fixed} gateway is disabled or does not permit this country.`);
   return line;
+}
+
+export interface GatewayChoice {
+  line: Gateway;
+  rate?: Rate;
+  reason: 'fixed' | 'lowest_rate' | 'primary_tie' | 'unpriced_fallback';
+}
+
+export async function availableGateways(
+  e164: string, policy: Policy, ari: Pick<Ari, 'connected' | 'endpoint'>,
+): Promise<Gateway[]> {
+  if (policy.gateways.mode === 'fixed') return [fixedGateway(e164, policy)];
+
+  const permitted = eligibleGateways(e164, policy);
+  if (!permitted.length) throw new Error('No enabled gateway permits this destination.');
+  if (!ari.connected) throw new Error('Asterisk ARI is not connected.');
+  const checks = await Promise.all(permitted.map(async line => {
+    try {
+      const endpoint = await ari.endpoint('PJSIP', line.endpoint);
+      if (endpoint.state === 'online' && Array.isArray(endpoint.channel_ids) && endpoint.channel_ids.length === 0) return line;
+    } catch { /* Unverified endpoints are unavailable. */ }
+  }));
+  if (!ari.connected) throw new Error('Asterisk ARI disconnected during gateway selection.');
+  return checks.filter(line => line !== undefined);
+}
+
+export function chooseGateway(e164: string, gateways: GatewayConfig, available: Gateway[]): GatewayChoice {
+  const { mode, fixed, fallback } = gateways;
+  if (!available.length) throw new Error('No permitted gateway is online and idle.');
+  if (mode === 'fixed') return { line: available[0], rate: lookupRate(available[0], e164), reason: 'fixed' };
+
+  const priced = available.flatMap(line => {
+    const rate = lookupRate(line, e164);
+    return rate ? [{ line, rate }] : [];
+  });
+  if (priced.length) {
+    const lowest = Math.min(...priced.map(p => p.rate.perMinute));
+    const best = priced.filter(p => p.rate.perMinute === lowest);
+    const choice = best.find(p => p.line.id === fixed) ?? best[0];
+    return { ...choice, reason: best.length > 1 ? 'primary_tie' : 'lowest_rate' };
+  }
+  const line = available.find(line => line.id === fallback);
+  if (!line) throw new Error('No available gateway has a matching price or an eligible fallback.');
+  return { line, reason: 'unpriced_fallback' };
 }

@@ -143,7 +143,7 @@ export function applySettings(saved: Record<string, string>): void {
 
 /** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
 export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling
-  && config.gateways.lines.some(line => line.id === config.gateways.fixed && line.enabled);
+  && config.gateways.lines.some(line => line.enabled && (config.gateways.mode === 'auto' || line.id === config.gateways.fixed));
 
 export const transfersEnabled = () => config.handoffAllowedModes.length > 0;
 

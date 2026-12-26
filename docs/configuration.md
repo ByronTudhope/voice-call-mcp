@@ -182,8 +182,8 @@ direct owner dialling unchanged. Both global switches and confirmation are still
 
 | Setting | Default and meaning |
 |---|---|
-| `MCP_GATEWAY` | Fixed line, `landline` when `ANDROID_GW_ENDPOINT=ht813-gw`, otherwise `android` |
-| `MCP_ANDROID_ENABLED` / `MCP_LANDLINE_ENABLED` | Only the selected line defaults to enabled. Disabling it refuses calls without switching lines |
+| `MCP_GATEWAY` | Fixed line or primary for ties in automatic mode, `landline` when `ANDROID_GW_ENDPOINT=ht813-gw`, otherwise `android` |
+| `MCP_ANDROID_ENABLED` / `MCP_LANDLINE_ENABLED` | Only the primary defaults to enabled. In fixed mode disabling it refuses calls without switching lines |
 | `MCP_ANDROID_ENDPOINT` / `MCP_LANDLINE_ENDPOINT` | PJSIP endpoint name. The legacy line inherits `ANDROID_GW_ENDPOINT`, including custom names. Otherwise `android-gw` or `ht813-gw` |
 | `MCP_ANDROID_DIAL_FORMAT` / `MCP_LANDLINE_DIAL_FORMAT` | The legacy line inherits `GW_DIAL_FORMAT`. Otherwise Android uses `e164` and landline uses `pstn` |
 | `MCP_ANDROID_ALLOW_COUNTRIES` / `MCP_LANDLINE_ALLOW_COUNTRIES` | Empty allows all countries that pass the other checks |
@@ -205,6 +205,33 @@ MCP_GATEWAY=landline
 MCP_LANDLINE_ALLOW_COUNTRIES=44
 MCP_LANDLINE_DIAL_FORMAT=pstn
 ```
+
+### Automatic gateway selection
+
+`MCP_GATEWAY_MODE=fixed` is the default and preserves the existing route without an availability check.
+Set `MCP_GATEWAY_MODE=auto` to compare [carrier rates](#carrier-rates) on enabled lines. For example:
+
+```dotenv
+MCP_GATEWAY_MODE=auto
+MCP_GATEWAY=android
+MCP_ANDROID_ENABLED=true
+MCP_LANDLINE_ENABLED=true
+MCP_CARRIER_CURRENCY=USD
+MCP_ANDROID_RATES=1:0.05,44:0.10
+MCP_LANDLINE_RATES=1:0,44:0.12
+```
+
+With both lines permitted and available, this sends `+1` calls over the free landline and `+44` calls
+over Android. For equal rates, `MCP_GATEWAY` wins. The bridge checks country rules before asking
+[Asterisk ARI](https://docs.asterisk.org/Asterisk_22_Documentation/API_Documentation/Asterisk_REST_Interface/Asterisk_REST_Data_Models/#endpoint)
+whether each permitted PJSIP endpoint is online and idle. Busy, offline and unverified lines are skipped.
+
+If no available line has a price, the bridge refuses the call by default. To allow an unpriced call, set
+`MCP_GATEWAY_FALLBACK=android` or `landline`. That line must still be enabled, permitted and available.
+No setting bypasses confirmation or global denials. These options have no effect on owner-device calls.
+
+Selection ends before dialling. If the destination is busy, the gateway drops or the result is uncertain,
+the bridge never tries another line for the same request. Check the PBX before approving another attempt.
 
 ### Carrier rates
 
