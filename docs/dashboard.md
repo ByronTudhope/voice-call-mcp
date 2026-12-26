@@ -37,6 +37,9 @@ DASHBOARD_TAILSCALE_USER=owner@example.com
 DASHBOARD_ORIGIN=https://calls.example.ts.net
 ```
 
+When switching from password access in Settings, select **Clear saved value** under Dashboard password
+and enter both Tailscale settings in the same edit. [Apply the changes](dashboard-settings.md) on the host.
+
 Recreate the bridge when idle and run `tailscale serve --bg --https=443 http://127.0.0.1:8789`
 on the same host. Open the HTTPS address from an untagged device signed into that account.
 Access follows the device's Tailscale session. The dashboard does not issue a password cookie.

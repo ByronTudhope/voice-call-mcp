@@ -72,7 +72,7 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
     if (typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) throw invalid;
     if (switches.test(key) && /^(1|0|true|false|yes|no|on|off)$/i.test(value)) continue;
     if (field.options && !field.options.includes(value)) throw invalid;
-    if (key === 'DASHBOARD_PASSWORD' && value.trim().length < 16) throw invalid;
+    if (key === 'DASHBOARD_PASSWORD' && value.trim().length < 16 && !(value === '' && env.DASHBOARD_TAILSCALE_USER)) throw invalid;
     if (key === 'MCP_TOKEN' && value.trim().length < 32) throw invalid;
     if (!value && /^(ARI_PASSWORD|MEDIA_WS_PASSWORD|SIP_\d+_PASSWORD|HOST_LAN_IP|HANDOFF_TARGET)$/.test(key)) throw invalid;
     if (!value) continue;
