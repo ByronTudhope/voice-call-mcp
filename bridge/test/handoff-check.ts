@@ -1,24 +1,25 @@
+import { testDataDir } from './test-data.ts';
 // Offline check of the handoff state machine: fake ARI (no Asterisk, no calls), local webhook sink.
 // Run: node test/handoff-check.ts
+import assert from 'node:assert/strict';
 import http from 'node:http';
-import os from 'node:os';
-import fs from 'node:fs';
-import path from 'node:path';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import type { HandoffMode } from '../src/config.ts';
 
 const hooks: any[] = [];
 const sink = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push(JSON.parse(b)); res.end('ok'); }); });
 await new Promise<void>((r) => sink.listen(0, '127.0.0.1', () => r()));
 process.env.CALL_WEBHOOK_URL = `http://127.0.0.1:${(sink.address() as any).port}/hook`;
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-'));
+process.env.DATA_DIR = testDataDir();
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.HANDOFF_DEFAULT_MODE = 'warm';
+delete process.env.HANDOFF_ALLOWED_MODES;
 process.env.HANDOFF_RING_SECONDS = '5';
 delete process.env.HANDOFF_CONNECT_TONE;
+delete process.env.HANDOFF_WAIT_AUDIO;
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 const { CallManager } = await import('../src/calls.ts');
 const { config } = await import('../src/config.ts');
-(await import('../src/store.ts')).ensureDirs();
 
 class FakeAri extends EventEmitter {
   connected = true; log: string[] = [];
@@ -28,6 +29,10 @@ class FakeAri extends EventEmitter {
   }
   originate(p: any) { this.log.push(`originate ${p.endpoint} ${p.appArgs} ${p.channelId}`); return Promise.resolve({}); }
   hangup(id: string) { this.log.push(`hangup ${id}`); return Promise.resolve(); }
+  answer(id: string) { this.log.push(`answer ${id}`); return Promise.resolve(); }
+  continueInDialplan(_id: string, context: string, extension: string) {
+    this.log.push(`route ${context} ${extension}`); return Promise.resolve();
+  }
   createBridge(name: string) { this.log.push(`createBridge ${name}`); return Promise.resolve({ id: name }); }
   addToBridge(b: string, c: string, listenOnly = false) {
     this.log.push(`add ${b} ${c}${listenOnly ? ' muted' : ''}`); return Promise.resolve();
@@ -43,7 +48,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else fail++; console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); };
 
-async function setup(handoff?: any) {
+async function setup(handoff?: HandoffMode) {
   const ari = new FakeAri();
   const calls = new CallManager(ari as any);
   const rec = await calls.makeCall({ destination: '1001', objective: 'test', confirm: true, handoff });
@@ -52,7 +57,7 @@ async function setup(handoff?: any) {
   return { ari, calls, rec, rt: (calls as any).calls.get(rec.id) };
 }
 const ownerId = (rt: any) => rt.handoff.ownerChannelId;
-const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/play/'));
+const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/play/connect-'));
 
 // A hangup during connect must win over either eventual socket result.
 {
@@ -92,8 +97,11 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   await calls.handoff(rec.id, {}); await sleep(900);
   ok(ari.log.some((l) => l.startsWith('originate Local/1006@from-internal/n handoff,')), 'originates Local/1006/n into Stasis');
   ok(ari.log.includes(`add ${rec.id}-hold out-${rec.id}`), 'remote party moved to hold bridge');
+  ok(ari.log.includes(`POST /bridges/${rec.id}-hold/play/ring-${rec.id}-hold tone:ring`), 'ringback plays only on the hold bridge');
   ari.emit('event', { type: 'StasisStart', args: ['handoff', rec.id], channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.state === 'connected' && rt.aiDetached, 'cold: connected on answer, AI detached');
+  const stop = ari.log.indexOf(`DELETE /playbacks/ring-${rec.id}-hold`);
+  ok(stop >= 0 && stop < ari.log.lastIndexOf(`add ${rec.id} out-${rec.id}`), 'ringback ends before reconnecting');
   ok(ari.log.includes(`hangup media-${rec.id}`), 'cold: media leg hung up');
   const cue = `POST /channels/${ownerId(rt)}/play/connect-${ownerId(rt)} tone:!880/180`;
   ok(playbacks(ari).length === 1 && ari.log.indexOf(cue) > ari.log.lastIndexOf(`add ${rec.id} out-${rec.id}`),
@@ -109,6 +117,7 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   await calls.handoff(rec.id, { brief: 'x' }); await sleep(900);
   ari.emit('event', { type: 'StasisStart', args: ['handoff', rec.id], channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.state === 'briefing' && !playbacks(ari).length, 'monitored: no tone during the brief');
+  ok(!ari.log.includes(`DELETE /playbacks/ring-${rec.id}-hold`), 'ringback continues through the brief');
   config.handoffConnectTone = false;
   await (calls as any).handoffs.connectOwner(rt);
   config.handoffConnectTone = true;
@@ -118,13 +127,14 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   ok(ari.log.includes(`mute media-${rec.id} in`), 'monitored: Asterisk mute direction=in on media leg');
   ari.emit('event', { type: 'ChannelDestroyed', cause: 16, channel: { id: `out-${rec.id}` } }); await sleep(100);
   ok(rt.ended && ari.log.includes(`hangup ${ownerId(rt)}`) && ari.log.includes(`hangup media-${rec.id}`), 'remote hangup ends owner + Ava legs');
-  ok(fs.existsSync(path.join(process.env.DATA_DIR!, 'calls', `${rec.id}.transcript.md`)), 'transcript saved'); }
+  ok(!!(await import('../src/store.ts')).database().prepare('SELECT markdown FROM calls WHERE id = ?').get(rec.id)?.markdown, 'transcript saved'); }
 
 // 4) no answer -> back to Ava, take_message -> webhook + event
 { const { ari, calls, rec, rt } = await setup('warm');
   await calls.handoff(rec.id, {}); await sleep(900);
   ari.emit('event', { type: 'ChannelDestroyed', cause: 19, cause_txt: 'No answer', channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.state === 'failed' && rec.handoff.failedReason === 'no_answer', 'no answer -> failed (no_answer)');
+  ok(ari.log.includes(`DELETE /playbacks/ring-${rec.id}-hold`), 'unanswered handoff stops ringing');
   ok(ari.log.includes(`add ${rec.id} out-${rec.id}`), 'remote party returned to Ava bridge');
   const out = (calls as any).handoffs.takeMessage(rt, { from: 'Jane, ACME', message: 'call me re invoice', callback_number: '+971500000000' });
   ok(out.status === 'saved', 'take_message saved'); await sleep(300);
@@ -136,9 +146,12 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
 
 // 5) failed with no message: webhook still fires at end
 { const { ari, calls, rec, rt } = await setup('warm');
+  config.handoffWaitAudio = 'music';
   await calls.handoff(rec.id, {}); await sleep(900);
   ari.emit('event', { type: 'ChannelDestroyed', cause: 17, channel: { id: ownerId(rt) } }); await sleep(50);
   ok(rec.handoff?.failedReason === 'busy', 'busy -> failed (busy)');
+  ok(ari.log.includes(`moh ${rec.id}-hold`) && ari.log.includes(`unmoh ${rec.id}-hold`), 'music stops on busy');
+  config.handoffWaitAudio = 'ringback';
   ari.emit('event', { type: 'ChannelDestroyed', cause: 16, channel: { id: `out-${rec.id}` } }); await sleep(300);
   ok(hooks.some((x) => x.type === 'handoff_unanswered' && x.call_id === rec.id && x.message === null), 'fallback webhook at call end, message=null'); }
 
@@ -170,9 +183,12 @@ for (const action of ['leave', 'key', 'warm']) {
       await press(id, '*');
       ok(rec.handoff?.requestedBy === 'owner' && rt.aiDetached, 'owner key takes over directly');
     } else {
+      config.handoffWaitAudio = 'silence';
       await handoffs.startHandoff(rt, { by: 'operator' });
+      ok(!ari.log.some(line => line.includes('tone:ring') || line.startsWith('moh ')), 'silent handoff starts no audio');
       ok(rec.handoff?.state === 'briefing' && ownerId(rt) === id, 'warm transfer briefs the current listener');
       await handoffs.connectOwner(rt);
+      config.handoffWaitAudio = 'ringback';
     }
     ok(rec.handoff?.state === 'connected' && ari.log.includes(`add ${rec.id} ${id}`) &&
       ari.log.filter(l => l.startsWith('originate Local/')).length === 1, 'same handset goes live without a second ring');
@@ -191,6 +207,156 @@ for (const action of ['leave', 'key', 'warm']) {
   ok(rec.handoff?.state === 'failed' && ari.log.includes(`hangup out-${rec.id}`), 'failed isolation ends caller leg');
   ok(!ari.log.includes(`add ${rec.id} out-${rec.id}`), 'no return to private bridge after mute failure');
   ok(!playbacks(ari).length, 'no tone on a failed handoff'); }
+
+// Handoff policy is enforced by the bridge even if a client uses a stale schema.
+{
+  const originalModes = config.handoffAllowedModes;
+  const settings = [
+    ['warm, Monitored', ['warm', 'monitored']],
+    ['', []],
+    ['off', []],
+  ] as const;
+  const loadPolicy = async (value: string) => {
+    process.env.HANDOFF_ALLOWED_MODES = value;
+    const module = new URL('../src/config.ts', import.meta.url);
+    module.searchParams.set('test', value);
+    return await import(module.href) as typeof import('../src/config.ts');
+  };
+  assert.deepEqual(originalModes, ['warm', 'cold', 'monitored']);
+  for (const [value, expected] of settings) {
+    const parsed = await loadPolicy(value);
+    parsed.validateConfig();
+    assert.deepEqual(parsed.config.handoffAllowedModes, expected);
+  }
+  const invalid = await loadPolicy('warm,off');
+  assert.throws(invalid.validateConfig, /Invalid HANDOFF_ALLOWED_MODES/);
+  delete process.env.HANDOFF_ALLOWED_MODES;
+
+  const { startMcp } = await import('../src/mcp.ts');
+  const ari = new FakeAri();
+  const calls = new CallManager(ari as any);
+  Object.assign(config, { mcpPort: 0, mcpHost: '127.0.0.1', mcpToken: 'synthetic-handoff-policy-token' });
+  const mcp = startMcp(calls, ari as any);
+  await once(mcp, 'listening');
+  const address = mcp.address();
+  assert(address && typeof address !== 'string');
+  const rpc = async (method: string, params: object = {}) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${config.mcpToken}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    return await response.json();
+  };
+  const request = { destination: '1001', objective: 'test policy', confirm: true };
+  const makeCall = (handoff?: HandoffMode) => rpc('tools/call', { name: 'make_call', arguments: { ...request, handoff } });
+  const handoffCall = (call_id: string, mode?: HandoffMode) => rpc('tools/call', { name: 'handoff_call', arguments: { call_id, mode } });
+  const refused = (reply: any) => !!reply.error || !!reply.result?.isError;
+  const finishCall = async (callId: string) => {
+    const channelId = calls.calls.get(callId)!.callerChannelId;
+    await calls.hangUp(callId);
+    await (calls as any).onAri({ type: 'ChannelDestroyed', channel: { id: channelId }, cause: 16 });
+  };
+
+  const startInbound = async () => {
+    await (calls as any).onAri({
+      type: 'StasisStart', args: ['inbound', '1001', 'internal'],
+      channel: { id: 'incoming-policy', caller: { number: '1001' }, dialplan: { context: 'from-internal' } },
+    });
+  };
+  try {
+    config.handoffAllowedModes = ['warm', 'monitored'];
+    config.handoffDefaultMode = 'cold';
+    config.handoffInboundMode = 'cold';
+    config.inboundAnswerDelayMs = 0;
+    const partial = (await rpc('tools/list')).result.tools;
+    assert.deepEqual(partial.find((t: any) => t.name === 'make_call').inputSchema.properties.handoff.enum, ['off', 'warm', 'monitored']);
+    assert.deepEqual(partial.find((t: any) => t.name === 'handoff_call').inputSchema.properties.mode.enum, ['warm', 'monitored']);
+    await assert.rejects(calls.makeCall({ ...request, handoff: 'cold' }), /HANDOFF_ALLOWED_MODES/);
+    assert(refused(await makeCall('cold')));
+    assert.equal(ari.log.length, 0);
+    const outbound = await calls.makeCall(request);
+    assert.equal(outbound.handoffMode, 'off');
+    await finishCall(outbound.id);
+    await startInbound();
+    const inbound = [...calls.calls.values()].find(rt => rt.rec.direction === 'inbound')!;
+    assert.equal(inbound.rec.handoffMode, 'cold');
+    ari.log.length = 0;
+    assert(refused(await handoffCall(inbound.rec.id)));
+    assert(refused(await handoffCall(inbound.rec.id, 'cold')));
+    await assert.rejects(calls.handoff(inbound.rec.id, { mode: 'cold' }), /HANDOFF_ALLOWED_MODES/);
+    assert.equal(ari.log.length, 0);
+    assert.equal(inbound.rec.handoff, undefined);
+    const allowed = await handoffCall(inbound.rec.id, 'monitored');
+    assert(!refused(allowed));
+    assert.equal(calls.get(inbound.rec.id)?.handoff?.mode, 'monitored');
+    await finishCall(inbound.rec.id);
+
+    config.handoffAllowedModes = [];
+    const disabled = (await rpc('tools/list')).result.tools;
+    assert(!disabled.some((t: any) => t.name === 'handoff_call'));
+    const handoffSchema = disabled.find((t: any) => t.name === 'make_call').inputSchema.properties.handoff;
+    assert.deepEqual(handoffSchema.enum ?? [handoffSchema.const], ['off']);
+    ari.log.length = 0;
+    for (const mode of originalModes) assert(refused(await makeCall(mode)));
+    assert.equal(ari.log.length, 0);
+    for (const mode of [undefined, 'off'] as const) {
+      const reply = await makeCall(mode);
+      assert(!refused(reply));
+      const record = JSON.parse(reply.result.content[0].text);
+      assert.equal(record.handoff_mode, 'off');
+      await finishCall(record.call_id);
+    }
+
+    await startInbound();
+    const rt = [...calls.calls.values()].find(rt => rt.rec.direction === 'inbound' && !rt.ended)!;
+    assert.equal(rt.rec.handoffMode, 'off');
+    const handoffs = (calls as any).handoffs;
+    const names = (calls as any).sessionConfig(rt).tools.map((t: any) => t.name);
+    assert(!names.includes('handoff_to_owner'));
+    ari.log.length = 0;
+    for (const mode of [undefined, ...originalModes]) {
+      assert(refused(await handoffCall(rt.rec.id, mode)));
+      await assert.rejects(calls.handoff(rt.rec.id, { mode }), /Transfers are disabled/);
+    }
+    rt.rec.handoffMode = 'warm'; // Simulate a call that already inherited a transfer mode.
+    const { GrokSession } = await import('../src/grok.ts');
+    rt.grok = new GrokSession(rt.rec.id);
+    let toolError = '';
+    rt.grok.send = event => {
+      if (event.item?.call_id === 'stale-tool') toolError = JSON.parse(event.item.output).error;
+    };
+    await (calls as any).handleFunctionCalls(rt, [{ name: 'handoff_to_owner', call_id: 'stale-tool', arguments: '{}' }]);
+    assert.match(toolError, /Transfers are disabled/);
+    await assert.rejects(handoffs.startHandoff(rt, { by: 'agent', mode: 'warm' }), /Transfers are disabled/);
+    assert.equal(ari.log.length, 0);
+    assert.equal(rt.rec.handoff, undefined);
+
+    await handoffs.startListening(rt);
+    const id = ownerId(rt);
+    await (calls as any).onAri({ type: 'StasisStart', args: ['handoff', rt.rec.id], channel: { id } });
+    assert(ari.log.includes(`add ${rt.rec.id} ${id} muted`));
+    ari.log.length = 0;
+    await (calls as any).onAri({ type: 'ChannelDtmfReceived', channel: { id }, digit: config.takeoverKey });
+    assert.equal(rt.handoff?.listener, 'listening');
+    assert.equal(rt.rec.handoff, undefined);
+    assert.equal(ari.log.length, 0);
+    await finishCall(rt.rec.id);
+
+    config.voicemailMode = 'unavailable';
+    ari.log.length = 0;
+    await startInbound();
+    assert.deepEqual(ari.log, [`route voicemail-ring ${config.handoffTarget}*${config.voicemailRingSeconds}*internal`]);
+    ok(true, 'handoff policy gates MCP, voice tools and keypad while preserving muted listening and inbound routing');
+  } finally {
+    await calls.shutdown();
+    await new Promise<void>(resolve => mcp.close(() => resolve()));
+  }
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 sink.close();

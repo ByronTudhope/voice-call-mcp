@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { config, log, realWorldEnabled, HANDOFF_MODES } from './config.ts';
+import { config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled } from './config.ts';
 import type { CallManager } from './calls.ts';
 import { readOperatorRules } from './operator.ts';
 import type { Ari } from './ari.ts';
@@ -15,6 +15,12 @@ const wrap = <A>(fn: (a: A, signal?: AbortSignal) => Promise<unknown> | unknown)
 
 function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): McpServer {
   const s = new McpServer({ name: 'mcp-voice-calls', version: '0.1.0-beta' });
+  const handoffDescriptions = {
+    warm: `"warm" briefs ${config.ownerName} privately, connects them and leaves.`,
+    cold: '"cold" connects them as soon as they answer, with no brief.',
+    monitored: '"monitored" gives a private brief and then stays silent on the line, transcribing.',
+  };
+  const allowedHandoffs = config.handoffAllowedModes.map(mode => handoffDescriptions[mode]).join(' ');
 
   s.registerTool('make_call', {
     title: 'Place a phone call with the Grok voice agent',
@@ -22,18 +28,22 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
     inputSchema: {
       destination: z.string().describe('Local extension ("1001") or, real-world numbers in full E.164 with a leading +, e.g. "+14155550123"'),
       objective: z.string().describe('What the call should achieve'),
+      language: z.string().optional().describe('Preferred spoken language for this call, e.g. fr or pt-BR. Subject to the configured language policy.'),
+      greeting_id: z.string().optional().describe('Use this saved outbound greeting in the selected language.'),
       instructions: z.string().optional().describe('How the voice agent should behave / what it may say'),
       conversation_context: z.string().optional().describe('Background facts the voice agent may use'),
       callee_is_owner: z.boolean().optional().describe('true ONLY when the person being called is the owner themselves. Default false: the voice agent then shares no personal information about the owner beyond what the objective explicitly requires.'),
       contact: z.string().optional().describe('APPROVED contact details the voice agent may give when explicitly asked, e.g. "Phone: +1...; Email: ...; Surname: ...". She gives one item at a time, only on request, with no ask_operator round trip. Needed for bookings. Include only what you are happy to share with this callee.'),
       context_pack: z.string().optional().describe('PRIVATE reference for THIS call, loaded into the voice session from the start. Include ONLY what the objective needs (minimum necessary: e.g. just the one fact or time slot, not a full calendar or message). The agent is told never to recite it, but anything you put here can leak, so keep it minimal. Up to ~200k chars.'),
       maximum_duration: z.number().int().optional().describe(`Seconds, default ${config.defaultCallSeconds}, max ${config.maxCallSeconds}`),
-      handoff: z.enum(HANDOFF_MODES as [string, ...string[]]).optional().describe(`Whether the voice agent may put the call through to ${config.ownerName} on their phone (extension ${config.handoffTarget}) when she needs them (her handoff_to_owner tool). Default "${config.handoffDefaultMode}" (HANDOFF_DEFAULT_MODE). "warm": other party on hold, she briefs ${config.ownerName} in a sentence or two, connects them and leaves. "cold": connected as soon as they answer, no brief, she leaves. "monitored": like warm, but she stays on the line completely silent, transcribing; the call ends for everyone when either side hangs up. "off": no handoff. If they don't answer within ~${config.handoffRingSeconds} s (or is busy/unavailable) the other party goes back to her, she takes a message, and a handoff_unanswered webhook + event is sent.`),
+      handoff: z.enum(['off', ...config.handoffAllowedModes]).optional().describe(transfersEnabled()
+        ? `How the voice agent may put the call through to ${config.ownerName} (extension ${config.handoffTarget}). Default "${outboundHandoffDefault()}". "off" disables handoff for the voice agent. ${allowedHandoffs} If the owner doesn't answer, the agent takes a message.`
+        : 'Transfers are disabled. Omit this argument or use "off".'),
       confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
     },
   }, wrap(async (a: any) => {
-    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
-    return { call_id: r.id, status: r.status, gateway: r.gateway, mode: r.mode, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
+    return { call_id: r.id, status: r.status, gateway: r.gateway, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
   }));
 
   s.registerTool('get_call_status', {
@@ -64,23 +74,27 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       call_id: z.string(),
       instructions: z.string().optional(),
       additional_context: z.string().optional(),
+      language: z.string().optional().describe('Switch this call to a permitted language, e.g. es.'),
+      greeting_id: z.string().optional().describe('Choose a saved greeting before the voice session starts.'),
       mode: z.enum(['session', 'inject', 'both']).optional(),
       respond_now: z.boolean().optional(),
     },
   }, wrap((a: any) => {
-    const r = calls.updateContext(a.call_id, { instructions: a.instructions, additionalContext: a.additional_context, mode: a.mode, respondNow: a.respond_now });
+    const r = calls.updateContext(a.call_id, { instructions: a.instructions, additionalContext: a.additional_context, language: a.language, greetingId: a.greeting_id, mode: a.mode, respondNow: a.respond_now });
     return { call_id: r.id, status: r.status, live_updates: r.liveUpdates.length };
   }));
 
-  s.registerTool('handoff_call', {
-    title: `Put an active call through to ${config.ownerName}`,
-    description: `Hand an answered call to ${config.ownerName}'s phone (extension ${config.handoffTarget}) now, without waiting for the voice agent to ask. She tells the other party to hold, then: "warm" she briefs ${config.ownerName} and leaves; "cold" straight through; "monitored" she briefs, then stays silent on the line transcribing until either side hangs up. mode defaults to the call's handoff mode (make_call handoff / HANDOFF_DEFAULT_MODE). Progress arrives as "handoff" events on wait_for_call_event (ringing, briefing, connected, failed, unanswered_message). If they don't answer she takes a message and a handoff_unanswered webhook is fired. Only when ${config.ownerName} asked for it.`,
-    inputSchema: {
-      call_id: z.string(),
-      mode: z.enum(['warm', 'cold', 'monitored']).optional(),
-      brief: z.string().optional().describe(`One or two sentences for the voice agent to brief ${config.ownerName} with (warm/monitored)`),
-    },
-  }, wrap(async (a: any) => { const h = await calls.handoff(a.call_id, { mode: a.mode, brief: a.brief }); return { call_id: a.call_id, handoff: h }; }));
+  if (transfersEnabled()) {
+    s.registerTool('handoff_call', {
+      title: `Put an active call through to ${config.ownerName}`,
+      description: `Put an answered call through to ${config.ownerName}'s phone now, only when they ask for it. The agent asks the other party to hold. ${allowedHandoffs} Omit mode to use the call's mode if allowed. Follow progress on wait_for_call_event. If unanswered, the agent takes a message and sends a handoff_unanswered webhook.`,
+      inputSchema: {
+        call_id: z.string(),
+        mode: z.enum(config.handoffAllowedModes).optional(),
+        brief: z.string().optional().describe(`One or two sentences for the voice agent to brief ${config.ownerName}`),
+      },
+    }, wrap(async (a: any) => { const h = await calls.handoff(a.call_id, { mode: a.mode, brief: a.brief }); return { call_id: a.call_id, handoff: h }; }));
+  }
 
   s.registerTool('send_dtmf', {
     title: 'Press keypad keys on the call',
@@ -156,13 +170,13 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_base_prompt', {
     title: 'Read the base prompt',
-    description: 'The agent\'s persona and rules (the editable markdown file, read fresh for each agent conversation, excluding voicemail). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
+    description: 'The agent\'s persona and rules (editable Markdown, read fresh for each agent conversation, excluding voicemail). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
     inputSchema: {},
   }, wrap(() => calls.getBasePrompt()));
 
   s.registerTool('set_base_prompt', {
     title: 'Replace the base prompt',
-    description: 'Overwrite the base prompt file atomically (one .bak kept). Applies from the next call, no restart. Keep the {{...}} placeholders so call context still lands where you want it (any dropped section is appended at the end). reset=true restores the built-in default.',
+    description: 'Store the base prompt in SQLite. This takes precedence over future file edits. Applies from the next call, no restart. Keep the {{...}} placeholders so call context still lands where you want it (any dropped section is appended at the end). reset=true restores the built-in default.',
     inputSchema: { text: z.string().optional(), reset: z.boolean().optional() },
   }, wrap((a: any) => calls.setBasePrompt(a.text, a.reset)));
 

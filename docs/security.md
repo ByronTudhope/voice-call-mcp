@@ -5,7 +5,8 @@ Voice Call MCP can make phone calls that cost money and can speak on your behalf
 ## Checklist
 
 - [ ] `.env` is chmod 600 and never committed. `asterisk/etc/` (rendered, contains passwords) is git-ignored.
-- [ ] ARI (8088), the media websocket (9099) and MCP (8790) listen on `127.0.0.1` only.
+- [ ] ARI (8088), media (9099) and MCP (8790) are restricted to host loopback. On [Docker Desktop](desktop.md)
+  only MCP is published, on `127.0.0.1`. Keep the SSH key private and verify the PBX host key.
 - [ ] MCP is reachable only over a private network (Tailscale Serve or a VPN), never Tailscale Funnel or a public proxy.
 - [ ] No router port forwards for SIP (5060, 5070). Forward the RTP range only if you need audio for remote Siperb calls.
 - [ ] Real-world dialling stays off until you need it (`ANDROID_GW_ENABLED`, `ENABLE_REAL_WORLD_DIALLING`).

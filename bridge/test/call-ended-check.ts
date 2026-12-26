@@ -19,7 +19,6 @@ process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 const { config } = await import('../src/config.ts');
 const { CallManager } = await import('../src/calls.ts');
-(await import('../src/store.ts')).ensureDirs();
 
 class FakeAri extends EventEmitter {
   connected = true; log: string[] = [];

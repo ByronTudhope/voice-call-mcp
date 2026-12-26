@@ -1,11 +1,9 @@
 // Offline outbound routing tests. The only ARI implementation here is a local stub.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { carrierEstimate, lookupRate } from '../src/rates.ts';
 import { readGateways, eligibleGateways, fixedGateway } from '../src/gateways.ts';
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-gates-'));
+import { testDataDir } from './test-data.ts';
+import assert from 'node:assert/strict';
+process.env.DATA_DIR = testDataDir();
 import { EventEmitter } from 'node:events';
 const { config } = await import('../src/config.ts');
 const { CallManager } = await import('../src/calls.ts');
@@ -69,7 +67,15 @@ ari.connected = true;
 ari.originate = async ({ endpoint }: { endpoint: string }) => { route = endpoint; };
 ari.hangup = async () => {};
 config.callWebhookUrl = '';
-await tryCall('1006');
+const { languagePolicy } = await import('../src/languages.ts');
+config.languages = languagePolicy({ VOICE_LANGUAGE_POLICY: 'blocklist', VOICE_LANGUAGES: 'fr' });
+const params = { destination: '1006', objective: 'test', confirm: true };
+await assert.rejects(cm.makeCall({ ...params, language: 'fr-CA' }), /not permitted/);
+ck('blocked before dialling', !route);
+const call = await cm.makeCall({ ...params, language: 'es' });
+cm.updateContext(call.id, { language: 'de' });
+ck('active language override is isolated', call.language === 'de' && config.languages.defaults.outbound === 'en');
+await cm.hangUp(call.id);
 ck('Siperb extension respects the PBX group limit', route === 'Local/1006@from-internal/n');
 for (const rates of ['1:-0.1', '44:', '0:1', '44:1,+44:0', '44:Infinity', '44:1.1.1']) {
   assert.throws(() => readGateways({ MCP_ANDROID_RATES: rates }), /MCP_ANDROID_RATES/);
@@ -103,6 +109,5 @@ assert.deepEqual(cm.result(placed.id).carrier, {
   currency: 'GBP', prefix: '+4420', per_minute: 0.1, connected_seconds: 90, estimated_cost: 0.15,
 });
 await cm.shutdown();
-fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);
