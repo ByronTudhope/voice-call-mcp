@@ -23,6 +23,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       destination: z.string().describe('Local extension ("1001") or, real-world numbers in full E.164 with a leading +, e.g. "+14155550123"'),
       objective: z.string().describe('What the call should achieve'),
       language: z.string().optional().describe('Preferred spoken language for this call, e.g. fr or pt-BR. Subject to the configured language policy.'),
+      greeting_id: z.string().optional().describe('Use this saved outbound greeting in the selected language.'),
       instructions: z.string().optional().describe('How the voice agent should behave / what it may say'),
       conversation_context: z.string().optional().describe('Background facts the voice agent may use'),
       callee_is_owner: z.boolean().optional().describe('true ONLY when the person being called is the owner themselves. Default false: the voice agent then shares no personal information about the owner beyond what the objective explicitly requires.'),
@@ -33,7 +34,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
     },
   }, wrap(async (a: any) => {
-    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
+    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
     return { call_id: r.id, status: r.status, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
   }));
 
@@ -66,11 +67,12 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       instructions: z.string().optional(),
       additional_context: z.string().optional(),
       language: z.string().optional().describe('Switch this call to a permitted language, e.g. es.'),
+      greeting_id: z.string().optional().describe('Choose a saved greeting before the voice session starts.'),
       mode: z.enum(['session', 'inject', 'both']).optional(),
       respond_now: z.boolean().optional(),
     },
   }, wrap((a: any) => {
-    const r = calls.updateContext(a.call_id, { instructions: a.instructions, additionalContext: a.additional_context, language: a.language, mode: a.mode, respondNow: a.respond_now });
+    const r = calls.updateContext(a.call_id, { instructions: a.instructions, additionalContext: a.additional_context, language: a.language, greetingId: a.greeting_id, mode: a.mode, respondNow: a.respond_now });
     return { call_id: r.id, status: r.status, live_updates: r.liveUpdates.length };
   }));
 

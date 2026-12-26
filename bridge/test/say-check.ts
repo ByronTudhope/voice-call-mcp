@@ -4,6 +4,8 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
+import { readGreetings, greetingChoices } from '../src/greetings.ts';
+import assert from 'node:assert/strict';
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'say-'));
 process.env.ALLOWED_EXTENSIONS = '1001';
@@ -46,7 +48,28 @@ async function setup() {
 }
 const forced = (sent: any[]) => sent.filter((o) => o.type === 'conversation.item.create' && o.item?.type === 'force_message');
 
-// 1) idle agent: force_message with the exact text, no response.create
+{
+  const entries = readGreetings(JSON.stringify([
+    { id: 'business', text: 'Hello. May I ask about a booking?', direction: 'outbound', language: 'en' },
+    { id: 'personal', text: 'Hello there.', direction: 'outbound', language: 'en' },
+    { id: 'home', text: 'Bonjour.', direction: 'inbound', language: 'fr' },
+  ]));
+  assert.deepEqual(greetingChoices(entries, 'inbound', 'fr-CA').map(g => g.id), ['home']);
+  assert.throws(() => greetingChoices(entries, 'outbound', 'fr', 'home'));
+  assert.throws(() => readGreetings(JSON.stringify([entries[0], entries[0]])));
+  const { calls, rt, sent } = await setup();
+  rt.disclosed = true;
+  rt.greetingChoices = greetingChoices(entries, 'outbound', 'en');
+  const event = (value: object) => (calls as any).onGrok(rt, value);
+  event({ type: 'response.function_call_arguments.done', name: 'choose_greeting', call_id: 'select', arguments: '{"id":"business"}' });
+  event({ type: 'response.done' });
+  event({ type: 'response.done' });
+  assert.deepEqual(forced(sent).map(msg => msg.item.content[0].text), [entries[0].text]);
+  assert.equal(rt.greetingChoices, undefined);
+  assert.equal(sent.some(msg => msg.type === 'response.create'), false);
+  await calls.shutdown();
+}
+
 { const { calls, rec, rt, sent } = await setup();
   const r = await calls.say(rec.id, '  The code is 4 7 1 9.  ');
   const f = forced(sent);

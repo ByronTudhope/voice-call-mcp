@@ -1,5 +1,6 @@
 // All configuration comes from environment variables (docker compose env_file: .env).
 import { languagePolicy } from './languages.ts';
+import { readGreetings } from './greetings.ts';
 const env = process.env;
 const bool = (v: string | undefined, d = false) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
 const int = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Math.trunc(Number(v)) : d);
@@ -19,6 +20,7 @@ export const config = {
   outboundGreetWaitMs: Number(env.OUTBOUND_GREET_WAIT_MS ?? 2500),
   languageHint: str(env.GROK_LANGUAGE_HINT, 'en'),
   languages: languagePolicy(env),
+  greetings: readGreetings(env.VOICE_GREETINGS),
   toolFormat: (str(env.GROK_TOOL_FORMAT, 'flat') === 'nested' ? 'nested' : 'flat') as 'flat' | 'nested',
   bargeInCancel: bool(env.BARGE_IN_SEND_CANCEL),
 
