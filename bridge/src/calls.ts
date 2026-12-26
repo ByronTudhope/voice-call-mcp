@@ -5,7 +5,8 @@ import * as playback from './playback.ts';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Handoffs } from './handoff.ts';
-import { Screening, trunkCallerAllowed } from './screening.ts';
+import { findContact, phoneBookSection, suggestContact } from './phone-book.ts';
+import { Screening } from './screening.ts';
 import { CallStore } from './call-store.ts';
 import { carrierEstimate } from './rates.ts';
 import { availableGateways, chooseGateway, type GatewayId } from './gateways.ts';
@@ -40,6 +41,19 @@ const tools = () => [
     name: 'ask_operator',
     description: `Last resort. Ask ${config.ownerName}'s assistant (the operator) ONLY when the Standing profile and Context pack in your instructions cannot answer, or a judgement call is needed. Say one short "let me check" line first. The answer arrives within seconds as a private note starting with [OPERATOR MESSAGE]; act on it at once (pass on facts naturally, carry out instructions silently, never read the note aloud).`,
     parameters: { type: 'object', properties: { question: { type: 'string', description: 'Short, specific question' }, urgency: { type: 'string', enum: ['low', 'normal', 'high'] } }, required: ['question'] },
+  },
+  {
+    name: 'suggest_contact',
+    description: 'Propose a contact or lasting note about the other party for owner review. Use once per call, only for a durable fact. Never include task, payment or private callback details. For shared lines use the business name only. For saved contacts send only new notes. Never claim a suggestion was approved.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        name: { type: 'string', description: 'Name for a new entry' },
+        kind: { type: 'string', enum: ['person', 'business'] },
+        note: { type: 'string', description: 'Fact relevant across the person or business' },
+        numberNote: { type: 'string', description: 'Fact specific to this line' },
+      },
+    },
   },
   {
     name: 'send_dtmf',
@@ -278,6 +292,8 @@ export class CallManager extends EventEmitter {
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
       handoffMode,
     });
+    rt.phoneMatch = findContact(dest);
+    rt.rec.contactId = rt.phoneMatch?.id;
     rt.callerChannelId = `out-${rt.rec.id}`;
     this.byChannel.set(rt.callerChannelId, rt.rec.id);
     this.records.addTranscript(rt, 'event', `Dialling ${dest} (${endpoint})`);
@@ -484,7 +500,8 @@ export class CallManager extends EventEmitter {
       call_id: r.id, direction: r.direction,
       caller: r.direction === 'inbound' ? r.remoteParty : null,
       callee: r.direction === 'outbound' ? r.remoteParty : null,
-      caller_known: r.callerInfo ? r.callerInfo.known : null, caller_name: r.callerInfo?.name ?? null, caller_is_owner: r.callerInfo ? r.callerInfo.isOwner : null,
+      caller_known: r.callerInfo ? r.callerInfo.known : null, caller_trusted: r.callerInfo ? !!r.callerInfo.trusted : null,
+      caller_name: r.callerInfo?.name ?? null, caller_is_owner: r.callerInfo ? r.callerInfo.isOwner : null,
       objective: r.objective, instructions: r.instructions, context_pack: r.contextPack ?? '', started_at: r.createdAt,
     };
   }
@@ -596,11 +613,11 @@ export class CallManager extends EventEmitter {
     const trunk = source === 'landline' || source === 'cellular';
     const raw = String(ch.caller?.number || args[1] || 'unknown');
     const from = trunk && !/^\+?[0-9 ().-]{1,32}$/.test(raw) ? 'unknown' : raw;
-    if (trunk && config.inboundScreening && !trunkCallerAllowed(from)) {
+    const { match, ...callerInfo } = lookupCaller(from, trunk);
+    if (trunk && config.inboundScreening && !callerInfo.trusted) {
       await this.screening.rejectScreenedCall(ch, from, source);
       return;
     }
-    const callerInfo = lookupCaller(from, trunk);
     const voicemail = config.voicemailMode !== 'off';
     const afterRing = context === 'voicemail-ring';
     if (config.voicemailMode === 'unavailable' && !afterRing) {
@@ -620,6 +637,8 @@ export class CallManager extends EventEmitter {
       maxDurationSec: Math.min(voicemail ? config.voicemailMaxSeconds : config.defaultCallSeconds, config.maxCallSeconds),
       handoffMode: voicemail || !transfersEnabled() ? 'off' : config.handoffInboundMode,
     });
+    if (!voicemail) rt.phoneMatch = match;
+    rt.rec.contactId = match?.id;
     rt.callerChannelId = ch.id;
     this.byChannel.set(ch.id, rt.rec.id);
     rt.rec.status = 'ringing';
@@ -1047,6 +1066,11 @@ export class CallManager extends EventEmitter {
           } else {
             output = { status: 'queued', question_id: q.id, instruction: 'The operator is checking and will reply within a few seconds as a message starting with [OPERATOR MESSAGE]. Say at most one short "let me check" line (once), then stay quiet or give a very short holding line only if the other person speaks. When the note arrives, act on it at once: pass on facts naturally in your own words, and carry out instructions silently without reading them aloud.' };
           }
+        } else if (c.name === 'suggest_contact') {
+          if (rt.ended || rt.rec.voicemail || rt.aiDetached) throw new Error('No active conversation.');
+          const r = rt.rec;
+          suggestContact(r.id, r.direction === 'inbound' ? r.callerInfo?.number ?? '' : r.remoteParty, args, r.contactId);
+          output = { status: 'pending_owner_review' };
         } else if (c.name === 'send_dtmf') {
           await this.sendDtmf(rt.rec.id, String(args.digits ?? ''), 'agent');
           output = { status: 'sent', digits: args.digits };
@@ -1234,6 +1258,6 @@ export class CallManager extends EventEmitter {
     };
     const template = tpl.text.replace(' Reply in the language they are using; default to English.', '');
     const prompt = renderPrompt(template, { agentName: config.agentName, owner: config.ownerName, now, tz: config.timezone, direction: r.direction, disclosureOn: config.disclosureGreeting }, sections);
-    return prompt + '\n' + config.languages.instructions(r.language ?? config.languages.defaults[r.direction]);
+    return prompt + phoneBookSection(rt.phoneMatch) + '\n' + config.languages.instructions(r.language ?? config.languages.defaults[r.direction]);
   }
 }

@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- A private [phone book](docs/configuration.md#phone-book) supports personal greetings, shared business lines
+  and separate notes for each number. Voice agent suggestions require owner approval. Screening still uses the trusted list.
 - [Automatic routing](docs/configuration.md#automatic-gateway-selection) can choose the lowest permitted
   rate on an available MCP gateway. Fixed routing remains the default.
 - [Carrier rates](docs/configuration.md#carrier-rates) estimate Android and landline charges separately

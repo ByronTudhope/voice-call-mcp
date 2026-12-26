@@ -191,7 +191,7 @@ async function runScenarios(ua: SipUA, status: any): Promise<void> {
     check('rules restored and served again', !!back, `${Date.now() - tR} ms after restore; got ${JSON.stringify(g2?.data?.questions?.[0]?.operator_rules)}`);
     const cc = await tool('get_call_context', { call_id: callId });
     const keys = Object.keys(cc.data ?? {}).sort().join(',');
-    check('get_call_context returns the webhook payload shape', !cc.isError && keys === 'call_id,callee,caller,caller_is_owner,caller_known,caller_name,context_pack,direction,instructions,objective,started_at', keys + ` | direction=${cc.data?.direction} caller=${cc.data?.caller} callee=${cc.data?.callee}`);
+    check('get_call_context returns the webhook payload shape', !cc.isError && keys === 'call_id,callee,caller,caller_is_owner,caller_known,caller_name,caller_trusted,context_pack,direction,instructions,objective,started_at' && cc.data.caller_trusted === null, keys);
     check('questions do not carry call context beyond call_id/operator_rules', !('objective' in (pq?.[0] ?? {})) && !('context_pack' in (pq?.[0] ?? {})));
   }
   if (pq?.length) {

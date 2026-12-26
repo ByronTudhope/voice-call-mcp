@@ -280,6 +280,57 @@ the last stored copy remains available. A missing or invalid caller list grants 
 - `operator-rules.md`: guidance sent with every operator question.
 - `trusted-callers.json`: see below. Git-ignored.
 
+## Phone book
+
+Use the local owner account on the bridge host. The CLI shows private numbers and notes. Keep its output
+out of logs and shared terminals. This example saves a person with two labelled extensions.
+
+```bash
+docker compose exec -T bridge node src/phone-book-cli.ts save <<'JSON'
+{
+  "kind": "person", "name": "Sam", "greetByName": true,
+  "note": "Prefers mornings",
+  "numbers": [
+    { "number": "1001", "label": "desk", "note": "Weekdays only" },
+    { "number": "1003", "label": "other office" }
+  ]
+}
+JSON
+docker compose exec -T bridge node src/phone-book-cli.ts list
+```
+
+For a shared line use `"kind": "business"` and the business name. Leave `greetByName` off. Keep notes
+about the business, never individual employees. Each normalised number belongs to a single entry.
+The agent sees the contact note and only the current line's note. A personal greeting is optional and
+applies to conversational openings. It does not modify disclosure or voicemail.
+
+To edit, run `save` again with the same `id` and the full replacement. Omit the read-only `imported`,
+`trusted` and `isOwner` fields. Remove a manual entry with
+`docker compose exec -T bridge node src/phone-book-cli.ts delete ID`. Changes apply on future calls.
+
+The [trusted list](#trusted-callers) controls screening and ownership for each number independently.
+File entries appear automatically. A manual entry for a matching number supplies its name and notes
+until removed. To revoke trust or remove the file entry, edit the trusted list too. Never mark a shared
+number as the owner's. Business entries suppress owner recognition. Adding another number to an owner
+contact grants no privileges to that number.
+
+### Review suggestions
+
+Run `docker compose exec -T bridge node src/phone-book-cli.ts pending` to see proposals and their source
+call IDs. Substitute a suggestion ID below and choose one action.
+
+```bash
+docker compose exec -T bridge node src/phone-book-cli.ts dismiss ID
+docker compose exec -T bridge node src/phone-book-cli.ts approve ID
+echo '{"kind":"business","name":"Example Co","note":"Opens at nine"}' |
+  docker compose exec -T bridge node src/phone-book-cli.ts edit-approve ID
+```
+
+The agent can propose a name, kind, contact `note` or `numberNote` only for the current number.
+Check every field before approving. Edits replace only the fields supplied. Approval creates a
+new contact or appends notes to the matched entry. Dismissal leaves the phone book unchanged.
+Neither the voice agent nor the MCP client can approve suggestions.
+
 ## Trusted callers
 
 Edit `prompts/trusted-callers.json` on the host. The bridge reads it on each incoming call. Add your own
@@ -305,5 +356,5 @@ trusted numbers using the format below.
   callers get a busy signal or ring `SCREENED_RING_EXTENSION` for 30 seconds. Internal extensions bypass screening.
 - **Upgrading** from an earlier version? Your existing `INBOUND_LANDLINE_SCREENING` value now controls both
   gateways. Rename it to `INBOUND_SCREENING` when convenient. The new name takes precedence if both are set.
-- If the file is missing or invalid, a warning is logged and all callers are treated as unknown. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
+- If the file is missing or invalid, a warning is logged and all callers are treated as untrusted. New installs start with an empty list. Review existing entries, including any copied examples. Caller ID is a routing hint and cannot authenticate a caller.
 - Routine bridge logs mask phone numbers. Call records, webhook payloads and PBX diagnostics can contain full numbers.
