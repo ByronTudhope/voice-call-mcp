@@ -116,6 +116,8 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 
 | Variable | Default | Notes |
 |---|---|---|
+| `LIVE_LISTEN_ENABLED` | `false` | [Ring the owner on mute](handoff.md#live-listen) for incoming and outgoing agent calls. Uses `HANDOFF_TARGET` and `HANDOFF_RING_SECONDS` |
+| `LIVE_LISTEN_TAKEOVER_KEY` | `*` | One key on the owner's phone to take over. Choose a digit, `*` or `"#"` |
 | `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument |
 | `HANDOFF_INBOUND_MODE` | `off` | Same, for inbound calls the agent answers |
 | `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |

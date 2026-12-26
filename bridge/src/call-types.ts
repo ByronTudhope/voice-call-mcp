@@ -11,7 +11,7 @@ export type HandoffState = 'ringing' | 'briefing' | 'connected' | 'failed' | 'ca
 export interface HandoffInfo {
   mode: Exclude<HandoffMode, 'off'>;
   state: HandoffState;
-  requestedBy: 'agent' | 'operator';
+  requestedBy: 'agent' | 'operator' | 'owner';
   target: string;
   brief?: string;
   requestedAt: string;
@@ -121,7 +121,11 @@ export interface Runtime {
   drainWaiters: (() => void)[];
   ended: boolean;
   endedWebhookSent?: boolean;
-  handoff?: { ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number; ownerGone?: boolean; connecting?: boolean };
+  handoff?: {
+    ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number;
+    ownerGone?: boolean; connecting?: boolean; callerHeld?: boolean;
+    listener?: 'ringing' | 'joining' | 'listening';
+  };
   protectedSpeech?: boolean;
   muted?: boolean;              // monitored handoff or voicemail: transcription only
   aiDetached?: boolean;         // the voice AI left the call (handoff) but the call itself goes on

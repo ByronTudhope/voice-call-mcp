@@ -64,10 +64,58 @@ export class Handoffs {
     await sleep(300);
   }
 
+  private async dialOwner(rt: Runtime): Promise<void> {
+    const rec = rt.rec, h = rt.handoff!;
+    this.host.trackChannel(h.ownerChannelId, rec.id);
+    const num = /^\+?\d{3,15}$/.test(rec.remoteParty) ? rec.remoteParty : config.callerIdNum;
+    await this.host.ari.originate({
+      endpoint: `Local/${config.handoffTarget}@from-internal/n`, appArgs: `handoff,${rec.id}`,
+      callerId: `"${config.agentName}: ${rec.remoteParty.replace(/"/g, '')}" <${num}>`, timeout: config.handoffRingSeconds, channelId: h.ownerChannelId,
+    });
+  }
+
+  /** The owner's existing leg can become a handoff. Missing this call never interrupts the agent. */
+  async startListening(rt: Runtime): Promise<void> {
+    if (rt.ended || rt.ending || rt.handoff || rt.rec.calleeIsOwner || rt.rec.remoteParty === config.handoffTarget) return;
+    const h: NonNullable<Runtime['handoff']> = { ownerChannelId: `listen-${rt.rec.id}`, listener: 'ringing' };
+    rt.handoff = h;
+    try {
+      await this.dialOwner(rt);
+    } catch {
+      if (rt.handoff === h && h.listener === 'ringing') await this.dropListener(rt);
+      return;
+    }
+    if (rt.ended || rt.handoff !== h || h.ownerGone) {
+      await this.host.ari.hangup(h.ownerChannelId).catch(() => undefined);
+    } else if (h.listener === 'ringing') {
+      h.timer = setTimeout(() => {
+        if (rt.handoff === h && h.listener === 'ringing') void this.dropListener(rt);
+      }, (config.handoffRingSeconds + 5) * 1000);
+    }
+  }
+
+  private async dropListener(rt: Runtime): Promise<void> {
+    const id = rt.handoff!.ownerChannelId;
+    await this.onOwnerGone(rt);
+    await this.host.ari.hangup(id).catch(() => undefined);
+  }
+
+  /** Only the owner's ARI channel can trigger this, never caller or media DTMF. */
+  async takeOver(rt: Runtime): Promise<void> {
+    const h = rt.handoff;
+    if (h?.listener !== 'listening' || h.ownerGone || rt.ended || rt.ending || rt.rec.handoff) return;
+    const at = nowIso();
+    rt.rec.handoff = {
+      requestedBy: 'owner', mode: rt.rec.handoffMode === 'monitored' ? 'monitored' : 'cold',
+      target: config.handoffTarget, state: 'ringing', requestedAt: at, answeredAt: at,
+    };
+    await this.connectOwner(rt);
+  }
+
   async startHandoff(rt: Runtime, p: { mode?: HandoffMode; brief?: string; by: 'agent' | 'operator' }): Promise<void> {
     const rec = rt.rec;
     const mode = this.checkHandoff(rt, p.mode);
-    const h: NonNullable<Runtime['handoff']> = { ownerChannelId: `owner-${rec.id}-${Date.now().toString(36)}` };
+    const h: NonNullable<Runtime['handoff']> = rt.handoff?.listener ? rt.handoff : { ownerChannelId: `owner-${rec.id}-${Date.now().toString(36)}` };
     rt.handoff = h;
     rec.handoff = { mode, state: 'ringing', requestedBy: p.by, target: config.handoffTarget, brief: p.brief || undefined, requestedAt: nowIso() };
     this.host.records.addTranscript(rt, 'event', `Handoff (${mode}) to ${config.ownerName} requested by ${p.by === 'agent' ? config.agentName : 'the operator'}${p.brief ? `: ${p.brief}` : ''}`);
@@ -82,12 +130,13 @@ export class Handoffs {
       await this.host.ari.addToBridge(hold.id, rt.callerChannelId!);
       if (rt.ended) return;
       this.host.ari.startBridgeMoh(hold.id).catch(() => undefined); // no MOH class configured = silence
-      this.host.trackChannel(h.ownerChannelId, rec.id);
-      const num = /^\+?\d{3,15}$/.test(rec.remoteParty) ? rec.remoteParty : config.callerIdNum;
-      await this.host.ari.originate({
-        endpoint: `Local/${config.handoffTarget}@from-internal/n`, appArgs: `handoff,${rec.id}`,
-        callerId: `"${config.agentName}: ${rec.remoteParty.replace(/"/g, '')}" <${num}>`, timeout: config.handoffRingSeconds, channelId: h.ownerChannelId,
-      });
+      h.callerHeld = true;
+      if (h.listener) {
+        if (h.ownerGone) await this.failHandoff(rt, 'unavailable');
+        else if (h.listener === 'listening') await this.ownerReady(rt);
+        return; // If still ringing, onOwnerAnswered will finish the transfer.
+      }
+      await this.dialOwner(rt);
     } catch (e: any) {
       log('calls', `${rec.id} handoff setup failed: ${e.message}`);
       if (rt.handoff === h && !rec.handoff.answeredAt) await this.failHandoff(rt, 'unavailable');
@@ -100,13 +149,34 @@ export class Handoffs {
   }
 
   async onOwnerAnswered(rt: Runtime): Promise<void> {
-    const h = rt.handoff!, info = rt.rec.handoff!;
-    if (rt.ended || info.state !== 'ringing') { h.ownerGone = true; await this.host.ari.hangup(h.ownerChannelId).catch(() => undefined); return; }
+    const h = rt.handoff!, info = rt.rec.handoff;
+    if (rt.ended || h.ownerGone || (!h.listener && info?.state !== 'ringing')) {
+      await this.host.ari.hangup(h.ownerChannelId).catch(() => undefined);
+      return;
+    }
+    if (h.listener && h.listener !== 'ringing') return;
     if (h.timer) clearTimeout(h.timer);
-    info.answeredAt = nowIso();
-    try { await this.host.ari.addToBridge(rt.bridgeId!, h.ownerChannelId); }
-    catch (e: any) { log('calls', `${rt.rec.id} handoff bridge failed: ${e.message}`); await this.failHandoff(rt, 'unavailable'); return; }
+    if (h.listener) h.listener = 'joining';
+    else info!.answeredAt = nowIso();
+    try { await this.host.ari.addToBridge(rt.bridgeId!, h.ownerChannelId, !!h.listener); }
+    catch (e: any) {
+      if (rt.ended || rt.handoff !== h || h.ownerGone) return;
+      if (h.listener) await this.dropListener(rt);
+      else await this.failHandoff(rt, 'unavailable');
+      return;
+    }
     if (rt.ended || rt.handoff !== h || h.ownerGone) return;
+    if (h.listener) {
+      h.listener = 'listening';
+      this.host.records.addTranscript(rt, 'event', `${config.ownerName} joined on mute`);
+      if (!h.callerHeld) return;
+    }
+    await this.ownerReady(rt);
+  }
+
+  private async ownerReady(rt: Runtime): Promise<void> {
+    const h = rt.handoff!, info = rt.rec.handoff!;
+    info.answeredAt ??= nowIso();
     if (info.mode === 'cold') {
       this.host.records.addTranscript(rt, 'event', `${config.ownerName} answered`);
       await this.connectOwner(rt);
@@ -139,9 +209,16 @@ export class Handoffs {
       if (h.holdBridgeId) {
         await this.host.ari.stopBridgeMoh(h.holdBridgeId).catch(() => undefined);
         await this.host.ari.removeFromBridge(h.holdBridgeId, rt.callerChannelId!).catch(() => undefined);
+        if (stale()) return;
+        await this.host.ari.addToBridge(rt.bridgeId!, rt.callerChannelId!);
       }
-      if (stale()) return;
-      await this.host.ari.addToBridge(rt.bridgeId!, rt.callerChannelId!);
+      if (h.listener && !stale()) {
+        // Rejoin the same handset as a normal participant to restore speech and keypad input.
+        await this.host.ari.removeFromBridge(rt.bridgeId!, h.ownerChannelId);
+        if (stale()) return;
+        await this.host.ari.addToBridge(rt.bridgeId!, h.ownerChannelId);
+        h.listener = undefined;
+      }
     } catch (e: any) {
       log('calls', `${rt.rec.id} handoff connect failed: ${e.message}`);
       if (stale()) return;
@@ -200,7 +277,15 @@ export class Handoffs {
     const h = rt.handoff, info = rt.rec.handoff;
     if (!h || h.ownerGone) return;
     h.ownerGone = true;
-    if (rt.ended || !info) return;
+    if (h.timer) clearTimeout(h.timer);
+    if (rt.ended) return;
+    if (!info) {
+      rt.handoff = undefined;
+      this.host.records.addTranscript(rt, 'event', h.listener === 'listening' ? 'Live listener left' : 'Live listen unavailable');
+      return;
+    }
+    // Let startHandoff finish moving the caller before returning them from hold.
+    if (h.listener && !h.callerHeld && !h.connecting) return;
     if (info.state === 'connected') {
       rt.rec.endReason ??= 'owner_hangup';
       this.host.records.addTranscript(rt, 'event', `${config.ownerName} hung up`);
@@ -220,6 +305,7 @@ export class Handoffs {
     if (!h || !info || rt.ended || (info.state !== 'ringing' && info.state !== 'briefing')) return;
     if (h.timer) clearTimeout(h.timer);
     const wasBriefing = info.state === 'briefing';
+    h.listener = undefined;
     info.state = 'failed';
     info.failedAt = nowIso();
     info.failedReason = reason;

@@ -73,7 +73,11 @@ export class Ari extends EventEmitter {
     return this.req('POST', `/channels/${encodeURIComponent(channelId)}/continue`, { context, extension, priority });
   }
   createBridge(name: string) { return this.req('POST', '/bridges', { type: 'mixing', name }); }
-  addToBridge(bridgeId: string, channelId: string) { return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/addChannel`, { channel: channelId }); }
+  addToBridge(bridgeId: string, channelId: string, listenOnly = false) {
+    // Apply isolation on entry so no audio or keypad tones can leak before a separate mute request.
+    const options = listenOnly ? { mute: 'true', absorbDTMF: 'true', inhibitConnectedLineUpdates: 'true' } : {};
+    return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/addChannel`, { channel: channelId, ...options });
+  }
   removeFromBridge(bridgeId: string, channelId: string) { return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/removeChannel`, { channel: channelId }); }
   startBridgeMoh(bridgeId: string) { return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/moh`); }
   stopBridgeMoh(bridgeId: string) { return this.req('DELETE', `/bridges/${encodeURIComponent(bridgeId)}/moh`); }
