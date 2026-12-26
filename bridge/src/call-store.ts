@@ -40,7 +40,10 @@ export class CallStore {
       rt.lastStatus = rt.rec.status;
       this.emitEvent({ type: TERMINAL.includes(rt.rec.status) ? 'call_ended' : 'status', call_id: rt.rec.id, status: rt.rec.status, end_reason: rt.rec.endReason });
     }
-    if (rt.grok) { rt.rec.aiSeconds = rt.grok.seconds(); rt.rec.textItems = rt.grok.textItems; }
+    if (rt.grok || rt.outboundAnswer) {
+      rt.rec.aiSeconds = (rt.grok?.seconds() ?? 0) + (rt.outboundAnswer?.seconds() ?? 0);
+      rt.rec.textItems = (rt.grok?.textItems ?? 0) + (rt.outboundAnswer?.textItems() ?? 0);
+    }
     rt.rec.estimatedCostUsd = (rt.rec.aiSeconds / 60) * config.costPerMinute + rt.rec.textItems * config.costPerTextItem;
     this.persist(rt.rec, rt.ended);
   }

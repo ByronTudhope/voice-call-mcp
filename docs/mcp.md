@@ -11,7 +11,7 @@ The tool descriptions the server sends are the authoritative reference; this pag
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `language`, `greeting_id`, `handoff`, `callback` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
+| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `language`, `greeting_id`, `handoff`, `callback`, `outbound_voicemail` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
 | `list_callbacks` | none | Numbers, task IDs, claim and status. Times are Unix milliseconds. Excludes private task details |
 | `close_callback` | `task_id`, `status` | With owner approval, mark a task `completed` or `cancelled`. Stops any active AI session using its details |
 | `get_call_status` | `call_id` | Status (`queued`, `ringing`, `answered`, `completed`, `failed`, `busy`, `no_answer`, `rejected`), timings, `end_reason`, handoff state |
@@ -52,6 +52,11 @@ rate and total. Free rates return zero. Older calls without a saved rate snapsho
   the model to switch only within policy. Model speech is best effort. Exact scripts, disclosures and
   `say` are spoken as written, so supply them in a permitted language.
 - Set `handoff` to `off` or a mode allowed by `HANDOFF_ALLOWED_MODES`. The default is `HANDOFF_DEFAULT_MODE` when allowed, otherwise `off`.
+- Set `outbound_voicemail` to an object with the approved `name` (up to 64 characters), `reason` (up to
+  180 characters) and optional E.164 `callback_number`. Supply a `callback` task too. The selected line's
+  [return number](configuration.md#outbound-voicemail) is used when no number is supplied. The bridge
+  uses these approved fields for the recording and keeps the call context out of the message.
+
 - `callback`: optional [return-call task](#return-call-tasks) for the exact number dialled.
 
 ### Return-call tasks
@@ -222,6 +227,13 @@ With a webhook configured, a new message sends one notice. Use its `call_id` to 
 
 With `CALL_ENDED_WEBHOOK=true`, the usual `call_ended` event includes the outcome and full transcript
 and replaces the separate notice.
+
+### Outbound voicemail result
+
+`get_call_status` and `get_call_result` include `outbound_voicemail` after screening or a playback attempt.
+Its `state` is `skipped`, `attempted` or `played`. `played` means the bridge received Asterisk's playback
+completion event. The remote mailbox's delivery or retention cannot be verified. A recognised mailbox
+sets `outcome` to `voicemail` and leaves an unfinished callback task open under its original expiry rules.
 
 ### `call_ended`
 

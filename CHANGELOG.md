@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Opt in to leaving an approved outbound voicemail with a reachable return number and a callback task.
+  The bridge waits for a recording cue and reports playback separately from mailbox delivery.
+
 - [Inbound schedules](docs/configuration.md#inbound-schedules) can send calls to a phone, the agent or
   voicemail by line and local time. Install the updated dialplan before enabling phone routes.
 - [Return-call tasks](docs/mcp.md#return-call-tasks) can temporarily admit a dialled number through screening.
