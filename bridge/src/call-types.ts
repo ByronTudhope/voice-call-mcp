@@ -1,3 +1,4 @@
+import type { PhoneMatch } from './phone-book.ts';
 import type { CallerInfo } from './callers.ts';
 import type { HandoffMode } from './config.ts';
 import type { BaseTemplate } from './prompt.ts';
@@ -38,7 +39,8 @@ export interface CallRecord {
   calleeIsOwner: boolean;
   handoffMode?: HandoffMode;    // whether/how the agent may hand this call to the owner (handoff_to_owner)
   handoff?: HandoffInfo;        // the latest handoff attempt on this call
-  callerInfo?: CallerInfo;      // inbound only: caller ID lookup against trusted-callers.json
+  contactId?: string;
+  callerInfo?: CallerInfo;
   liveUpdates: string[];
   maxDurationSec: number;
   mode: 'mock' | 'live';
@@ -108,6 +110,7 @@ export interface Runtime {
   fnQuestions: Set<string>;     // questions whose function_call_output has not been sent yet
   lastStatus?: CallStatus;
   baseTemplate?: BaseTemplate;
+  phoneMatch?: PhoneMatch;
   responseActive: boolean;
   wantResponse: boolean;
   responseQueued: boolean;

@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- A private [phone book](docs/configuration.md#phone-book) supports personal greetings, shared business lines
+  and separate notes for each number. Voice agent suggestions require owner approval. Screening still uses the trusted list.
 - The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator
   questions into `data/voice.sqlite`. Read the [upgrade and recovery steps](docs/setup.md#sqlite-upgrade-and-recovery)
   before switching. New calls and MCP edits are stored only in SQLite.

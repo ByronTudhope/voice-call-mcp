@@ -12,7 +12,7 @@ type Gateway = MissedCallScreenedPayload['source'];
  *  (extension-style IDs like "1001" never count on a trunk, withheld numbers never do). */
 export function trunkCallerAllowed(from: string): boolean {
   const c = lookupCaller(from, true);
-  return c.known && normalizeNumber(from).startsWith('+');
+  return c.trusted === true && normalizeNumber(from).startsWith('+');
 }
 
 export class Screening {

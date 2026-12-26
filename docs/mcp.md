@@ -91,6 +91,7 @@ These are the functions the Grok voice session can call. They're listed so you k
 | Function | When |
 |---|---|
 | `ask_operator(question, urgency)` | It needs a fact or decision it doesn't have |
+| `suggest_contact(name?, kind?, note?, numberNote?)` | Proposes a lasting contact or note for [owner review](configuration.md#review-suggestions) |
 | `send_dtmf(digits)` | Navigating a phone menu |
 | `end_call(outcome, summary, follow_ups?)` | After saying goodbye |
 | `handoff_to_owner(brief)` | The owner needs to speak to the other party. Only offered when the call's handoff mode isn't `off` and the other party isn't the owner |
@@ -113,11 +114,12 @@ Sent when the bridge creates an outbound call or accepts an inbound call, before
 
 ```json
 {"call_id": "...", "direction": "inbound", "caller": "+447700900123", "callee": null,
- "caller_known": true, "caller_name": "Sam", "caller_is_owner": true,
+ "caller_known": true, "caller_trusted": true, "caller_name": "Sam", "caller_is_owner": true,
  "objective": "...", "instructions": "...", "context_pack": "...", "started_at": "2026-01-01T12:00:00.000Z"}
 ```
 
-`caller_known`, `caller_name` and `caller_is_owner` are `null` on outbound calls.
+`caller_known` includes saved contacts. Only `caller_trusted` indicates membership in the screening list.
+`caller_is_owner` applies to the current number only. These flags and `caller_name` are `null` on outbound calls.
 
 ### `missed_call_screened`
 
