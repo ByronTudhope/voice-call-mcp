@@ -24,7 +24,9 @@ retrying. To discard a stale environment draft, remove only `data/dashboard-pend
 the bridge is stopped. This leaves saved SQLite preferences intact.
 
 Finish active calls before recreating the bridge with `docker compose up -d --force-recreate bridge`.
-Use the [Desktop Compose commands](desktop.md) on macOS and Windows. When a change affects Asterisk,
+On macOS and Windows, include [both desktop overlays](dashboard.md) when recreating the bridge.
+For a host port set by Compose, change the published port in the host file and keep the container port fixed.
+When a change affects Asterisk,
 [render, install and reload its configuration](asterisk.md) before reconnecting. For a separate PBX,
 update the corresponding settings on that host too. The dashboard never deploys PBX files or restarts
 services. Check registrations and connectivity after the change.

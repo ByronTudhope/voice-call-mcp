@@ -4,7 +4,8 @@ Run the bridge and mock voice service on macOS or Windows. Asterisk stays on a p
 The [single-host Linux setup](setup.md) is unchanged. Use a disposable PBX without gateways for the checks below.
 
 Only the desktop initiates SSH (TCP 22 over your LAN or VPN). The bridge, mock and SSH client share a Docker
-network namespace. The desktop publishes only MCP on `127.0.0.1:8790`, with the usual bearer token.
+network namespace. The desktop publishes MCP on `127.0.0.1:8790`, with the usual bearer token.
+The optional [dashboard overlay](dashboard.md) publishes a second loopback port for the administrator.
 
 | Connection | Route |
 |---|---|
