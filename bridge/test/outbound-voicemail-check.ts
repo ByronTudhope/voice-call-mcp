@@ -93,8 +93,8 @@ async function setup(callbackTask = true, number: string | null = '+447700900004
   const ari = new FakeAri();
   const calls = new CallManager(ari as unknown as Ari);
   const rec = await calls.makeCall({ destination: '1001', objective: 'PRIVATE-OBJECTIVE', confirm: true,
+    callback: callbackTask ? { purpose: 'appointment', constraints: 'PRIVATE-LIMITS', permitted_actions: ['confirm'] } : undefined,
     contextPack: 'PRIVATE-PACK', outboundVoicemail: { ...message, callbackNumber: number ?? undefined } });
-  if (callbackTask) rec.callbackTaskId = 'synthetic-task';
   ari.emit('event', { type: 'StasisStart', args: ['outbound', rec.id], channel: { id: `out-${rec.id}` } });
   await tick();
   const audio: Buffer[] = [];
@@ -139,7 +139,7 @@ try {
     f.media.emit('audio', cue);
     assert.equal(force(speaker).length, 1);
     assert.equal(f.rec.outboundVoicemail?.state, 'played');
-    assert.equal(f.calls.result(f.rec.id).callback_task_id, 'synthetic-task');
+    assert.equal(f.calls.result(f.rec.id).callback_task_id, f.rec.id);
     assert.equal(f.rec.outcome, 'voicemail');
     assert.equal(f.ari.originated.length, 1);
     await f.calls.shutdown();
@@ -155,6 +155,16 @@ try {
     assert.deepEqual(f.rec.outboundVoicemail, { state: 'attempted', reason: 'interrupted' });
     assert.equal(f.flushed(), 1);
     assert.equal(force(speaker).length, 1);
+    await f.calls.shutdown();
+  }
+  {
+    const f = await setup();
+    f.transcript(voicemail);
+    f.calls.closeCallback(f.rec.id, 'cancelled');
+    f.media.emit('audio', cue);
+    await tick();
+    assert.equal(f.speaker(), undefined);
+    assert.equal(f.rec.outboundVoicemail?.reason, 'callback_task_required');
     await f.calls.shutdown();
   }
   for (const [callbackTask, number, transcript, expected] of [

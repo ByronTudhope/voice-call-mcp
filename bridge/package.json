@@ -19,7 +19,7 @@
     "test:register": "node test/sip-ua.ts register",
     "test:echo": "node test/sip-ua.ts echo",
     "test:e2e": "node test/e2e.ts",
-    "test": "node test/storage-check.ts && node test/runtime-check.ts && node test/callers-check.ts && node test/privacy-check.ts && node test/screening-check.ts && node test/webhook-check.ts && node test/handoff-check.ts && node test/outbound-gate-check.ts && node test/outbound-voicemail-check.ts && node test/call-ended-check.ts && node test/say-check.ts && node test/stdio-check.ts",
+    "test": "node test/storage-check.ts && node test/phone-book-check.ts && node test/callback-check.ts && node test/schedule-check.ts && node test/runtime-check.ts && node test/callers-check.ts && node test/privacy-check.ts && node test/screening-check.ts && node test/webhook-check.ts && node test/handoff-check.ts && node test/outbound-gate-check.ts && node test/gateway-routing-check.ts && node test/outbound-voicemail-check.ts && node test/call-ended-check.ts && node test/say-check.ts && node test/stdio-check.ts",
     "stdio": "node src/stdio.ts"
   },
   "engines": {
