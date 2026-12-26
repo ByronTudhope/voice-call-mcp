@@ -118,8 +118,9 @@ an audio file. See [Call Operator delivery](mcp.md#voicemail).
 |---|---|---|
 | `LIVE_LISTEN_ENABLED` | `false` | [Ring the owner on mute](handoff.md#live-listen) for incoming and outgoing agent calls. Uses `HANDOFF_TARGET` and `HANDOFF_RING_SECONDS` |
 | `LIVE_LISTEN_TAKEOVER_KEY` | `*` | One key on the owner's phone to take over. Choose a digit, `*` or `"#"` |
-| `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument |
-| `HANDOFF_INBOUND_MODE` | `off` | Same, for inbound calls the agent answers |
+| `HANDOFF_ALLOWED_MODES` | `warm,cold,monitored` when unset | Comma-separated modes the Call Operator may request. `off` or an empty value disables all transfers. See [handoff permissions](handoff.md#handoff-permissions) |
+| `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument. Falls back to `off` if the configured mode is outside the allowlist |
+| `HANDOFF_INBOUND_MODE` | `off` | Agent handoff mode for inbound calls. Full transfer disable takes precedence |
 | `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |
 | `HANDOFF_CONNECT_TONE` | `true` | Play a short tone only to the person receiving the handoff once connected |
 | `HANDOFF_WAIT_AUDIO` | `ringback` | Other party's audio until connected, including during the brief. Choose `ringback`, `music` or `silence` |

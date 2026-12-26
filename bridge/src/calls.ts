@@ -7,7 +7,7 @@ import { Handoffs } from './handoff.ts';
 import { Screening, trunkCallerAllowed } from './screening.ts';
 import { CallStore } from './call-store.ts';
 import path from 'node:path';
-import { config, log, realWorldEnabled, type HandoffMode } from './config.ts';
+import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
   type CallRecord, type OperatorQuestion, type InboundContext, type DefaultContext, type CallEvent,
@@ -73,7 +73,7 @@ const HANDOFF_TOOLS = [
 ];
 
 /** Handoff tools are offered only when the call allows a handoff and the other party is not the owner themselves. */
-function handoffAllowed(r: CallRecord): boolean { return !!r.handoffMode && r.handoffMode !== 'off' && !r.calleeIsOwner; }
+function handoffAllowed(r: CallRecord): boolean { return transfersEnabled() && !!r.handoffMode && r.handoffMode !== 'off' && !r.calleeIsOwner; }
 
 function toolDefs(rt?: Runtime) {
   return [...TOOLS, ...(rt && handoffAllowed(rt.rec) ? HANDOFF_TOOLS : [])].map((t) => (config.toolFormat === 'nested'
@@ -232,6 +232,8 @@ export class CallManager extends EventEmitter {
   async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode }): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
+    const handoffMode = p.handoff ?? outboundHandoffDefault();
+    assertHandoffModeAllowed(handoffMode);
     let dest = p.destination.trim();
     let endpoint: string;
     if (/^\d{2,6}$/.test(dest)) {
@@ -257,7 +259,7 @@ export class CallManager extends EventEmitter {
       direction: 'outbound', destination: dest, remoteParty: dest, objective: p.objective,
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
-      handoffMode: p.handoff ?? config.handoffDefaultMode,
+      handoffMode,
     });
     rt.callerChannelId = `out-${rt.rec.id}`;
     this.byChannel.set(rt.callerChannelId, rt.rec.id);
@@ -584,7 +586,7 @@ export class CallManager extends EventEmitter {
       objective: voicemail ? 'Take a voicemail.' : `Answer an inbound call${source === 'cellular' ? ' (cellular)' : source === 'landline' ? ' (landline)' : ''} for ${config.ownerName}: help the caller or take a message.`,
       instructions: voicemail ? '' : this.inbound.instructions, conversationContext: voicemail ? '' : this.inbound.context, contextPack: '', contact: '', calleeIsOwner: callerInfo.isOwner, callerInfo,
       maxDurationSec: Math.min(voicemail ? config.voicemailMaxSeconds : config.defaultCallSeconds, config.maxCallSeconds),
-      handoffMode: voicemail ? 'off' : config.handoffInboundMode,
+      handoffMode: voicemail || !transfersEnabled() ? 'off' : config.handoffInboundMode,
     });
     rt.callerChannelId = ch.id;
     this.byChannel.set(ch.id, rt.rec.id);
