@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { readEnv, updateEnv } from '../../scripts/env-file.ts';
 import { Setup, portFree } from '../../scripts/setup/core.ts';
 import { startWeb } from '../../scripts/setup/web.ts';
@@ -44,6 +45,18 @@ try {
   assert.ok(after.HT813_GW_PASSWORD);
   assert.equal(after.MCP_TOKEN, original.MCP_TOKEN);
   assert.ok(!after.DASHBOARD_PASSWORD);
+  const db = new DatabaseSync(path.join(root, 'data', 'voice.sqlite'));
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO settings VALUES ('VOICE_LANGUAGE_POLICY', 'allowlist'), ('VOICE_LANGUAGES', 'fr'),
+      ('INBOUND_VOICE_LANGUAGE', 'fr'), ('OUTBOUND_VOICE_LANGUAGE', 'fr');`);
+  db.close();
+  updateEnv(setup.file, { VOICE_LANGUAGE_POLICY: null, VOICE_LANGUAGES: null,
+    INBOUND_VOICE_LANGUAGE: null, OUTBOUND_VOICE_LANGUAGE: 'fr-CA' });
+  const resumed = setup.state();
+  assert.equal(resumed.values.INBOUND_VOICE_LANGUAGE, 'fr');
+  assert.equal(resumed.values.OUTBOUND_VOICE_LANGUAGE, 'fr-CA');
+  assert.throws(() => setup.save({ ...resumed.values, INBOUND_VOICE_LANGUAGE: 'en' }, resumed.revision), /not permitted/);
+  assert.equal(readEnv(setup.file).INBOUND_VOICE_LANGUAGE, undefined);
   const admin = 'synthetic-dashboard-test';
   setup.save({ ...setup.state().values, platform: 'Docker Desktop', PBX_SSH_HOST: '192.168.1.26',
     DASHBOARD_PASSWORD: admin }, setup.state().revision);

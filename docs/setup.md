@@ -31,8 +31,9 @@ when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
    Leave this field empty to keep the existing password or leave the dashboard off on a new install.
    Save to initialise missing secrets. Reopen to resume. Existing passwords are kept unless
    replaced explicitly. Custom prompts, contacts and unrelated settings are preserved.
-   The wizard reads SQLite preferences when the corresponding environment setting is absent.
-   Edits become explicit `.env` overrides. Use one literal `KEY=value` assignment per line.
+   The wizard checks edits against all saved preferences, including language restrictions.
+   Explicit `.env` values take precedence over SQLite. Edits become `.env` overrides.
+   Use one literal `KEY=value` assignment per line.
 3. **Run the isolated test.** The wizard builds the production bridge and runs
    [the mock suite](../scripts/ci-mock-calls.sh) on a disposable, offline Docker network.
    It verifies SIP registration, MCP authentication, synthetic audio in both directions and

@@ -82,9 +82,11 @@ export class Setup {
     if (fs.existsSync(dbPath)) {
       const db = new DatabaseSync(dbPath, { readOnly: true });
       try {
-        const get = db.prepare('SELECT value FROM settings WHERE key = ?');
-        for (const { key } of fields) {
-          if (settingKeys.has(key)) env[key] = String(get.get(key)?.value ?? env[key]);
+        for (const { key, value } of db.prepare('SELECT key, value FROM settings').all()) {
+          if (typeof key !== 'string' || !settingKeys.has(key) || typeof value !== 'string') {
+            throw new Error('Unsupported stored setting.');
+          }
+          env[key] = value;
         }
       } finally { db.close(); }
     }
