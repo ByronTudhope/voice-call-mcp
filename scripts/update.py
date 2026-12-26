@@ -326,6 +326,7 @@ def apply(project, version, current, window=None):
     clean_tree(project.root)
     if project.current()[0] != current or project.services(current) != (tag, peers):
         raise Deferred("The running services changed during update preparation.")
+    project.require_idle(locked=False)
     check_window()
     try:
         fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -381,6 +382,26 @@ def apply(project, version, current, window=None):
     print(f"Installed {version.name} ({version.commit}), image {candidate}.")
 
 
+def record_check(root, current, commit, name, version):
+    data = root / "data"
+    if not data.is_dir() or (data / MARKER).exists():
+        return
+    status = {
+        "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "track": version.track, "current": name or "local", "revision": commit or current,
+        "target": version.name, "target_revision": version.commit,
+    }
+    try:
+        with tempfile.TemporaryDirectory(dir=data) as work:
+            path = Path(work) / "update-status.json"
+            with path.open("w", encoding="utf-8") as pending:
+                json.dump(status, pending)
+            path.chmod(0o600)
+            path.replace(data / path.name)
+    except OSError:
+        print("Could not save the last update check in data/.")
+
+
 def settings(path):
     defaults = {"UPDATE_TRACK": "stable", "UPDATE_AUTO_INSTALL": "false", "UPDATE_MAINTENANCE_WINDOW": ""}
     if path.is_file():
@@ -417,15 +438,16 @@ def main(argv=None):
         print(f"Current: {name or 'unlabelled'} ({commit or current}).")
         version = target(track)
         print(f"Target on {track}: {version.name} ({version.commit}).")
+        record_check(project.root, current, commit, name, version)
         if commit == version.commit:
             print("Already up to date.")
             return 0
-        if args.action == "apply":
-            if args.commit != version.commit:
-                raise Deferred("The target changed after approval. Run check again.")
-            apply(project, version, current)
-        if args.action == "scheduled" and auto == "true":
-            apply(project, version, current, window=config["UPDATE_MAINTENANCE_WINDOW"])
+        if args.action == "apply" and args.commit != version.commit:
+            raise Deferred("The target changed after approval. Run check again.")
+        if args.action == "apply" or (args.action == "scheduled" and auto == "true"):
+            window = config["UPDATE_MAINTENANCE_WINDOW"] if args.action == "scheduled" else None
+            apply(project, version, current, window=window)
+            record_check(project.root, *project.current(), version)
         return 0
     except Deferred as error:
         print(f"Deferred: {error}")
