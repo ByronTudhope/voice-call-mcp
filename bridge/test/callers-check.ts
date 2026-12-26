@@ -1,3 +1,4 @@
+import { testDataDir } from './test-data.ts';
 // Trusted callers: lookup + number normalisation, per-call re-read, Caller section in the prompt, webhook/context fields.
 // No calls, no network.   cd bridge && node test/callers-check.ts
 import fs from 'node:fs';
@@ -5,9 +6,9 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 const repo = path.resolve(import.meta.dirname, '../..');
 process.env.OWNER_NAME = 'Alex'; process.env.HOME_COUNTRY_CODE = '971';
-process.env.DATA_DIR = '/tmp/mcp-voice-calls-callers-test'; fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
+process.env.DATA_DIR = testDataDir();
 process.env.PROMPT_FILE = path.join(repo, 'prompts/base.md');
-const tmp = '/tmp/mcp-voice-calls-callers-test/trusted.json';
+const tmp = path.join(process.env.DATA_DIR, 'trusted.json');
 process.env.TRUSTED_CALLERS_FILE = tmp;
 const { config } = await import('../src/config.ts');
 const { normalizeNumber, lookupCaller, callerSection, maskNumber } = await import('../src/callers.ts');
@@ -68,7 +69,7 @@ ck('outbound calls have no Caller section', !outb.includes('# Caller (from calle
 ck('{{CALLER}} placeholder is in the live base.md and the built-in copy', fs.readFileSync(process.env.PROMPT_FILE, 'utf8').includes('{{CALLER}}') && fs.readFileSync(path.join(repo, 'bridge/src/prompt.ts'), 'utf8').includes('{{CALLER}}'));
 // dropping the placeholder must not lose the Caller section
 const noPh = fs.readFileSync(process.env.PROMPT_FILE, 'utf8').replace('{{CALLER}}', '');
-const tp = path.join('/tmp/mcp-voice-calls-callers-test', 'nocaller.md'); fs.writeFileSync(tp, noPh); (config as any).promptFile = tp;
+const tp = path.join(process.env.DATA_DIR, 'nocaller.md'); fs.writeFileSync(tp, noPh); (config as any).promptFile = tp;
 ck('file without {{CALLER}}: section is appended, not lost', cm.buildInstructions(rt('+971555555555')).includes('Unknown number.'));
 (config as any).promptFile = process.env.PROMPT_FILE;
 
@@ -79,6 +80,5 @@ ck('payload: owner -> caller_known/caller_name/caller_is_owner', p1.caller_known
 ck('payload: unknown -> known=false, name=null, owner=false', p2.caller_known === false && p2.caller_name === null && p2.caller_is_owner === false);
 ck('payload: outbound -> the three fields are null', p3.caller_known === null && p3.caller_name === null && p3.caller_is_owner === null && p3.callee === '1003');
 
-fs.rmSync('/tmp/mcp-voice-calls-callers-test', { recursive: true, force: true });
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);

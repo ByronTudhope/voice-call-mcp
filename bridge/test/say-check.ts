@@ -1,16 +1,13 @@
+import { testDataDir } from './test-data.ts';
 // say tool: force_message sent verbatim, wait-vs-interrupt behaviour, guards. Fake ARI + fake Grok session, no network.
 // Run: node test/say-check.ts
-import os from 'node:os';
-import fs from 'node:fs';
-import path from 'node:path';
 import { EventEmitter } from 'node:events';
 
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'say-'));
+process.env.DATA_DIR = testDataDir();
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 delete process.env.CALL_WEBHOOK_URL;
 const { CallManager } = await import('../src/calls.ts');
-(await import('../src/store.ts')).ensureDirs();
 
 class FakeAri extends EventEmitter {
   connected = true;

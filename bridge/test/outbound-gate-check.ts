@@ -1,8 +1,8 @@
+import { testDataDir } from './test-data.ts';
 // Outbound gate: make_call(confirm=true) is the single gate; any well-formed E.164 passes (with both flags on) except
 // premium/short-code ranges. Fake ARI that THROWS if originate is called: no call can be placed from this test.
 //   cd bridge && node test/outbound-gate-check.ts
-process.env.DATA_DIR = '/tmp/mcp-voice-calls-gate-test';
-import fs from 'node:fs'; fs.mkdirSync('/tmp/mcp-voice-calls-gate-test', { recursive: true });
+process.env.DATA_DIR = testDataDir();
 import { EventEmitter } from 'node:events';
 const { config } = await import('../src/config.ts');
 const { CallManager } = await import('../src/calls.ts');
@@ -33,6 +33,5 @@ config.callWebhookUrl = '';
 await tryCall('1006');
 ck('Siperb extension respects the PBX group limit', route === 'Local/1006@from-internal/n');
 await cm.shutdown();
-fs.rmSync('/tmp/mcp-voice-calls-gate-test', { recursive: true, force: true });
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);

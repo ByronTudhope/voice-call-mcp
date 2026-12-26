@@ -1,5 +1,17 @@
-// All configuration comes from environment variables (docker compose env_file: .env).
-const env = process.env;
+// Only bridge preferences can come from SQLite. Keep deployment, credentials,
+// dialling permissions and features requiring explicit opt-in in the environment.
+export const settingKeys = new Set([
+  'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
+  'BARGE_IN_SEND_CANCEL', 'OWNER_NAME', 'AGENT_NAME', 'OWNER_TIMEZONE', 'AI_CALLER_ID_NAME', 'AI_CALLER_ID_NUM',
+  'DISCLOSURE_GREETING', 'DISCLOSURE_TEXT', 'INBOUND_DISCLOSURE_TEXT', 'DEFAULT_CALL_SECONDS',
+  'MAX_CALL_SECONDS', 'RING_TIMEOUT_SECONDS', 'INBOUND_ANSWER_DELAY_MS', 'VOICEMAIL_GREETING',
+  'VOICEMAIL_RING_SECONDS', 'VOICEMAIL_MAX_SECONDS', 'MAX_CONCURRENT_CALLS', 'COST_PER_MINUTE_USD',
+  'COST_PER_TEXT_ITEM_USD', 'CALL_WEBHOOK_TIMEOUT_MS', 'SCREENED_CALL_DEBOUNCE_MS', 'WAIT_DEFAULT_SECONDS',
+  'WAIT_MAX_SECONDS', 'MAX_CONTEXT_PACK_CHARS', 'OPERATOR_QUESTION_TIMEOUT_SECONDS', 'HANDOFF_CONNECT_TONE',
+  'HANDOFF_RING_SECONDS', 'HANDOFF_BRIEF_MAX_SECONDS', 'HANDOFF_MONITOR_MAX_SECONDS',
+]);
+
+let env: NodeJS.ProcessEnv = process.env;
 const bool = (v: string | undefined, d = false) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
 const int = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Math.trunc(Number(v)) : d);
 const num = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Number(v) : d);
@@ -8,7 +20,7 @@ export type HandoffMode = 'off' | 'warm' | 'cold' | 'monitored';
 export const HANDOFF_MODES: HandoffMode[] = ['off', 'warm', 'cold', 'monitored'];
 const handoffMode = (v: string | undefined, d: HandoffMode): HandoffMode => { const m = (v ?? '').trim().toLowerCase(); return (HANDOFF_MODES as string[]).includes(m) ? m as HandoffMode : d; };
 
-export const config = {
+const parseConfig = (env: NodeJS.ProcessEnv) => ({
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
   xaiKey: env.XAI_API_KEY ?? '',
   liveUrl: str(env.XAI_REALTIME_URL, 'wss://api.x.ai/v1/realtime'),
@@ -98,12 +110,27 @@ export const config = {
   handoffRingSeconds: Math.max(5, int(env.HANDOFF_RING_SECONDS, 30)),
   handoffBriefMaxSec: Math.max(5, int(env.HANDOFF_BRIEF_MAX_SECONDS, 30)),     // warm/monitored: connect anyway after this
   handoffMonitorMaxSec: Math.max(60, int(env.HANDOFF_MONITOR_MAX_SECONDS, 3600)), // monitored: stop monitoring (call continues) after this
-};
+});
+
+export const config = parseConfig(env);
+
+export function applySettings(saved: Record<string, string>): void {
+  const effective = { ...process.env };
+  for (const [key, value] of Object.entries(saved)) {
+    if (!settingKeys.has(key)) throw new Error('Unsupported stored setting');
+    effective[key] ??= value;
+  }
+  const next = parseConfig(effective);
+  validateConfig(effective, next);
+  env = effective;
+  Object.assign(config, next);
+}
 
 /** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
 export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling;
 
-export function validateConfig(): void {
+export function validateConfig(values = env, current = config): void {
+  const env = values, config = current;
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
     'LIVE_LISTEN_ENABLED', 'HANDOFF_CONNECT_TONE', 'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
     if (env[key] && !/^(1|0|true|false|yes|no|on|off)$/i.test(env[key])) throw new Error('Invalid ' + key);
