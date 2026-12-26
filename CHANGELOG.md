@@ -5,8 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
-- [Run the bridge on Docker Desktop](docs/desktop.md) on macOS or Windows with a separate Linux Asterisk over SSH.
-  Existing Linux installs need no changes.
+- Callers hear ringing during handoffs, including private briefings. Set `HANDOFF_WAIT_AUDIO` to `music` or `silence` to change it.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
 - Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
   message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.
@@ -14,6 +13,8 @@ minor versions may include breaking changes.
   `INBOUND_SCREENING` defaults to `true`. Existing `INBOUND_LANDLINE_SCREENING` values apply to both
   gateways until you switch to the new name. Missed-call alerts identify the gateway and group repeats per line.
 - After a handoff, only the person taking the call hears a short connection tone. Set `HANDOFF_CONNECT_TONE=false` to disable it.
+- [Run the bridge on Docker Desktop](docs/desktop.md) on macOS or Windows with a separate Linux Asterisk over SSH.
+  Existing Linux installs need no changes.
 
 ## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
 

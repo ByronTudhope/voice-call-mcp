@@ -16,7 +16,7 @@ What it does:
   and landline calls. By default, only trusted callers reach the agent. Other callers ring a fallback
   phone or get a busy signal. Webhooks can notify your operator of missed calls.
 - **Ask the operator**: the voice agent asks your agent for a fact or decision and relays the answer.
-- **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored), with hold music if configured.
+- **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored). The other party hears ringing, music or silence while they wait.
 - **[Live listen](docs/handoff.md#live-listen)** rings your phone so you can hear both sides on mute. Press a key to take over.
 - **Say exactly this**: the `say` tool makes the voice agent speak your exact words mid-call, optionally interrupting her.
 - **[Voicemail](docs/configuration.md#voicemail)** can take every incoming call that passes screening or just the ones you miss.
