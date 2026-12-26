@@ -18,7 +18,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('make_call', {
     title: 'Place a phone call with the Grok voice agent',
-    description: `Dial a destination and let the Grok voice agent hold the conversation. ONLY local test extensions in the allowlist (${config.allowedExtensions.join(', ')}) can be called; real-world numbers are ${realWorldEnabled() ? `ENABLED via the Android gateway: pass the number in full E.164 with a leading + (e.g. +14155550123), still only with confirm=true; malformed and premium-rate numbers are refused` : 'disabled'}. Get explicit user approval for this specific call first, then pass confirm=true. Returns a call_id. Then loop wait_for_question(call_id, since_seq) to receive the agent's questions within ~100 ms and answer_question immediately.`,
+    description: `Dial a destination and let the Grok voice agent hold the conversation. ONLY local test extensions in the allowlist (${config.allowedExtensions.join(', ')}) can be called; real-world numbers are ${realWorldEnabled() ? `ENABLED subject to gateway country rules: pass the number in full E.164 with a leading + (e.g. +14155550123), still only with confirm=true; malformed and premium-rate numbers are refused` : 'disabled'}. Get explicit user approval for this specific call first, then pass confirm=true. Returns a call_id. Then loop wait_for_question(call_id, since_seq) to receive the agent's questions within ~100 ms and answer_question immediately.`,
     inputSchema: {
       destination: z.string().describe('Local extension ("1001") or, real-world numbers in full E.164 with a leading +, e.g. "+14155550123"'),
       objective: z.string().describe('What the call should achieve'),
@@ -33,7 +33,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
     },
   }, wrap(async (a: any) => {
     const r = await calls.makeCall({ destination: a.destination, objective: a.objective, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
-    return { call_id: r.id, status: r.status, mode: r.mode, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+    return { call_id: r.id, status: r.status, gateway: r.gateway, mode: r.mode, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
   }));
 
   s.registerTool('get_call_status', {
@@ -43,7 +43,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
   }, wrap((a: any) => {
     const r = calls.get(a.call_id);
     if (!r) throw new Error(`Unknown call ${a.call_id}`);
-    return { call_id: r.id, status: r.status, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff: r.handoff, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
+    return { call_id: r.id, status: r.status, gateway: r.gateway, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff: r.handoff, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
   }));
 
   s.registerTool('get_call_transcript', {
@@ -191,7 +191,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
         && !config.callWebhookUrl && !config.androidGwEnabled && !config.realWorldDialling
         && config.handoffDefaultMode === 'off' && config.handoffInboundMode === 'off',
       ari_connected: ari.connected, voice_mode: config.mode, model: config.model, live_key_present: !!config.xaiKey, agent_name: config.agentName, disclosure_greeting: config.disclosureGreeting,
-      allowed_extensions: config.allowedExtensions, real_world_dialling: realWorldEnabled(), real_world_gate: 'make_call confirm=true; E.164 only; premium ranges refused', extension_1001_state: ext1001,
+      allowed_extensions: config.allowedExtensions, real_world_dialling: realWorldEnabled(), real_world_gate: 'make_call confirm=true; E.164 only; premium ranges and gateway country rules enforced', extension_1001_state: ext1001,
       active_calls: calls.activeCount(), pending_questions: calls.pendingQuestions().length, event_seq: calls.eventSeq, server_time: new Date().toISOString(), default_context_chars: calls.defaults.profile.length + calls.defaults.instructions.length,
     };
   }));

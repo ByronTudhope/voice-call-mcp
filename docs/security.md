@@ -31,6 +31,7 @@ may include identifying details. Review and redact logs before sharing them.
 - `make_call` needs `confirm=true`. Your agent should only set it after you approve that specific call.
 - Local extensions are limited to `ALLOWED_EXTENSIONS`.
 - Real-world numbers must be full `+E.164` (8 to 15 digits); malformed numbers and `DENIED_PREFIXES` are refused.
+- [Gateway country rules](configuration.md#mcp-gateway-policy) apply only to outgoing MCP calls after global denials.
 - Caller ID can be spoofed. Treat trusted caller matches as routing hints. Verify sensitive requests separately.
 - Only explicit outbound owner calls receive the standing profile. Global instructions, inbound defaults,
   trusted caller notes and per-call context can still reach the model. Keep secrets out of those fields.

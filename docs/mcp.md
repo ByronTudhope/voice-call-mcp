@@ -11,7 +11,7 @@ The tool descriptions the server sends are the authoritative reference; this pag
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `handoff` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` |
+| `make_call` | `destination`, `objective`, `confirm`, optional `instructions`, `conversation_context`, `context_pack`, `contact`, `callee_is_owner`, `maximum_duration`, `handoff` | Places a call. `confirm` must be `true`, and only after the user approved this call. `destination` is an allowed extension or, with real-world dialling on, a `+E.164` number. Returns `call_id` and the [gateway](configuration.md#mcp-gateway-policy) for real-world calls |
 | `get_call_status` | `call_id` | Status (`queued`, `ringing`, `answered`, `completed`, `failed`, `busy`, `no_answer`, `rejected`), timings, `end_reason`, handoff state |
 | `get_call_transcript` | `call_id`, optional `since_index` | Transcript so far. Roles: `assistant`, `caller`, `operator`, `dtmf_in`, `dtmf_out`, `event` |
 | `update_call_context` | `call_id`, optional `instructions`, `additional_context`, `mode` (`session`, `inject`, `both`), `respond_now` | Steers an active call |

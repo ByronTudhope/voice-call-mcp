@@ -1,8 +1,10 @@
-// Outbound gate: make_call(confirm=true) is the single gate; any well-formed E.164 passes (with both flags on) except
-// premium/short-code ranges. Fake ARI that THROWS if originate is called: no call can be placed from this test.
-//   cd bridge && node test/outbound-gate-check.ts
-process.env.DATA_DIR = '/tmp/mcp-voice-calls-gate-test';
-import fs from 'node:fs'; fs.mkdirSync('/tmp/mcp-voice-calls-gate-test', { recursive: true });
+// Offline outbound routing tests. The only ARI implementation here is a local stub.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readGateways, eligibleGateways, fixedGateway } from '../src/gateways.ts';
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-gates-'));
 import { EventEmitter } from 'node:events';
 const { config } = await import('../src/config.ts');
 const { CallManager } = await import('../src/calls.ts');
@@ -22,6 +24,42 @@ r = await tryCall('1005'); ck('extension outside ALLOWED_EXTENSIONS refused', /A
 for (const d of ['1001', '1003']) { r = await tryCall(d); ck(`internal extension ${d} passes the gate`, PASSES.test(r)); }
 (config as any).realWorldDialling = false; r = await tryCall('+14155550123'); ck('ENABLE_REAL_WORLD_DIALLING=false: refused', /Real-world dialling is disabled/.test(r));
 (config as any).realWorldDialling = true; (config as any).androidGwEnabled = false; r = await tryCall('+14155550123'); ck('ANDROID_GW_ENABLED=false: refused', /Real-world dialling is disabled/.test(r));
+config.androidGwEnabled = true;
+const legacy = readGateways({ ANDROID_GW_ENDPOINT: 'ht813-gw', GW_DIAL_FORMAT: 'pstn' });
+assert.equal(legacy.fixed, 'landline');
+config.gateways = legacy;
+const oldRoute = fixedGateway('+12025550123', config);
+assert.equal(oldRoute.endpoint, 'ht813-gw');
+assert.equal(oldRoute.dialFormat, 'pstn');
+assert.equal(readGateways({ ANDROID_GW_ENDPOINT: 'ht813-gw' }).lines[1].dialFormat, 'e164');
+assert.equal(readGateways({ ANDROID_GW_ENDPOINT: 'my-trunk' }).lines[0].endpoint, 'my-trunk');
+
+const settings = {
+  MCP_ANDROID_ALLOW_COUNTRIES: '1, +44', MCP_ANDROID_BLOCK_COUNTRIES: '+44',
+  MCP_LANDLINE_ENABLED: 'true', MCP_LANDLINE_BLOCK_COUNTRIES: '1',
+  MCP_LANDLINE_ENDPOINT: 'test-fxo', MCP_LANDLINE_DIAL_FORMAT: 'pstn',
+};
+config.gateways = readGateways(settings);
+const eligible = (number: string) => eligibleGateways(number, config).map(g => g.id);
+for (const number of ['+12025550123', '+14165550123']) assert.deepEqual(eligible(number), ['android']);
+assert.deepEqual(eligible('+442079460123'), ['landline']);
+assert.deepEqual(eligible('+61255500123'), ['landline']);
+assert.throws(() => eligible('+19005550123'), /premium/);
+assert.match(await tryCall('+44 (20) 7946-0123'), /does not permit/);
+assert.match(await tryCall('1001'), PASSES);
+config.gateways = readGateways({ ...settings, MCP_ANDROID_ENABLED: 'false' });
+assert.deepEqual(eligible('+12025550123'), []);
+assert.match(await tryCall('+12025550123'), /disabled/);
+for (const invalid of ['0', '12', '999', '1234', '1,,44', '++44', 'US', '*']) {
+  assert.throws(() => readGateways({ MCP_ANDROID_ALLOW_COUNTRIES: invalid }), /ALLOW_COUNTRIES/);
+  assert.throws(() => readGateways({ MCP_LANDLINE_BLOCK_COUNTRIES: invalid }), /BLOCK_COUNTRIES/);
+}
+for (const invalid of [{ MCP_GATEWAY: 'other' }, { MCP_ANDROID_ENABLED: 'maybe' },
+  { MCP_LANDLINE_DIAL_FORMAT: 'bad' }, { MCP_ANDROID_ENDPOINT: 'bad@trunk' },
+  { MCP_LANDLINE_ENABLED: 'true', MCP_LANDLINE_ENDPOINT: 'android-gw' }]) {
+  assert.throws(() => readGateways(invalid));
+}
+
 // Use a local stub to verify the allowlisted virtual extension uses its dialplan.
 config.siperbEnabled = true;
 config.allowedExtensions = ['1006'];
@@ -32,7 +70,14 @@ ari.hangup = async () => {};
 config.callWebhookUrl = '';
 await tryCall('1006');
 ck('Siperb extension respects the PBX group limit', route === 'Local/1006@from-internal/n');
+config.gateways = readGateways({ ...settings, MCP_GATEWAY: 'landline' });
+config.homeCountryCode = '44';
+assert.match(await tryCall('+12025550123'), /does not permit/);
+assert.equal(route, 'Local/1006@from-internal/n');
+const placed = await cm.makeCall({ destination: '+44 (20) 7946-0123', objective: 'test', confirm: true });
+assert.equal(placed.gateway, 'landline');
+assert.equal(route, 'PJSIP/02079460123@test-fxo');
 await cm.shutdown();
-fs.rmSync('/tmp/mcp-voice-calls-gate-test', { recursive: true, force: true });
+fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);

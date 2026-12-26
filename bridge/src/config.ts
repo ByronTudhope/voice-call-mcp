@@ -1,3 +1,5 @@
+import { readGateways } from './gateways.ts';
+
 // All configuration comes from environment variables (docker compose env_file: .env).
 const env = process.env;
 const bool = (v: string | undefined, d = false) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
@@ -37,13 +39,11 @@ export const config = {
 
   ownerName: str(env.OWNER_NAME, 'the owner'),
   allowedExtensions: str(env.ALLOWED_EXTENSIONS, '1001').split(',').map((s) => s.trim()).filter(Boolean),
-  // Real-world numbers: ONE gate = make_call(confirm=true), which only the assistant calls after the owner asks.
-  // Any well-formed E.164 number is allowed (with the two flags below) EXCEPT these premium/short-code prefixes.
   deniedPrefixes: str(env.DENIED_PREFIXES, '+1900,+1976,+449,+4470,+971900,+881,+882,+883,+979').split(',').map((x) => x.trim()).filter(Boolean),
   siperbEnabled: bool(env.SIPERB_ENABLED),
   androidGwEnabled: bool(env.ANDROID_GW_ENABLED),
   realWorldDialling: bool(env.ENABLE_REAL_WORLD_DIALLING),
-  gwEndpoint: str(env.ANDROID_GW_ENDPOINT, 'android-gw'),
+  gateways: readGateways(env),
   // Home country calling code (digits, e.g. 44). Used to normalise national-format numbers (0...) and for pstn dialling.
   homeCountryCode: str(env.HOME_COUNTRY_CODE, '').replace(/\D/g, ''),
   pstnNationalPrefix: env.PSTN_NATIONAL_PREFIX ?? '0',
@@ -101,7 +101,8 @@ export const config = {
 };
 
 /** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
-export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling;
+export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling
+  && config.gateways.lines.some(line => line.id === config.gateways.fixed && line.enabled);
 
 export function validateConfig(): void {
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
