@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Inbound schedules](docs/configuration.md#inbound-schedules) can send calls to a phone, the agent or
+  voicemail by line and local time. Install the updated dialplan before enabling phone routes.
 - A private [phone book](docs/configuration.md#phone-book) supports personal greetings, shared business lines
   and separate notes for each number. Voice agent suggestions require owner approval. Screening still uses the trusted list.
 - The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator
