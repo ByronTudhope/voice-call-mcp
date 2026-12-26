@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- [Automatic routing](docs/configuration.md#automatic-gateway-selection) can choose the lowest permitted
+  rate on an available MCP gateway. Fixed routing remains the default.
 - [Carrier rates](docs/configuration.md#carrier-rates) estimate Android and landline charges separately
   from AI costs. Each outbound MCP gateway call keeps the price in effect when dialled.
 - [Set separate country rules](docs/configuration.md#mcp-gateway-policy) for outgoing MCP calls on Android

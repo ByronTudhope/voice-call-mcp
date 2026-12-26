@@ -1,4 +1,4 @@
-import type { GatewayId } from './gateways.ts';
+import type { GatewayChoice, GatewayId } from './gateways.ts';
 import type { CallerInfo } from './callers.ts';
 import type { HandoffMode } from './config.ts';
 import type { BaseTemplate } from './prompt.ts';
@@ -29,6 +29,7 @@ export interface CallRecord {
   id: string;
   direction: 'outbound' | 'inbound';
   gateway?: GatewayId;
+  gatewayReason?: GatewayChoice['reason'];
   carrierRate?: { currency: string; prefix: string | null; perMinute: number | null };
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end

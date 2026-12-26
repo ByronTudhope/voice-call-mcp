@@ -93,6 +93,7 @@ Two paths, both off by default:
 - **Bridge (`make_call`)**: needs `confirm=true`, a full `+E.164` number, `ANDROID_GW_ENABLED=true` and
   `ENABLE_REAL_WORLD_DIALLING=true`. The bridge checks `DENIED_PREFIXES` and the
   [MCP gateway policy](configuration.md#mcp-gateway-policy) before formatting the number for the chosen endpoint.
+  [Automatic mode](configuration.md#automatic-gateway-selection) checks availability and compares rates first.
 - **Owner devices** in `[from-owner]` (1005, Siperb 1006) dial out through `[owner-dialout]` under the same switches
   and prefix rules.
 

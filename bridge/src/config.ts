@@ -102,7 +102,7 @@ export const config = {
 
 /** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
 export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling
-  && config.gateways.lines.some(line => line.id === config.gateways.fixed && line.enabled);
+  && config.gateways.lines.some(line => line.enabled && (config.gateways.mode === 'auto' || line.id === config.gateways.fixed));
 
 export function validateConfig(): void {
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',

@@ -7,8 +7,8 @@ import { Handoffs } from './handoff.ts';
 import { Screening, trunkCallerAllowed } from './screening.ts';
 import { CallStore } from './call-store.ts';
 import path from 'node:path';
-import { carrierEstimate, lookupRate } from './rates.ts';
-import { fixedGateway, type GatewayId } from './gateways.ts';
+import { carrierEstimate } from './rates.ts';
+import { chooseGateway, type GatewayId } from './gateways.ts';
 import { config, log, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
@@ -231,12 +231,17 @@ export class CallManager extends EventEmitter {
 
   activeCount(): number { return [...this.calls.values()].filter((r) => ACTIVE.includes(r.rec.status)).length; }
 
+  private gatewayBusy(id: GatewayId): boolean {
+    return [...this.calls.values()].some(r => r.rec.gateway === id && ACTIVE.includes(r.rec.status));
+  }
+
   async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode }): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
     let dest = p.destination.trim();
     let endpoint: string;
     let gateway: GatewayId | undefined;
+    let gatewayReason: CallRecord['gatewayReason'];
     let carrierRate: CallRecord['carrierRate'];
     if (/^\d{2,6}$/.test(dest)) {
       if (!config.allowedExtensions.includes("*") && !config.allowedExtensions.includes(dest)) throw new Error(`Extension ${dest} is not in ALLOWED_EXTENSIONS (${config.allowedExtensions.join(', ')}).`);
@@ -244,9 +249,12 @@ export class CallManager extends EventEmitter {
       endpoint = dest === '1006' && config.siperbEnabled ? 'Local/1006@from-internal/n' : `PJSIP/${dest}`;
     } else if (/^\+?[\d\s\-().]{7,25}$/.test(dest) && dest.replace(/\D/g, '').length >= 7) {
       dest = dest.replace(/[\s\-().]/g, '');
-      const line = fixedGateway(dest, config);
+      const policy = config.gateways;
+      const { line, rate, reason } = await chooseGateway(dest, config, this.ari, id => this.gatewayBusy(id));
+      if (policy !== config.gateways) throw new Error('Gateway settings changed during setup.');
+      if (this.stopping) throw new Error('Bridge is shutting down');
       gateway = line.id;
-      const rate = lookupRate(line, dest);
+      gatewayReason = reason;
       carrierRate = { currency: config.gateways.currency, prefix: rate?.prefix ?? null, perMinute: rate?.perMinute ?? null };
       endpoint = `PJSIP/${gwDialString(dest, line.dialFormat)}@${line.endpoint}`;
     } else throw new Error(`Invalid destination "${dest}". Use a local extension such as ${config.allowedExtensions[0] ?? '1001'}.`);
@@ -254,8 +262,11 @@ export class CallManager extends EventEmitter {
     if (this.activeCount() >= config.maxConcurrent) throw new Error(`Too many active calls (limit ${config.maxConcurrent}).`);
     if (!this.ari.connected) throw new Error('Asterisk ARI is not connected.');
 
+    if (gateway && config.gateways.mode === 'auto' && this.gatewayBusy(gateway)) {
+      throw new Error('Selected gateway became busy during setup.');
+    }
     const rt = this.newRuntime({
-      direction: 'outbound', gateway, carrierRate, destination: dest, remoteParty: dest, objective: p.objective,
+      direction: 'outbound', gateway, gatewayReason, carrierRate, destination: dest, remoteParty: dest, objective: p.objective,
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
       handoffMode: p.handoff ?? config.handoffDefaultMode,
@@ -274,8 +285,9 @@ export class CallManager extends EventEmitter {
       if (rt.ended || rt.rec.answeredAt) return rt.rec;
       void this.ari.hangup(rt.callerChannelId).catch(() => undefined);
       rt.rec.status = 'failed';
-      rt.rec.endReason = `originate_failed: ${e.message}`;
+      rt.rec.endReason = gateway ? 'originate_failed' : `originate_failed: ${e.message}`;
       this.finish(rt);
+      if (gateway) throw new Error(`Could not confirm call ${rt.rec.id} on ${gateway}. Check the line before retrying.`);
       throw new Error(`Could not dial ${dest}: ${e.message}`);
     }
     this.records.save(rt);
@@ -415,7 +427,7 @@ export class CallManager extends EventEmitter {
       duration_seconds: durationSec,
       ai_session_seconds: Math.round(r.aiSeconds),
       text_inputs: r.textItems,
-      gateway: r.gateway, carrier: carrierEstimate(r),
+      gateway: r.gateway, gateway_reason: r.gatewayReason, carrier: carrierEstimate(r),
       estimated_cost_usd: Number(r.estimatedCostUsd.toFixed(4)),
       cost_basis: `${r.mode === 'mock' ? 'MOCK session, not billed. ' : ''}$${config.costPerMinute}/min of realtime session + $${config.costPerTextItem} per text input`,
       barge_ins: r.bargeIns,
@@ -430,7 +442,8 @@ export class CallManager extends EventEmitter {
 
   // ------------------------------------------------------------ internals
 
-  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec'> & { gateway?: GatewayId; carrierRate?: CallRecord['carrierRate']; callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
+  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' |
+    'gateway' | 'gatewayReason' | 'carrierRate' | 'callerInfo' | 'handoffMode' | 'voicemail'>): Runtime {
     const id = `call_${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${crypto.randomBytes(3).toString('hex')}`;
     const rec: CallRecord = {
       id, ...p, liveUpdates: [], mode: config.mode, status: 'queued', createdAt: nowIso(), followUps: [], transcript: [],

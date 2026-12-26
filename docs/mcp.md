@@ -23,6 +23,11 @@ The tool descriptions the server sends are the authoritative reference; this pag
 | `list_calls` | optional `limit` | Recent calls, newest first, including screened gateway calls |
 | `get_call_context` | `call_id` | Same payload as the call-start webhook |
 
+For gateway calls `make_call` returns `gateway`, `carrier_rate` (currency, prefix and per_minute)
+and `gateway_reason`. The reason is `fixed`, `lowest_rate`, `primary_tie` or `unpriced_fallback`.
+See [automatic gateway selection](configuration.md#automatic-gateway-selection). Check the PBX after
+a lost dial response before requesting another call.
+
 `get_call_result` keeps voice AI usage in `estimated_cost_usd`. Outbound gateway calls also include
 `gateway` and a separate [carrier estimate](configuration.md#carrier-rates) in `carrier` with `currency`,
 `prefix`, `per_minute`, `connected_seconds` and `estimated_cost`. Missing prices return a null prefix,
