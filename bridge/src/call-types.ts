@@ -29,6 +29,7 @@ export interface CallRecord {
   direction: 'outbound' | 'inbound';
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
+  voicemail?: boolean;
   objective: string;
   instructions: string;
   conversationContext: string;
@@ -88,6 +89,7 @@ export const TERMINAL: CallStatus[] = ['completed', 'failed', 'busy', 'no_answer
 export interface Runtime {
   answerWait?: () => void;      // set while an inbound call is ringing before the answer delay ends
   abandoned?: boolean;          // caller hung up during the answer delay
+  voicemailListening?: boolean;
   greetTimer?: NodeJS.Timeout;
   rec: CallRecord;
   callerChannelId?: string;
@@ -121,6 +123,6 @@ export interface Runtime {
   endedWebhookSent?: boolean;
   handoff?: { ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number; ownerGone?: boolean; connecting?: boolean };
   protectedSpeech?: boolean;
-  muted?: boolean;              // monitored handoff: the agent hears everything, says nothing
+  muted?: boolean;              // monitored handoff or voicemail: transcription only
   aiDetached?: boolean;         // the voice AI left the call (handoff) but the call itself goes on
 }

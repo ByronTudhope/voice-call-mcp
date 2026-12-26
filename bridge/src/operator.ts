@@ -86,7 +86,15 @@ export function formatOwnerTime(d: Date = new Date()): string {
   return d.toLocaleString('en-GB', { timeZone: config.timezone, dateStyle: 'full', timeStyle: 'short' });
 }
 
-type WebhookPayload = CallContextPayload | MissedCallScreenedPayload | HandoffUnansweredPayload | CallEndedPayload;
+interface VoicemailPayload {
+  type: 'voicemail';
+  call_id: string;
+  remote_party: string;
+  remote_name: string | null;
+  ended_at: string;
+}
+
+type WebhookPayload = VoicemailPayload | CallContextPayload | MissedCallScreenedPayload | HandoffUnansweredPayload | CallEndedPayload;
 
 function webhookLabel(payload: WebhookPayload): string {
   return 'type' in payload ? `${payload.type} webhook` : 'call-start webhook';
@@ -118,6 +126,10 @@ export function fireMissedCallWebhook(payload: MissedCallScreenedPayload): void 
 }
 
 export function fireHandoffUnansweredWebhook(payload: HandoffUnansweredPayload): void {
+  fireWebhook(payload);
+}
+
+export function fireVoicemailWebhook(payload: VoicemailPayload): void {
   fireWebhook(payload);
 }
 

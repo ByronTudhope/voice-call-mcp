@@ -107,7 +107,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('get_call_result', {
     title: 'Get call result',
-    description: 'Outcome, summary, transcript, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
+    description: 'Outcome, summary, transcript, caller details for voicemail, duration, estimated cost ($0.08/min of realtime session + $0.004 per text input) and follow-up actions.',
     inputSchema: { call_id: z.string() },
   }, wrap((a: any) => calls.result(a.call_id)));
 
@@ -150,13 +150,13 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
 
   s.registerTool('set_default_context', {
     title: 'Set owner profile and global instructions',
-    description: `Profile is only sent on outbound calls marked callee_is_owner=true. Instructions apply to all calls, so keep them free of private data. Omit both fields to read the current values. append=true adds to the existing text instead of replacing it.`,
+    description: `Profile is only sent on outbound calls marked callee_is_owner=true. Instructions apply to agent conversations, excluding voicemail. Keep them free of private data. Omit both fields to read the current values. append=true adds to the existing text instead of replacing it.`,
     inputSchema: { profile: z.string().optional(), instructions: z.string().optional(), append: z.boolean().optional() },
   }, wrap((a: any) => (a.profile === undefined && a.instructions === undefined ? calls.defaults : calls.setDefaultContext(a))));
 
   s.registerTool('get_base_prompt', {
     title: 'Read the base prompt',
-    description: 'The agent\'s persona and rules (the editable markdown file, read fresh at the start of every call). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
+    description: 'The agent\'s persona and rules (the editable markdown file, read fresh for each agent conversation, excluding voicemail). Placeholders: {{AGENT_NAME}} {{OWNER}} {{NOW}} {{TZ}}, blocks {{#outbound}}..{{/outbound}} {{#inbound}} {{#disclosure_on}} {{#disclosure_off}}, and the code-filled sections {{CALL}} {{INSTRUCTIONS}} {{PROFILE}} {{CALLEE_RULE}} {{CONTEXT}} {{CONTACT}} {{PACK}} {{LIVE_UPDATES}}.',
     inputSchema: {},
   }, wrap(() => calls.getBasePrompt()));
 

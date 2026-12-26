@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
+  message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.
 - Android and landline calls now share one screening setting, trusted list and fallback phone.
   `INBOUND_SCREENING` defaults to `true`. Existing `INBOUND_LANDLINE_SCREENING` values apply to both
   gateways until you switch to the new name. Missed-call alerts identify the gateway and group repeats per line.
