@@ -4,7 +4,18 @@ import { DatabaseSync } from 'node:sqlite';
 import { applySettings, config, settingKeys } from './config.ts';
 import { importLegacy, ImportError, readSource, type Source } from './migration.ts';
 
-const migrations = [importLegacy];
+const migrations = [
+  importLegacy,
+  (db: DatabaseSync) => db.exec(`
+    CREATE TABLE callback_tasks (
+      id TEXT PRIMARY KEY, number TEXT NOT NULL, purpose TEXT NOT NULL,
+      pack TEXT NOT NULL CHECK(json_valid(pack)), window_ms INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','open','completed','cancelled')),
+      opened_at INTEGER, expires_at INTEGER, claimed_by TEXT UNIQUE
+    ) STRICT;
+    CREATE INDEX callbacks_by_number ON callback_tasks(number, status, expires_at);
+  `),
+];
 let connection: DatabaseSync | undefined;
 
 function atomic<T>(db: DatabaseSync, work: (db: DatabaseSync) => T): T {

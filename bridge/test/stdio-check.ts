@@ -39,7 +39,7 @@ const cleanEnv = (extra: Record<string, string>) => {
   const client = new Client({ name: 'stdio-test', version: '0' });
   await client.connect(t);
   const names = (await client.listTools()).tools.map((x) => x.name);
-  ok(['make_call', 'get_system_status', 'send_dtmf', 'hang_up', 'wait_for_call_event'].every((n) => names.includes(n)), 'tools/list returns the bridge tools', names.length);
+  ok(['make_call', 'list_callbacks', 'close_callback', 'get_system_status', 'send_dtmf', 'hang_up', 'wait_for_call_event'].every((n) => names.includes(n)), 'tools/list returns the bridge tools', names.length);
   const direct = (await client.callTool({ name: 'get_system_status', arguments: {} })) as any;
   const sys = JSON.parse(direct.content[0].text);
   ok(!direct.isError && sys.ari_connected === true && sys.active_calls === 0, 'tools/call get_system_status is forwarded and parsed', { ari: sys.ari_connected });

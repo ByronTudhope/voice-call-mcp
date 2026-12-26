@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { config, log, realWorldEnabled, HANDOFF_MODES } from './config.ts';
 import type { CallManager } from './calls.ts';
+import { callbackSchema, listCallbacks } from './callbacks.ts';
 import { readOperatorRules } from './operator.ts';
 import type { Ari } from './ari.ts';
 
@@ -27,13 +28,29 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       callee_is_owner: z.boolean().optional().describe('true ONLY when the person being called is the owner themselves. Default false: the voice agent then shares no personal information about the owner beyond what the objective explicitly requires.'),
       contact: z.string().optional().describe('APPROVED contact details the voice agent may give when explicitly asked, e.g. "Phone: +1...; Email: ...; Surname: ...". She gives one item at a time, only on request, with no ask_operator round trip. Needed for bookings. Include only what you are happy to share with this callee.'),
       context_pack: z.string().optional().describe('PRIVATE reference for THIS call, loaded into the voice session from the start. Include ONLY what the objective needs (minimum necessary: e.g. just the one fact or time slot, not a full calendar or message). The agent is told never to recite it, but anything you put here can leak, so keep it minimal. Up to ~200k chars.'),
+      callback: callbackSchema.optional().describe('Only with explicit authorisation, allow this exact number to call back about the task. Supply minimum permitted context and a distinctive phrase to check before resuming.'),
       maximum_duration: z.number().int().optional().describe(`Seconds, default ${config.defaultCallSeconds}, max ${config.maxCallSeconds}`),
       handoff: z.enum(HANDOFF_MODES as [string, ...string[]]).optional().describe(`Whether the voice agent may put the call through to ${config.ownerName} on their phone (extension ${config.handoffTarget}) when she needs them (her handoff_to_owner tool). Default "${config.handoffDefaultMode}" (HANDOFF_DEFAULT_MODE). "warm": other party on hold, she briefs ${config.ownerName} in a sentence or two, connects them and leaves. "cold": connected as soon as they answer, no brief, she leaves. "monitored": like warm, but she stays on the line completely silent, transcribing; the call ends for everyone when either side hangs up. "off": no handoff. If they don't answer within ~${config.handoffRingSeconds} s (or is busy/unavailable) the other party goes back to her, she takes a message, and a handoff_unanswered webhook + event is sent.`),
       confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
     },
   }, wrap(async (a: any) => {
-    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm });
-    return { call_id: r.id, status: r.status, mode: r.mode, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+    const r = await calls.makeCall({ destination: a.destination, objective: a.objective, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, callback: a.callback, confirm: a.confirm });
+    return { call_id: r.id, callback_task_id: r.callbackTaskId, status: r.status, mode: r.mode, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+  }));
+
+  s.registerTool('list_callbacks', {
+    title: 'List return-call tasks',
+    description: 'Task IDs, numbers, states and return-call deadlines. Times are Unix milliseconds. Excludes private task details.',
+    inputSchema: {},
+  }, wrap(() => ({ callbacks: listCallbacks() })));
+
+  s.registerTool('close_callback', {
+    title: 'Close a return-call task',
+    description: 'With owner approval, mark a task completed or cancelled. This stops any active AI call using the task.',
+    inputSchema: { task_id: z.string(), status: z.enum(['completed', 'cancelled']) },
+  }, wrap((a: any) => {
+    calls.closeCallback(a.task_id, a.status);
+    return { task_id: a.task_id, status: a.status };
   }));
 
   s.registerTool('get_call_status', {
