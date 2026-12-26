@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- The optional [administrator dashboard](docs/dashboard.md) shows devices, calls and callbacks.
+  Preview routing and edit contacts, prompts and settings on a private connection.
 - Check for bridge updates on the stable, beta or development track. Approve an exact version or opt in to
   idle updates within a maintenance window. The host updater verifies health and restores compatible data
   if the update fails.

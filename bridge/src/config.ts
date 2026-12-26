@@ -27,10 +27,10 @@ const TRANSFER_MODES = ['warm', 'cold', 'monitored'] as const;
 export type HandoffMode = 'off' | (typeof TRANSFER_MODES)[number];
 const handoffMode = (v: string | undefined): HandoffMode =>
   TRANSFER_MODES.find(mode => mode === v?.trim().toLowerCase()) ?? 'off';
-const configuredHandoffModes = env.HANDOFF_ALLOWED_MODES?.trim().toLowerCase();
-const requestedHandoffModes = configuredHandoffModes === 'off'
-  ? []
-  : configuredHandoffModes?.split(',').map(mode => mode.trim()).filter(Boolean);
+function requestedHandoffModes(env: NodeJS.ProcessEnv): string[] | undefined {
+  const value = env.HANDOFF_ALLOWED_MODES?.trim().toLowerCase();
+  return value === 'off' ? [] : value?.split(',').map(mode => mode.trim()).filter(Boolean);
+}
 
 export function parseCallbackNumber(value: string): string | undefined {
   const number = value.trim().replace(/[ ().-]/g, '');
@@ -45,7 +45,7 @@ function lineCallbackNumber(env: NodeJS.ProcessEnv, key: string): string | undef
   return number;
 }
 
-const parseConfig = (env: NodeJS.ProcessEnv) => ({
+export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
   xaiKey: env.XAI_API_KEY ?? '',
   liveUrl: str(env.XAI_REALTIME_URL, 'wss://api.x.ai/v1/realtime'),
@@ -133,7 +133,7 @@ const parseConfig = (env: NodeJS.ProcessEnv) => ({
   liveListen: bool(env.LIVE_LISTEN_ENABLED),
   takeoverKey: str(env.LIVE_LISTEN_TAKEOVER_KEY, '*'),
   // Handoff to the owner mid-call (the agent's handoff_to_owner tool / MCP handoff_call). off | warm | cold | monitored.
-  handoffAllowedModes: TRANSFER_MODES.filter(mode => requestedHandoffModes?.includes(mode) ?? true),
+  handoffAllowedModes: TRANSFER_MODES.filter(mode => requestedHandoffModes(env)?.includes(mode) ?? true),
   handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE),   // outbound make_call when no handoff param is given
   handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE),   // inbound calls answered by the agent
   handoffTarget: (() => { const s = str(env.HANDOFF_TARGET, '1006').trim(); return /^\d{3,7}$/.test(s) ? s : '1006'; })(), // from-internal extension
@@ -147,6 +147,10 @@ const parseConfig = (env: NodeJS.ProcessEnv) => ({
 // Load deployment paths and credentials first. A partial override may depend on a saved preference.
 const bootstrap = Object.fromEntries(Object.entries(env).filter(([key]) => !settingKeys.has(key)));
 export const config = parseConfig(bootstrap);
+
+export function loadedPreference(key: string): string | undefined {
+  return settingKeys.has(key) ? env[key] : undefined;
+}
 
 export function applySettings(saved: Record<string, string>): void {
   const effective = { ...process.env };
@@ -179,7 +183,7 @@ export function outboundHandoffDefault(): HandoffMode {
 
 export function validateConfig(values = env, current = config): void {
   const env = values, config = current;
-  if (requestedHandoffModes?.some(mode => !TRANSFER_MODES.some(valid => valid === mode))) {
+  if (requestedHandoffModes(env)?.some(mode => !TRANSFER_MODES.some(valid => valid === mode))) {
     throw new Error('Invalid HANDOFF_ALLOWED_MODES: use warm, cold, monitored, or off by itself');
   }
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',

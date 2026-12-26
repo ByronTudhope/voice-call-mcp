@@ -97,6 +97,15 @@ class UpdaterTests(unittest.TestCase):
         temporaries.start()
         self.addCleanup(temporaries.stop)
 
+    def test_desktop_dashboard_survives_recreation(self):
+        project = update["Project"](self.root, "desktop")
+        files = "docker-compose.yml,/voice/compose.desktop.yml,/voice/compose.desktop-dashboard.yml"
+        with patch.object(project, "container", return_value="bridge"), \
+                patch.object(project, "inspect", side_effect=[files, OLD, {}, files, OLD, {}]):
+            project.current()
+            project.current()
+        self.assertEqual(project.args.count("compose.desktop-dashboard.yml"), 1)
+
     def test_tracks_use_published_tags_and_successful_development_head(self):
         releases = [
             {"tag_name": "v2.0.0", "draft": True, "prerelease": False},

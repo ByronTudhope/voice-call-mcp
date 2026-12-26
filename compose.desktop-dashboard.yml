@@ -1,0 +1,6 @@
+services:
+  bridge:
+    environment:
+      DASHBOARD_DESKTOP: "true"
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8789}:${DASHBOARD_PORT:-8789}"
