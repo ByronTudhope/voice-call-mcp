@@ -3,6 +3,7 @@ import type { CallStore } from './call-store.ts';
 import { BUSY_CAUSES, NOANSWER_CAUSES, type CallEvent, type Runtime, type HandoffInfo, type HandoffState } from './call-types.ts';
 import { assertHandoffModeAllowed, config, log, transfersEnabled, type HandoffMode } from './config.ts';
 import { fireHandoffUnansweredWebhook, formatOwnerTime } from './operator.ts';
+import { maintenanceLocked } from './maintenance.ts';
 
 const nowIso = () => new Date().toISOString();
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -33,6 +34,7 @@ export class Handoffs {
   // realtime session are then dropped. monitored: her media leg is muted at Asterisk (direction=in) and her
   // output is discarded/cancelled in the bridge, but she keeps receiving audio for the transcript.
   checkHandoff(rt: Runtime, p: { mode?: HandoffMode; by?: 'agent' | 'operator'; humanAnswer?: boolean } = {}): Exclude<HandoffMode, 'off'> {
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
     if (!transfersEnabled()) throw new Error('Transfers are disabled by HANDOFF_ALLOWED_MODES.');
     if (rt.outboundAnswer?.active && !p.humanAnswer) throw new Error('The outbound answer is still being handled.');
     const m = p.mode ?? rt.rec.handoffMode ?? 'off';
@@ -70,6 +72,7 @@ export class Handoffs {
   }
 
   private async dialOwner(rt: Runtime): Promise<void> {
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
     const rec = rt.rec, h = rt.handoff!;
     this.host.trackChannel(h.ownerChannelId, rec.id);
     const num = /^\+?\d{3,15}$/.test(rec.remoteParty) ? rec.remoteParty : config.callerIdNum;
@@ -165,6 +168,10 @@ export class Handoffs {
     this.emitHandoff(rt, 'ringing');
     if (!h.humanAnswer) await this.waitForQuiet(rt);
     if (rt.ended || rec.handoff.state !== 'ringing') return;
+    if (maintenanceLocked()) {
+      await this.failHandoff(rt, 'unavailable');
+      return;
+    }
     try {
       if (h.humanAnswer) {
         await this.startWaitAudio(rt.callerChannelId!, 'channels').catch(() => log('calls', `${rec.id} handoff audio unavailable`));

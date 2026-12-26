@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Check for bridge updates on the stable, beta or development track. Approve an exact version or opt in to
+  idle updates within a maintenance window. The host updater verifies health and restores compatible data
+  if the update fails.
+
 - Opt in to warm or cold handoff when the outbound answer sounds human. The bridge waits through
   queues, follows operator menu options and collects a callback message if the owner misses the ring.
 

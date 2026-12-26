@@ -64,6 +64,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         shell: bash
         run: python3 scripts/ci-scope.py "$BASE" | tee -a "$GITHUB_OUTPUT"
+      - name: Check bridge updater with synthetic fixtures
+        run: python3 scripts/test-update.py
       - name: Check Pages links after a repository or branch rename
         if: steps.scope.outputs.pages != 'false'
         run: |

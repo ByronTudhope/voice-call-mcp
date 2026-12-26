@@ -19,7 +19,12 @@ delete process.env.CALL_WEBHOOK_URL;
 const { CallManager } = await import('../src/calls.ts');
 const { startMcp } = await import('../src/mcp.ts');
 
-class FakeAri extends EventEmitter { connected = true; async endpoint() { return { state: 'online' }; } async req() { return {}; } }
+class FakeAri extends EventEmitter {
+  connected = true;
+  channels: unknown = [];
+  async endpoint() { return { state: 'online' }; }
+  async req(_method: string, path: string) { return path === '/channels' ? this.channels : {}; }
+}
 const ari = new FakeAri();
 const calls = new CallManager(ari as any);
 const httpServer = startMcp(calls, ari as any);
@@ -43,6 +48,13 @@ const cleanEnv = (extra: Record<string, string>) => {
   const direct = (await client.callTool({ name: 'get_system_status', arguments: {} })) as any;
   const sys = JSON.parse(direct.content[0].text);
   ok(!direct.isError && sys.ari_connected === true && sys.active_calls === 0, 'tools/call get_system_status is forwarded and parsed', { ari: sys.ari_connected });
+  ok(sys.maintenance_idle, 'an empty bridge and PBX are idle');
+  for (const channels of [[{ id: 'direct-phone' }], undefined]) {
+    ari.channels = channels;
+    const busy = (await client.callTool({ name: 'get_system_status', arguments: {} })) as any;
+    ok(JSON.parse(busy.content[0].text).maintenance_idle === false, 'an active or unknown PBX defers updates');
+  }
+  ari.channels = [];
   const bad = (await client.callTool({ name: 'get_call_status', arguments: { call_id: 'call_nope' } })) as any;
   ok(bad.isError === true && /Unknown call/.test(bad.content[0].text), 'a tool error comes back as isError, not a protocol failure');
   const noArgs = await client.callTool({ name: 'make_call', arguments: { destination: '1001' } }).then((r: any) => (r.isError ? String(r.content?.[0]?.text) : 'accepted'), (e) => String(e.message));

@@ -175,6 +175,10 @@ the token is missing or wrong, or the bridge can't be reached, and stops when th
 restarts, check call status before retrying any interrupted request. The package also declares it as the
 `mcp-voice-calls-stdio` bin.
 
+## Updates
+
+Use the [host updater](updates.md) to check release tracks, approve an exact bridge version and schedule checks.
+
 ## Prebuilt image
 
 Compose builds the image locally from `./bridge`. The [Docker image workflow](../.github/workflows/docker.yml)

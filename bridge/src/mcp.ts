@@ -9,6 +9,7 @@ import type { CallManager } from './calls.ts';
 import { callbackSchema, listCallbacks } from './callbacks.ts';
 import { MENU_LABEL } from './answer-detector.ts';
 import { readOperatorRules } from './operator.ts';
+import { maintenanceLocked } from './maintenance.ts';
 import type { Ari } from './ari.ts';
 
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] });
@@ -231,6 +232,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
   }, wrap(async () => {
     let ext1001: unknown = 'unknown';
     try { const e = await ari.endpoint('PJSIP', '1001'); ext1001 = e.state; } catch { /* ignore */ }
+    const channels = await ari.req('GET', '/channels').catch(() => undefined);
     return {
       e2e_isolated: process.env.E2E_ISOLATED === 'true' && config.mode === 'mock'
         && config.mockUrl === 'ws://127.0.0.1:8091/v1/realtime'
@@ -238,6 +240,8 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
         && config.handoffDefaultMode === 'off' && config.handoffInboundMode === 'off',
       ari_connected: ari.connected, voice_mode: config.mode, model: config.model, live_key_present: !!config.xaiKey, agent_name: config.agentName, disclosure_greeting: config.disclosureGreeting,
       allowed_extensions: config.allowedExtensions, real_world_dialling: realWorldEnabled(), real_world_gate: 'make_call confirm=true; E.164 only; premium ranges and gateway country rules enforced', extension_1001_state: ext1001,
+      maintenance_locked: maintenanceLocked(),
+      maintenance_idle: calls.idleForUpdate() && ari.connected && Array.isArray(channels) && channels.length === 0,
       active_calls: calls.activeCount(), pending_questions: calls.pendingQuestions().length, event_seq: calls.eventSeq, server_time: new Date().toISOString(), default_context_chars: calls.defaults.profile.length + calls.defaults.instructions.length,
     };
   }));

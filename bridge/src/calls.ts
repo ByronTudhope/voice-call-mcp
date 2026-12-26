@@ -12,6 +12,7 @@ import { previewSchedule } from './schedules.ts';
 import { claimCallback, closeCallback as closeTask, finishCallback, hasActiveCallback, pendingCallback, prepareCallback, type CallbackRequest } from './callbacks.ts';
 import { Screening } from './screening.ts';
 import { CallStore } from './call-store.ts';
+import { maintenanceLocked } from './maintenance.ts';
 import { carrierEstimate } from './rates.ts';
 import { availableGateways, chooseGateway, type GatewayId } from './gateways.ts';
 import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, transfersEnabled, type HandoffMode } from './config.ts';
@@ -152,6 +153,7 @@ export class CallManager extends EventEmitter {
   private records = new CallStore(this.calls, e => this.emitEvent(e));
   inbound: InboundContext;
   private stopping = false;
+  private inboundInFlight = 0;
   private byChannel = new Map<string, string>();
   private screening: Screening;
   private handoffs: Handoffs;
@@ -290,6 +292,8 @@ export class CallManager extends EventEmitter {
 
   activeCount(): number { return [...this.calls.values()].filter((r) => ACTIVE.includes(r.rec.status)).length; }
 
+  idleForUpdate(): boolean { return !this.stopping && this.inboundInFlight === 0 && this.activeCount() === 0; }
+
   private gatewayBusy(id: GatewayId): boolean {
     return [...this.calls.values()].some(r => r.rec.gateway === id && ACTIVE.includes(r.rec.status));
   }
@@ -297,6 +301,7 @@ export class CallManager extends EventEmitter {
   async makeCall(p: MakeCallRequest): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
     const humanMode = p.handoffOnHuman;
     if (p.menuChoices && !humanMode) throw new Error('Menu choices require handoff_on_human.');
     if (humanMode !== undefined) {
@@ -319,6 +324,7 @@ export class CallManager extends EventEmitter {
       dest = dest.replace(/[\s\-().]/g, '');
       const policy = config.gateways;
       const available = await availableGateways(dest, config, this.ari);
+      if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
       if (policy !== config.gateways) throw new Error('Gateway settings changed during setup.');
       if (this.stopping) throw new Error('Bridge is shutting down');
       const idle = policy.mode === 'auto' ? available.filter(line => !this.gatewayBusy(line.id)) : available;
@@ -677,14 +683,18 @@ export class CallManager extends EventEmitter {
           const rt = this.calls.get(args[1]);
           if (!rt || rt.ended || rt.callerChannelId !== ch.id) { await this.ari.hangup(ch.id).catch(() => undefined); return; }
           await this.onAnswered(rt);
-        } else if (args[0] === 'inbound') {
-          await this.onInbound(ch, args);
+        } else if (args[0] === 'inbound' || args[0] === 'screened-cancel' || args[0] === 'screened-missed') {
+          this.inboundInFlight++;
+          try {
+            if (args[0] === 'inbound') await this.onInbound(ch, args);
+            else await this.screening.onScreenedMissed(ch, args[0] === 'screened-cancel' ? args[1] : ch.id);
+          } finally {
+            this.inboundInFlight--;
+          }
         } else if (args[0] === 'handoff') {
           const rt = this.calls.get(args[1]);
           if (!rt || rt.handoff?.ownerChannelId !== ch.id) { await this.ari.hangup(ch.id).catch(() => undefined); return; }
           await this.handoffs.onOwnerAnswered(rt);
-        } else if (args[0] === 'screened-cancel' || args[0] === 'screened-missed') {
-          await this.screening.onScreenedMissed(ch, args[0] === 'screened-cancel' ? args[1] : ch.id);
         }
         return;
       }
@@ -744,7 +754,7 @@ export class CallManager extends EventEmitter {
   }
 
   private async onInbound(ch: any, args: string[]): Promise<void> {
-    if (this.stopping) {
+    if (this.stopping || maintenanceLocked()) {
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
       return;
     }
