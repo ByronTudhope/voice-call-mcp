@@ -1,18 +1,15 @@
+import { testDataDir } from './test-data.ts';
 // say tool: force_message sent verbatim, wait-vs-interrupt behaviour, guards. Fake ARI + fake Grok session, no network.
 // Run: node test/say-check.ts
-import os from 'node:os';
-import fs from 'node:fs';
-import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { readGreetings, greetingChoices } from '../src/greetings.ts';
 import assert from 'node:assert/strict';
 
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'say-'));
+process.env.DATA_DIR = testDataDir();
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 delete process.env.CALL_WEBHOOK_URL;
 const { CallManager } = await import('../src/calls.ts');
-(await import('../src/store.ts')).ensureDirs();
 
 class FakeAri extends EventEmitter {
   connected = true;
@@ -67,6 +64,12 @@ const forced = (sent: any[]) => sent.filter((o) => o.type === 'conversation.item
   assert.deepEqual(forced(sent).map(msg => msg.item.content[0].text), [entries[0].text]);
   assert.equal(rt.greetingChoices, undefined);
   assert.equal(sent.some(msg => msg.type === 'response.create'), false);
+  rt.greetingChoices = greetingChoices(entries, 'inbound', 'fr');
+  event({ type: 'response.function_call_arguments.done', name: 'choose_greeting', call_id: 'invalid', arguments: '{"id":"personal"}' });
+  event({ type: 'response.done' });
+  assert.equal(forced(sent).length, 1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sent.at(-1).type, 'response.create');
   await calls.shutdown();
 }
 

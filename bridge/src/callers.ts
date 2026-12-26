@@ -1,7 +1,7 @@
 // Trusted incoming numbers: caller ID -> who it is and whether it is the owner.
 // The file (default prompts/trusted-callers.json, container /prompts/trusted-callers.json) is re-read on
 // every inbound call. It holds personal numbers, so it is gitignored and numbers are only ever logged masked.
-import fs from 'node:fs';
+import { editable } from './store.ts';
 import { config, log } from './config.ts';
 
 export interface TrustedCaller { number: string; name: string; is_owner: boolean; note?: string }
@@ -32,13 +32,13 @@ export function maskNumber(n: string): string {
 /** Fresh read each time. Returns null when the file is missing/unreadable/invalid (caller logs a warning). */
 export function loadTrustedCallers(): TrustedCaller[] | null {
   try {
-    const j = JSON.parse(fs.readFileSync(config.trustedCallersFile, 'utf8'));
+    const j = JSON.parse(editable('trusted')?.text ?? '');
     const arr: any[] = Array.isArray(j) ? j : Array.isArray(j?.callers) ? j.callers : [];
     return arr.filter((e) => e && typeof e.number !== 'undefined').map((e) => ({
       number: String(e.number), name: String(e.name ?? ''), is_owner: e.is_owner === true, note: e.note ? String(e.note) : undefined,
     }));
-  } catch (e: any) {
-    log('callers', `WARNING: cannot use trusted callers file (${e.code ?? e.message}); treating all callers as unknown`);
+  } catch {
+    log('callers', 'WARNING: cannot read trusted callers. Treating all callers as unknown.');
     return null;
   }
 }

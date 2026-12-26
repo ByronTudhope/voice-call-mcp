@@ -75,7 +75,8 @@ OpenAI-Realtime-style APIs, so it's a reasonable contribution.
 **What does it cost?** Grok realtime voice is billed per minute of session; the defaults estimate $0.08 per minute.
 Check current xAI pricing. Calls through your gateway cost whatever your line charges.
 
-**Where are transcripts?** `data/calls/<call_id>.transcript.md` and `.jsonl`.
+**Where are transcripts?** Use `get_call_transcript` with the call ID. New records live in
+`data/voice.sqlite`. Files under `data/calls/` only reflect history before the [upgrade](setup.md#sqlite-upgrade-and-recovery).
 
 **Can the agent dial emergency numbers?** The bridge only dials full `+E.164` numbers, which excludes short emergency
 codes. Don't rely on this setup for emergency calls.

@@ -46,8 +46,8 @@ flowchart LR
 
 ## Requirements
 
-- Linux with Docker and Docker Compose v2. Run the installer as a non-root user. The bridge uses host networking, so Linux only for now.
-- **Your own Asterisk 22.8 or later in the 22 series** with `chan_websocket` and `res_websocket_client` on the same host. It isn't bundled. The repo has templates and a
+- Docker and Docker Compose on Linux, or [Docker Desktop on macOS or Windows](docs/desktop.md) with a separate Linux PBX. Run the installer as a non-root user.
+- **Your own Asterisk 22.8 or later in the 22 series** with `chan_websocket` and `res_websocket_client` on Linux. It isn't bundled. The repo has templates and a
   render script. See [docs/asterisk.md](docs/asterisk.md).
 - An xAI API key for live calls. Mock mode works without one. Grok plans include [voice conversations in the app](https://docs.grok.com/grok/faq).
   Check your account's API access and [realtime voice rates](https://docs.grok.com/developers/models/speech-to-speech) for phone calls.

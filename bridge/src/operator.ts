@@ -1,6 +1,6 @@
 // Operator-facing extras: the editable operator rules and the optional call-start / missed-call / handoff / call-ended webhooks.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import { editable } from './store.ts';
 import { config, log } from './config.ts';
 
 export const DEFAULT_OPERATOR_RULES = 'Be brief: answer in as few words as possible.';
@@ -8,7 +8,7 @@ export const DEFAULT_OPERATOR_RULES = 'Be brief: answer in as few words as possi
 /** Read fresh on every call (no caching) so edits apply immediately. Falls back to the built-in line. */
 export function readOperatorRules(): string {
   try {
-    const t = fs.readFileSync(config.operatorRulesFile, 'utf8').trim();
+    const t = editable('rules')?.text.trim();
     if (t) return t;
     log('operator', `WARNING: ${config.operatorRulesFile} is empty; using built-in rule`);
   } catch (e: any) {

@@ -2,7 +2,7 @@ name: mcp-voice-calls
 
 # The bridge, on host networking so it can reach Asterisk ARI (127.0.0.1:8088) and Asterisk can reach
 # its media endpoint (127.0.0.1:9099). Asterisk is not included: run your own on the same host (docs/asterisk.md).
-# Linux only for now (network_mode: host).
+# For Docker Desktop, add compose.desktop.yml as described in docs/desktop.md.
 # mock-grok (a local stand-in for the Grok realtime API, no key or cost) runs with:  --profile mock
 # Nothing here listens on 0.0.0.0. Share the MCP endpoint over a private network (e.g. `tailscale serve`).
 

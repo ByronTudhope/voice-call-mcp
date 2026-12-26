@@ -7,8 +7,7 @@ import { EventEmitter } from 'node:events';
 import { Handoffs } from './handoff.ts';
 import { Screening, trunkCallerAllowed } from './screening.ts';
 import { CallStore } from './call-store.ts';
-import path from 'node:path';
-import { config, log, realWorldEnabled, type HandoffMode } from './config.ts';
+import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
   type CallRecord, type OperatorQuestion, type InboundContext, type DefaultContext, type CallEvent,
@@ -20,7 +19,7 @@ import { MediaConn } from './media.ts';
 import { GrokSession } from './grok.ts';
 import { readOperatorRules, fireCallWebhook, fireVoicemailWebhook, fireCallEndedWebhook, formatOwnerTime, type CallContextPayload } from './operator.ts';
 import { lookupCaller, callerSection, maskNumber, type CallerInfo } from './callers.ts';
-import { writeJson, readJson } from './store.ts';
+import { database, readDocument, saveDocument } from './store.ts';
 
 /** Seconds from answer to end (or now while active); 0 if never answered. */
 function callDurationSec(r: CallRecord): number {
@@ -34,7 +33,7 @@ const nowIso = () => new Date().toISOString();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ACTIVE: CallStatus[] = ['queued', 'ringing', 'answered'];
 
-const TOOLS = [
+const tools = () => [
   {
     name: 'ask_operator',
     description: `Last resort. Ask ${config.ownerName}'s assistant (the operator) ONLY when the Standing profile and Context pack in your instructions cannot answer, or a judgement call is needed. Say one short "let me check" line first. The answer arrives within seconds as a private note starting with [OPERATOR MESSAGE]; act on it at once (pass on facts naturally, carry out instructions silently, never read the note aloud).`,
@@ -60,7 +59,7 @@ const TOOLS = [
   },
 ];
 
-const HANDOFF_TOOLS = [
+const handoffTools = () => [
   {
     name: 'handoff_to_owner',
     description: `Put this call through to ${config.ownerName} themselves, on their phone. Use ONLY when ${config.ownerName} genuinely needs to speak to the other person directly (a decision only they can make, or they insist on speaking to them and the objective allows it). For facts or quick decisions use ask_operator instead. Before calling, tell the other person in one short sentence that you'll try to put them through and ask them to hold. They are then put on hold while their phone rings. You'll get an [OPERATOR MESSAGE] when they answer (then brief them in one or two sentences; you're connected automatically afterwards) or if they don't (then take a message and call take_message).`,
@@ -74,11 +73,11 @@ const HANDOFF_TOOLS = [
 ];
 
 /** Handoff tools are offered only when the call allows a handoff and the other party is not the owner themselves. */
-function handoffAllowed(r: CallRecord): boolean { return !!r.handoffMode && r.handoffMode !== 'off' && !r.calleeIsOwner; }
+function handoffAllowed(r: CallRecord): boolean { return transfersEnabled() && !!r.handoffMode && r.handoffMode !== 'off' && !r.calleeIsOwner; }
 
 function toolDefs(rt?: Runtime) {
-  const tools = rt?.greetingChoices ? [greetingTool(rt.greetingChoices)] : [...TOOLS, ...(rt && handoffAllowed(rt.rec) ? HANDOFF_TOOLS : [])];
-  return tools.map((t) => (config.toolFormat === 'nested'
+  const available = rt?.greetingChoices ? [greetingTool(rt.greetingChoices)] : [...tools(), ...(rt && handoffAllowed(rt.rec) ? handoffTools() : [])];
+  return available.map((t) => (config.toolFormat === 'nested'
     ? { type: 'function', function: t }
     : { type: 'function', name: t.name, description: t.description, parameters: t.parameters }));
 }
@@ -100,7 +99,7 @@ export class CallManager extends EventEmitter {
   eventSeq = 0;
   calls = new Map<string, Runtime>();
   questions = new Map<string, OperatorQuestion>();
-  private records = new CallStore(this.calls, this.questions, e => this.emitEvent(e));
+  private records = new CallStore(this.calls, e => this.emitEvent(e));
   inbound: InboundContext;
   private stopping = false;
   private byChannel = new Map<string, string>();
@@ -119,13 +118,15 @@ export class CallManager extends EventEmitter {
       operatorMessage: (rt, message) => this.operatorMessage(rt, message),
       requestResponse: rt => this.requestResponse(rt),
     });
-    this.defaults = readJson<DefaultContext>(path.join(config.dataDir, 'default-context.json')) ?? { profile: '', instructions: '' };
-    this.inbound = readJson<InboundContext>(path.join(config.dataDir, 'inbound-context.json')) ?? {
+    this.defaults = readDocument<DefaultContext>('default') ?? { profile: '', instructions: '' };
+    this.inbound = readDocument<InboundContext>('inbound') ?? {
       instructions: `Answer calls for ${config.ownerName}. Find out who is calling and why. Help with simple questions if you can; otherwise take a message: name, reason for calling, callback number and how urgent it is. Use ask_operator if the caller needs a decision from ${config.ownerName}.`,
       context: '',
     };
-    for (const q of readJson<OperatorQuestion[]>(path.join(config.dataDir, 'questions.json')) ?? []) {
-      if (q.status === 'pending') q.status = 'expired';
+    database().exec(`UPDATE questions SET record = json_set(record, '$.status', 'expired')
+      WHERE json_extract(record, '$.status') = 'pending'`);
+    for (const row of database().prepare('SELECT record FROM questions ORDER BY rowid DESC LIMIT 200').all().reverse()) {
+      const q: OperatorQuestion = JSON.parse(String(row.record));
       this.questions.set(q.id, q);
     }
     ari.on('connected', () => {
@@ -206,14 +207,14 @@ export class CallManager extends EventEmitter {
     };
   }
 
-  getBasePrompt(): { path: string; source: 'file' | 'builtin'; text: string; chars: number } {
+  getBasePrompt(): { path: string; source: 'file' | 'sqlite' | 'builtin'; text: string; chars: number } {
     const t = loadBaseTemplate();
     return { path: t.path, source: t.source, text: t.text, chars: t.text.length };
   }
 
   setBasePrompt(text: string | undefined, reset?: boolean): { path: string; bytes: number; note: string } {
     const w = writeBasePrompt(reset ? DEFAULT_BASE : String(text ?? ''));
-    return { ...w, note: 'Saved (previous version kept as base.md.bak). Applies from the next call; calls already in progress keep the version they started with.' };
+    return { ...w, note: 'Saved in SQLite. Future calls use this prompt and ignore base.md edits. Active calls keep their original prompt.' };
   }
 
   setDefaultContext(p: { profile?: string; instructions?: string; append?: boolean }): DefaultContext {
@@ -222,7 +223,7 @@ export class CallManager extends EventEmitter {
     if (p.instructions !== undefined) next.instructions = p.append ? [next.instructions, p.instructions].filter(Boolean).join('\n') : p.instructions;
     if ((next.profile.length + next.instructions.length) > config.maxPackChars) throw new Error(`Default context too large (max ${config.maxPackChars} characters).`);
     next.updatedAt = nowIso();
-    writeJson(path.join(config.dataDir, 'default-context.json'), next);
+    saveDocument('default', JSON.stringify(next));
     this.defaults = next;
     return this.defaults;
   }
@@ -234,6 +235,8 @@ export class CallManager extends EventEmitter {
   async makeCall(p: { destination: string; objective: string; instructions?: string; conversationContext?: string; contextPack?: string; contact?: string; calleeIsOwner?: boolean; maxDurationSec?: number; confirm?: boolean; handoff?: HandoffMode; greetingId?: string; language?: string }): Promise<CallRecord> {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
+    const handoffMode = p.handoff ?? outboundHandoffDefault();
+    assertHandoffModeAllowed(handoffMode);
     let dest = p.destination.trim();
     let endpoint: string;
     if (/^\d{2,6}$/.test(dest)) {
@@ -262,7 +265,7 @@ export class CallManager extends EventEmitter {
       language, greetingId: p.greetingId,
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
-      handoffMode: p.handoff ?? config.handoffDefaultMode,
+      handoffMode,
     });
     rt.callerChannelId = `out-${rt.rec.id}`;
     this.byChannel.set(rt.callerChannelId, rt.rec.id);
@@ -361,8 +364,8 @@ export class CallManager extends EventEmitter {
     if (rt.rec.voicemail) throw new Error('This call is taking a voicemail.');
     const language = p.language === undefined ? undefined : config.languages.check(p.language);
     if (language && rt.greetingChoices) throw new Error('Wait for greeting selection before switching languages.');
-    if (p.greetingId !== undefined || (!rt.grok && language && rt.rec.greetingId)) {
-      if (rt.grok) throw new Error('The voice session has already started.');
+    if (p.greetingId !== undefined && rt.grok) throw new Error('The voice session has already started.');
+    if (p.greetingId !== undefined || (!rt.rec.sessionContext && language && rt.rec.greetingId)) {
       const id = p.greetingId ?? rt.rec.greetingId;
       greetingChoices(config.greetings, rt.rec.direction, language ?? rt.rec.language!, id);
       rt.rec.greetingId = id;
@@ -393,7 +396,7 @@ export class CallManager extends EventEmitter {
     q.status = 'answered';
     q.answer = answer;
     q.answeredAt = nowIso();
-    this.records.saveQuestions();
+    this.records.saveQuestion(q);
     const rt = this.calls.get(q.callId);
     if (rt && !rt.ended) {
       this.records.addTranscript(rt, 'operator', `Answer to "${q.question}": ${answer}`);
@@ -409,10 +412,11 @@ export class CallManager extends EventEmitter {
   }
 
   setInboundContext(p: { instructions?: string; context?: string }): InboundContext {
-    if (p.instructions !== undefined) this.inbound.instructions = p.instructions;
-    if (p.context !== undefined) this.inbound.context = p.context;
-    this.inbound.updatedAt = nowIso();
-    writeJson(path.join(config.dataDir, 'inbound-context.json'), this.inbound);
+    const next = { ...this.inbound, updatedAt: nowIso() };
+    if (p.instructions !== undefined) next.instructions = p.instructions;
+    if (p.context !== undefined) next.context = p.context;
+    saveDocument('inbound', JSON.stringify(next));
+    this.inbound = next;
     return this.inbound;
   }
 
@@ -600,7 +604,7 @@ export class CallManager extends EventEmitter {
       objective: voicemail ? 'Take a voicemail.' : `Answer an inbound call${source === 'cellular' ? ' (cellular)' : source === 'landline' ? ' (landline)' : ''} for ${config.ownerName}: help the caller or take a message.`,
       instructions: voicemail ? '' : this.inbound.instructions, conversationContext: voicemail ? '' : this.inbound.context, contextPack: '', contact: '', calleeIsOwner: callerInfo.isOwner, callerInfo,
       maxDurationSec: Math.min(voicemail ? config.voicemailMaxSeconds : config.defaultCallSeconds, config.maxCallSeconds),
-      handoffMode: voicemail ? 'off' : config.handoffInboundMode,
+      handoffMode: voicemail || !transfersEnabled() ? 'off' : config.handoffInboundMode,
     });
     rt.callerChannelId = ch.id;
     this.byChannel.set(ch.id, rt.rec.id);
@@ -819,7 +823,7 @@ export class CallManager extends EventEmitter {
     const selection = calls.find(c => c.name === 'choose_greeting');
     let id: unknown;
     try { id = JSON.parse(selection?.arguments ?? '{}')?.id; } catch {}
-    const greeting = choices.find(g => g.id === id) ?? (id === undefined && choices.length === 1 ? choices[0] : undefined);
+    const greeting = choices.find(g => g.id === id);
     rt.greetingChoices = undefined;
     rt.wantResponse = false;
     for (const call of calls) {
@@ -992,13 +996,13 @@ export class CallManager extends EventEmitter {
     };
     this.questions.set(q.id, q);
     rt.fnQuestions.add(q.id);
-    this.records.saveQuestions();
+    this.records.saveQuestion(q);
     this.records.addTranscript(rt, 'event', `AI asked the operator (${q.id}): ${q.question}`);
     log('calls', `${rt.rec.id} queued operator question ${q.id}`);
     this.emitEvent({ type: 'question', call_id: rt.rec.id, question_id: q.id, question: q.question, urgency: q.urgency });
     const timer = setTimeout(() => {
       if (q.status !== 'pending') return;
-      q.status = 'expired'; this.records.saveQuestions();
+      q.status = 'expired'; this.records.saveQuestion(q);
       if (!rt.ended) { this.operatorMessage(rt, `No answer to "${q.question}" is coming. Tell the other person ${config.ownerName} will follow up.`); this.requestResponse(rt); }
     }, config.operatorQuestionTimeoutSec * 1000);
     rt.timers.push(timer);
@@ -1147,9 +1151,11 @@ export class CallManager extends EventEmitter {
       }
     }
     if (rt.bridgeId) await this.ari.destroyBridge(rt.bridgeId).catch(() => undefined);
-    for (const q of this.questions.values()) if (q.callId === rt.rec.id && q.status === 'pending') q.status = 'expired';
+    for (const q of this.pendingQuestions(rt.rec.id)) {
+      q.status = 'expired';
+      this.records.saveQuestion(q);
+    }
     rt.drainWaiters.forEach((f) => f()); rt.drainWaiters = [];
-    this.records.saveQuestions();
     if (rt.rec.answeredAt) rt.rec.status = 'completed';
     else if (!TERMINAL.includes(rt.rec.status)) rt.rec.status = 'failed';
     this.finish(rt);
@@ -1163,7 +1169,6 @@ export class CallManager extends EventEmitter {
     rec.estimatedCostUsd = (rec.aiSeconds / 60) * config.costPerMinute + rec.textItems * config.costPerTextItem;
     if (rec.handoff?.state === 'failed' && !rec.handoff.messageSentAt) this.handoffs.sendHandoffUnanswered(rt); // no take_message: still tell the operator
     this.records.save(rt);
-    this.records.writeTranscriptMd(rec);
     this.sendCallEnded(rt);
     log('calls', `${rec.id} finished: ${rec.status} (${rec.endReason ?? ''}) ai=${rec.aiSeconds.toFixed(1)}s est=$${rec.estimatedCostUsd.toFixed(4)}`);
     for (const [ch, id] of this.byChannel) if (id === rec.id) this.byChannel.delete(ch);

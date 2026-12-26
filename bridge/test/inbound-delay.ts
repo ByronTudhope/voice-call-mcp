@@ -3,18 +3,19 @@
 //   cd bridge && node test/inbound-delay.ts (uses INBOUND_ANSWER_DELAY_MS from the test .env)
 import { SipUA, loadEnv } from './sip-ua.ts';
 import { Ari } from '../src/ari.ts';
-import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import type { CallRecord } from '../src/call-types.ts';
 const env = loadEnv();
 const DELAY = Number(process.env.DELAY_MS ?? env.INBOUND_ANSWER_DELAY_MS ?? 5000);
 if (env.E2E_ISOLATED !== 'true' || env.GROK_MODE !== 'mock') throw new Error('Use the isolated mock stack');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let pass = true;
 const check = (n: string, ok: boolean, d: unknown = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${d !== '' ? '  -- ' + JSON.stringify(d) : ''}`); if (!ok) pass = false; };
-const dir = new URL('../../data/calls/', import.meta.url);
-const latest = () => fs.readdirSync(dir).filter(f => f.endsWith('.json'))
-  .map(f => JSON.parse(fs.readFileSync(new URL(f, dir), 'utf8')))
-  .filter(r => r.direction === 'inbound' && r.remoteParty === '1003')
-  .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+const db = new DatabaseSync(new URL('../../data/voice.sqlite', import.meta.url), { readOnly: true });
+const records = () => db.prepare('SELECT record FROM calls ORDER BY created_at DESC').all()
+  .map(row => JSON.parse(String(row.record)) as CallRecord)
+  .filter(r => r.direction === 'inbound' && r.remoteParty === '1003');
+const latest = () => records()[0];
 // The test phone shares Asterisk's isolated network. No Docker socket or sudo access is needed.
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(env.ARI_URL)) throw new Error('Expected a loopback ARI URL');
 const ari = new Ari(env.ARI_URL, env.ARI_USER, env.ARI_PASSWORD, 'grok-bridge');
@@ -33,7 +34,7 @@ check('caller got a 180 Ringing during the delay', ua.provisionals.includes(180)
 await sleep(500);
 await ua.hangup(); await sleep(1500);
 const rec = latest();
-check('delayed call completes normally', rec.direction === 'inbound' && rec.status === 'completed' && rec.answeredAt && Date.parse(rec.answeredAt) - Date.parse(rec.createdAt) >= DELAY - 150, { status: rec.status, ringMs: Date.parse(rec.answeredAt) - Date.parse(rec.createdAt) });
+check('delayed call completes normally', rec.direction === 'inbound' && rec.status === 'completed' && !!rec.answeredAt && Date.parse(rec.answeredAt) - Date.parse(rec.createdAt) >= DELAY - 150, { status: rec.status, ringMs: Date.parse(rec.answeredAt ?? '') - Date.parse(rec.createdAt) });
 
 // 2) caller hangs up during the delay (hang up the caller's channel from Asterisk's side after ~0.5 s)
 const before = latest().id;
