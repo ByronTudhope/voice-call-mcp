@@ -124,7 +124,9 @@ const parseConfig = (env: NodeJS.ProcessEnv) => ({
   handoffMonitorMaxSec: Math.max(60, int(env.HANDOFF_MONITOR_MAX_SECONDS, 3600)), // monitored: stop monitoring (call continues) after this
 });
 
-export const config = parseConfig(env);
+// Load deployment paths and credentials first. A partial override may depend on a saved preference.
+const bootstrap = Object.fromEntries(Object.entries(env).filter(([key]) => !settingKeys.has(key)));
+export const config = parseConfig(bootstrap);
 
 export function applySettings(saved: Record<string, string>): void {
   const effective = { ...process.env };
