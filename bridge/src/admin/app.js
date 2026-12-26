@@ -55,6 +55,10 @@ async function api(action, data = {}) {
   signal.throwIfAborted();
   if (response.status === 401) signOut();
   if (!response.ok) throw new Error(body.error || 'Request failed.');
+  if (response.headers.get('X-Dashboard-Auth') === 'tailscale') {
+    $('#logout').hidden = true;
+    $('.account small').textContent = 'Tailscale';
+  }
   const remaining = response.headers.get('X-Session-Remaining');
   if (remaining && signed) {
     clearTimeout(sessionTimer);

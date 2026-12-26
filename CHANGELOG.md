@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Sign in to the [dashboard](docs/dashboard.md#tailscale-serve) with one Tailscale account without a separate password.
+
 - [Set up the bridge in a browser or terminal](docs/setup.md#guided-setup). Both interfaces resume
   existing installs, check an isolated mock call and keep live voice and paid dialling opt-in.
 - The optional [administrator dashboard](docs/dashboard.md) shows devices, calls and callbacks.

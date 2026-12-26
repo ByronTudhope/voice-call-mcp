@@ -1,8 +1,9 @@
 # Configuration
 
-The optional [dashboard](dashboard.md) uses `DASHBOARD_PASSWORD` (unset disables it), `DASHBOARD_PORT`
-(default `8789`) and an optional private HTTPS `DASHBOARD_ORIGIN`. Use a separate password of at least
-16 characters. [Pending settings](dashboard-settings.md) explain which changes need a restart or PBX reload.
+The optional [dashboard](dashboard.md) listens on `DASHBOARD_PORT` (default `8789`). Use a separate
+`DASHBOARD_PASSWORD` of at least 16 characters or a single [Tailscale login](dashboard.md#tailscale-serve)
+with `DASHBOARD_TAILSCALE_USER`. Set `DASHBOARD_ORIGIN` for a private HTTPS proxy.
+[Pending settings](dashboard-settings.md) explain which changes need a restart or PBX reload.
 
 Create `.env` with `./scripts/init-env.sh`. The first bridge start imports the preferences in
 [`settingKeys`](../bridge/src/config.ts), including voice, names, greetings, timeouts and costs.

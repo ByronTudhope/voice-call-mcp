@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 
 const groups = {
-  Dashboard: 'DASHBOARD_PASSWORD DASHBOARD_PORT DASHBOARD_ORIGIN',
+  Dashboard: 'DASHBOARD_PASSWORD DASHBOARD_PORT DASHBOARD_ORIGIN DASHBOARD_TAILSCALE_USER',
   Installation: 'COMPOSE_PROJECT_NAME AST_CONTAINER PBX_SSH_HOST PBX_SSH_USER UPDATE_TRACK UPDATE_AUTO_INSTALL UPDATE_MAINTENANCE_WINDOW',
   Asterisk: 'HOST_LAN_IP ARI_URL ARI_USER ARI_PASSWORD MEDIA_WS_PASSWORD MEDIA_LISTEN_HOST MEDIA_PORT SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD',
   Voice: 'GROK_MODE XAI_API_KEY GROK_MODEL GROK_VOICE GROK_LANGUAGE_HINT GROK_TOOL_FORMAT XAI_REALTIME_URL MOCK_GROK_URL E2E_ISOLATED BARGE_IN_SEND_CANCEL OUTBOUND_GREET_WAIT_MS',
@@ -51,6 +51,18 @@ const protocols: Record<string, string[]> = {
   CALL_WEBHOOK_URL: ['http:', 'https:'], DASHBOARD_ORIGIN: ['https:'],
 };
 
+export function validateDashboardAccess(env: NodeJS.ProcessEnv) {
+  const user = env.DASHBOARD_TAILSCALE_USER;
+  const proxy = env.DASHBOARD_ORIGIN;
+  if (proxy && (!proxy.startsWith('https://') || URL.parse(proxy)?.origin !== proxy)) {
+    throw new Error('Use a private HTTPS origin in DASHBOARD_ORIGIN');
+  }
+  if (user && (env.DASHBOARD_PASSWORD || env.DASHBOARD_DESKTOP === 'true' ||
+      !proxy || !new URL(proxy).hostname.endsWith('.ts.net') || !/^[^\s,]+$/.test(user))) {
+    throw new Error('Use one Tailscale login with a Serve HTTPS origin, loopback networking and no dashboard password.');
+  }
+}
+
 export function validateFields(changes: Record<string, string>, env: NodeJS.ProcessEnv): void {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('Expected settings by name.');
   for (const [key, value] of Object.entries(changes)) {
@@ -80,6 +92,7 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
     }
     if (key === 'UPDATE_MAINTENANCE_WINDOW' && value.slice(0, 5) === value.slice(6)) throw invalid;
   }
+  validateDashboardAccess(env);
   if (env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD === env.MCP_TOKEN) throw new Error('Use separate dashboard and MCP credentials.');
   if (env.GROK_MODE?.toLowerCase() === 'live' && !env.XAI_API_KEY) throw new Error('Live mode requires XAI_API_KEY.');
   const enabled = (key: string) => /^(1|true|yes|on)$/i.test(env[key] ?? '');
