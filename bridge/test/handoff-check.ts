@@ -1,18 +1,22 @@
 // Offline check of the handoff state machine: fake ARI (no Asterisk, no calls), local webhook sink.
 // Run: node test/handoff-check.ts
+import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import type { HandoffMode } from '../src/config.ts';
 
 const hooks: any[] = [];
 const sink = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push(JSON.parse(b)); res.end('ok'); }); });
 await new Promise<void>((r) => sink.listen(0, '127.0.0.1', () => r()));
 process.env.CALL_WEBHOOK_URL = `http://127.0.0.1:${(sink.address() as any).port}/hook`;
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-'));
+process.env.DATA_DIR = dataDir;
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.HANDOFF_DEFAULT_MODE = 'warm';
+delete process.env.HANDOFF_ALLOWED_MODES;
 process.env.HANDOFF_RING_SECONDS = '5';
 delete process.env.HANDOFF_CONNECT_TONE;
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
@@ -28,6 +32,10 @@ class FakeAri extends EventEmitter {
   }
   originate(p: any) { this.log.push(`originate ${p.endpoint} ${p.appArgs} ${p.channelId}`); return Promise.resolve({}); }
   hangup(id: string) { this.log.push(`hangup ${id}`); return Promise.resolve(); }
+  answer(id: string) { this.log.push(`answer ${id}`); return Promise.resolve(); }
+  continueInDialplan(_id: string, context: string, extension: string) {
+    this.log.push(`route ${context} ${extension}`); return Promise.resolve();
+  }
   createBridge(name: string) { this.log.push(`createBridge ${name}`); return Promise.resolve({ id: name }); }
   addToBridge(b: string, c: string, listenOnly = false) {
     this.log.push(`add ${b} ${c}${listenOnly ? ' muted' : ''}`); return Promise.resolve();
@@ -43,7 +51,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else fail++; console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); };
 
-async function setup(handoff?: any) {
+async function setup(handoff?: HandoffMode) {
   const ari = new FakeAri();
   const calls = new CallManager(ari as any);
   const rec = await calls.makeCall({ destination: '1001', objective: 'test', confirm: true, handoff });
@@ -192,6 +200,157 @@ for (const action of ['leave', 'key', 'warm']) {
   ok(!ari.log.includes(`add ${rec.id} out-${rec.id}`), 'no return to private bridge after mute failure');
   ok(!playbacks(ari).length, 'no tone on a failed handoff'); }
 
+// Handoff policy is enforced by the bridge even if a client uses a stale schema.
+{
+  const originalModes = config.handoffAllowedModes;
+  const settings = [
+    ['warm, Monitored', ['warm', 'monitored']],
+    ['', []],
+    ['off', []],
+  ] as const;
+  const loadPolicy = async (value: string) => {
+    process.env.HANDOFF_ALLOWED_MODES = value;
+    const module = new URL('../src/config.ts', import.meta.url);
+    module.searchParams.set('test', value);
+    return await import(module.href) as typeof import('../src/config.ts');
+  };
+  assert.deepEqual(originalModes, ['warm', 'cold', 'monitored']);
+  for (const [value, expected] of settings) {
+    const parsed = await loadPolicy(value);
+    parsed.validateConfig();
+    assert.deepEqual(parsed.config.handoffAllowedModes, expected);
+  }
+  const invalid = await loadPolicy('warm,off');
+  assert.throws(invalid.validateConfig, /Invalid HANDOFF_ALLOWED_MODES/);
+  delete process.env.HANDOFF_ALLOWED_MODES;
+
+  const { startMcp } = await import('../src/mcp.ts');
+  const ari = new FakeAri();
+  const calls = new CallManager(ari as any);
+  Object.assign(config, { mcpPort: 0, mcpHost: '127.0.0.1', mcpToken: 'synthetic-handoff-policy-token' });
+  const mcp = startMcp(calls, ari as any);
+  await once(mcp, 'listening');
+  const address = mcp.address();
+  assert(address && typeof address !== 'string');
+  const rpc = async (method: string, params: object = {}) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${config.mcpToken}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    return await response.json();
+  };
+  const request = { destination: '1001', objective: 'test policy', confirm: true };
+  const makeCall = (handoff?: HandoffMode) => rpc('tools/call', { name: 'make_call', arguments: { ...request, handoff } });
+  const handoffCall = (call_id: string, mode?: HandoffMode) => rpc('tools/call', { name: 'handoff_call', arguments: { call_id, mode } });
+  const refused = (reply: any) => !!reply.error || !!reply.result?.isError;
+  const finishCall = async (callId: string) => {
+    const channelId = calls.calls.get(callId)!.callerChannelId;
+    await calls.hangUp(callId);
+    await (calls as any).onAri({ type: 'ChannelDestroyed', channel: { id: channelId }, cause: 16 });
+  };
+
+  const startInbound = async () => {
+    await (calls as any).onAri({
+      type: 'StasisStart', args: ['inbound', '1001', 'internal'],
+      channel: { id: 'incoming-policy', caller: { number: '1001' }, dialplan: { context: 'from-internal' } },
+    });
+  };
+  try {
+    config.handoffAllowedModes = ['warm', 'monitored'];
+    config.handoffDefaultMode = 'cold';
+    config.handoffInboundMode = 'cold';
+    config.inboundAnswerDelayMs = 0;
+    const partial = (await rpc('tools/list')).result.tools;
+    assert.deepEqual(partial.find((t: any) => t.name === 'make_call').inputSchema.properties.handoff.enum, ['off', 'warm', 'monitored']);
+    assert.deepEqual(partial.find((t: any) => t.name === 'handoff_call').inputSchema.properties.mode.enum, ['warm', 'monitored']);
+    await assert.rejects(calls.makeCall({ ...request, handoff: 'cold' }), /HANDOFF_ALLOWED_MODES/);
+    assert(refused(await makeCall('cold')));
+    assert.equal(ari.log.length, 0);
+    const outbound = await calls.makeCall(request);
+    assert.equal(outbound.handoffMode, 'off');
+    await finishCall(outbound.id);
+    await startInbound();
+    const inbound = [...calls.calls.values()].find(rt => rt.rec.direction === 'inbound')!;
+    assert.equal(inbound.rec.handoffMode, 'cold');
+    ari.log.length = 0;
+    assert(refused(await handoffCall(inbound.rec.id)));
+    assert(refused(await handoffCall(inbound.rec.id, 'cold')));
+    await assert.rejects(calls.handoff(inbound.rec.id, { mode: 'cold' }), /HANDOFF_ALLOWED_MODES/);
+    assert.equal(ari.log.length, 0);
+    assert.equal(inbound.rec.handoff, undefined);
+    const allowed = await handoffCall(inbound.rec.id, 'monitored');
+    assert(!refused(allowed));
+    assert.equal(calls.get(inbound.rec.id)?.handoff?.mode, 'monitored');
+    await finishCall(inbound.rec.id);
+
+    config.handoffAllowedModes = [];
+    const disabled = (await rpc('tools/list')).result.tools;
+    assert(!disabled.some((t: any) => t.name === 'handoff_call'));
+    const handoffSchema = disabled.find((t: any) => t.name === 'make_call').inputSchema.properties.handoff;
+    assert.deepEqual(handoffSchema.enum ?? [handoffSchema.const], ['off']);
+    ari.log.length = 0;
+    for (const mode of originalModes) assert(refused(await makeCall(mode)));
+    assert.equal(ari.log.length, 0);
+    for (const mode of [undefined, 'off'] as const) {
+      const reply = await makeCall(mode);
+      assert(!refused(reply));
+      const record = JSON.parse(reply.result.content[0].text);
+      assert.equal(record.handoff_mode, 'off');
+      await finishCall(record.call_id);
+    }
+
+    await startInbound();
+    const rt = [...calls.calls.values()].find(rt => rt.rec.direction === 'inbound' && !rt.ended)!;
+    assert.equal(rt.rec.handoffMode, 'off');
+    const handoffs = (calls as any).handoffs;
+    const names = (calls as any).sessionConfig(rt).tools.map((t: any) => t.name);
+    assert(!names.includes('handoff_to_owner'));
+    ari.log.length = 0;
+    for (const mode of [undefined, ...originalModes]) {
+      assert(refused(await handoffCall(rt.rec.id, mode)));
+      await assert.rejects(calls.handoff(rt.rec.id, { mode }), /Transfers are disabled/);
+    }
+    rt.rec.handoffMode = 'warm'; // Simulate a call that already inherited a transfer mode.
+    const { GrokSession } = await import('../src/grok.ts');
+    rt.grok = new GrokSession(rt.rec.id);
+    let toolError = '';
+    rt.grok.send = event => {
+      if (event.item?.call_id === 'stale-tool') toolError = JSON.parse(event.item.output).error;
+    };
+    await (calls as any).handleFunctionCalls(rt, [{ name: 'handoff_to_owner', call_id: 'stale-tool', arguments: '{}' }]);
+    assert.match(toolError, /Transfers are disabled/);
+    await assert.rejects(handoffs.startHandoff(rt, { by: 'agent', mode: 'warm' }), /Transfers are disabled/);
+    assert.equal(ari.log.length, 0);
+    assert.equal(rt.rec.handoff, undefined);
+
+    await handoffs.startListening(rt);
+    const id = ownerId(rt);
+    await (calls as any).onAri({ type: 'StasisStart', args: ['handoff', rt.rec.id], channel: { id } });
+    assert(ari.log.includes(`add ${rt.rec.id} ${id} muted`));
+    ari.log.length = 0;
+    await (calls as any).onAri({ type: 'ChannelDtmfReceived', channel: { id }, digit: config.takeoverKey });
+    assert.equal(rt.handoff?.listener, 'listening');
+    assert.equal(rt.rec.handoff, undefined);
+    assert.equal(ari.log.length, 0);
+    await finishCall(rt.rec.id);
+
+    config.voicemailMode = 'unavailable';
+    ari.log.length = 0;
+    await startInbound();
+    assert.deepEqual(ari.log, [`route voicemail-ring ${config.handoffTarget}*${config.voicemailRingSeconds}*internal`]);
+    ok(true, 'handoff policy gates MCP, voice tools and keypad while preserving muted listening and inbound routing');
+  } finally {
+    await calls.shutdown();
+    await new Promise<void>(resolve => mcp.close(() => resolve()));
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 sink.close();
+fs.rmSync(dataDir, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);
