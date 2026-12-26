@@ -3,6 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
+import { request } from 'node:http';
 import type { Ari } from '../src/ari.ts';
 import { testDataDir } from './test-data.ts';
 
@@ -15,7 +16,7 @@ const origin = 'http://127.0.0.1:' + address.port;
 const password = 'synthetic-admin-password';
 Object.assign(process.env, {
   DATA_DIR: testDataDir(), DASHBOARD_PORT: String(address.port), DASHBOARD_PASSWORD: password,
-  MCP_TOKEN: 'synthetic-mcp-token-for-local-test', DASHBOARD_ORIGIN: '', CALL_WEBHOOK_URL: '',
+  MCP_TOKEN: 'synthetic-mcp-token-for-local-test', DASHBOARD_ORIGIN: '', DASHBOARD_TAILSCALE_USER: '', CALL_WEBHOOK_URL: '',
   GROK_MODE: 'mock', TRUSTED_CALLERS_FILE: '/nonexistent',
 });
 
@@ -31,6 +32,32 @@ const mock = Object.assign(new EventEmitter(), {
 });
 const ari = mock as unknown as Ari;
 const manager = new CallManager(ari);
+const owner = 'owner@example.com';
+const host = 'calls.example.ts.net';
+const serve = { DASHBOARD_TAILSCALE_USER: owner, DASHBOARD_ORIGIN: 'https://' + host, DASHBOARD_PORT: String(address.port) };
+assert.throws(() => startDashboard(manager, ari, { ...serve, DASHBOARD_DESKTOP: 'true' }));
+assert.throws(() => startDashboard(manager, ari, { ...serve, DASHBOARD_ORIGIN: '' }));
+assert.throws(() => startDashboard(manager, ari, { ...serve, DASHBOARD_PASSWORD: password }));
+const privateServer = startDashboard(manager, ari, serve)!;
+await once(privateServer, 'listening');
+function viaServe(login: string, source = serve.DASHBOARD_ORIGIN) {
+  return new Promise<number | undefined>((resolve, reject) => {
+    const req = request(origin + '/api', { method: 'POST', headers: {
+      host, origin: source, 'content-type': 'application/json', ...(login && { 'Tailscale-User-Login': login }),
+    } }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    req.on('error', reject);
+    req.end('{"action":"status"}');
+  });
+}
+try {
+  assert.equal(await viaServe(''), 403);
+  assert.equal(await viaServe('guest@example.com'), 403);
+  assert.equal(await viaServe(owner, 'https://other.example'), 403);
+  assert.equal(await viaServe(owner), 200);
+} finally { await new Promise<void>(resolve => privateServer.close(() => resolve())); }
 let now = Date.now();
 assert.equal(startDashboard(manager, ari, {}), undefined);
 assert.throws(() => startDashboard(manager, ari, { DASHBOARD_PASSWORD: password, MCP_TOKEN: password }));

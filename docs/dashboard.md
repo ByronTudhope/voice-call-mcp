@@ -1,6 +1,6 @@
 # Voice Calls dashboard
 
-The dashboard is off by default. Set `DASHBOARD_PASSWORD` in the bridge host’s private `.env` to a
+The dashboard is off by default. Use [Tailscale Serve](#tailscale-serve) or set `DASHBOARD_PASSWORD` in the bridge host’s private `.env` to a
 unique password of at least 16 characters. Keep it separate from `MCP_TOKEN`. Recreate the bridge
 when calls are idle. On Linux run `docker compose up -d --build bridge`, then visit
 [the dashboard](http://127.0.0.1:8789/). Set `DASHBOARD_PORT` to change the port.
@@ -18,13 +18,35 @@ the dashboard pauses edits until the bridge is ready.
 
 ## Access
 
-One administrator session lasts 30 minutes. Signing in replaces the previous session. Sign out on shared
+Password sessions last 30 minutes. Signing in replaces the previous session. Sign out on shared
 devices. Anyone with the password can see call content and edit routing. Keep this port private.
 
 For another device, use SSH local forwarding to the same loopback port or a private HTTPS reverse proxy.
 For a proxy set `DASHBOARD_ORIGIN` to the exact private origin, such as `https://calls.example.test`,
 without a trailing slash. Preserve the original Host header and serve from the root path. The dashboard
 then accepts only that origin and sets a secure cookie. Keep MCP authentication separate.
+
+### Tailscale Serve
+
+On a trusted Linux host, [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve#identity-headers)
+can authenticate one administrator on every request. Leave `DASHBOARD_PASSWORD` empty. Set these
+values in `.env` using your exact Tailscale login and the host's HTTPS address.
+
+```dotenv
+DASHBOARD_TAILSCALE_USER=owner@example.com
+DASHBOARD_ORIGIN=https://calls.example.ts.net
+```
+
+When switching from password access in Settings, select **Clear saved value** under Dashboard password
+and enter both Tailscale settings in the same edit. [Apply the changes](dashboard-settings.md) on the host.
+
+Recreate the bridge when idle and run `tailscale serve --bg --https=443 http://127.0.0.1:8789`
+on the same host. Open the HTTPS address from an untagged device signed into that account.
+Access follows the device's Tailscale session. The dashboard does not issue a password cookie.
+
+Keep the backend on loopback. Only use this mode with Serve as the sole proxy and with trusted
+local processes. A process that connects directly on the host can supply its own identity header.
+Do not put another proxy in front of this port or publish it through Docker Desktop.
 
 ## Controls
 
