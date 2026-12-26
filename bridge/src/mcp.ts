@@ -21,6 +21,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
     monitored: '"monitored" gives a private brief and then stays silent on the line, transcribing.',
   };
   const allowedHandoffs = config.handoffAllowedModes.map(mode => handoffDescriptions[mode]).join(' ');
+  const humanHandoffs = config.handoffAllowedModes.filter(mode => mode !== 'monitored');
 
   s.registerTool('make_call', {
     title: 'Place a phone call with the Grok voice agent',
@@ -44,14 +45,17 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
       handoff: z.enum(['off', ...config.handoffAllowedModes]).optional().describe(transfersEnabled()
         ? `How the voice agent may put the call through to ${config.ownerName} (extension ${config.handoffTarget}). Default "${outboundHandoffDefault()}". "off" disables handoff for the voice agent. ${allowedHandoffs} If the owner doesn't answer, the agent takes a message.`
         : 'Transfers are disabled. Omit this argument or use "off".'),
+      handoff_on_human: (humanHandoffs.length ? z.enum(humanHandoffs) : z.never()).optional()
+        .describe('Ring the owner once only after a likely person answers. Use warm for a private brief or cold to connect directly.'),
       confirm: z.boolean().describe('Must be true, and only after the user approved this call'),
     },
   }, wrap(async (a: any) => {
     const voicemail = a.outbound_voicemail;
     const r = await calls.makeCall({ destination: a.destination, objective: a.objective, language: a.language, greetingId: a.greeting_id, instructions: a.instructions, conversationContext: a.conversation_context, contextPack: a.context_pack, contact: a.contact, calleeIsOwner: a.callee_is_owner, handoff: a.handoff, maxDurationSec: a.maximum_duration, confirm: a.confirm,
       outboundVoicemail: voicemail && { name: voicemail.name, reason: voicemail.reason, callbackNumber: voicemail.callback_number },
+      handoffOnHuman: a.handoff_on_human,
     });
-    return { call_id: r.id, status: r.status, gateway: r.gateway, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
+    return { call_id: r.id, status: r.status, gateway: r.gateway, mode: r.mode, language: r.language, handoff_mode: r.handoffMode, handoff_on_human: r.humanHandoffMode, note: r.mode === 'mock' ? 'GROK_MODE=mock: the voice is the local mock, not Grok.' : undefined };
   }));
 
   s.registerTool('get_call_status', {
@@ -61,7 +65,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal): M
   }, wrap((a: any) => {
     const r = calls.get(a.call_id);
     if (!r) throw new Error(`Unknown call ${a.call_id}`);
-    return { call_id: r.id, status: r.status, gateway: r.gateway, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff: r.handoff, outbound_voicemail: r.outboundVoicemail, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
+    return { call_id: r.id, status: r.status, gateway: r.gateway, direction: r.direction, remote_party: r.remoteParty, created_at: r.createdAt, ringing_at: r.ringingAt, answered_at: r.answeredAt, ended_at: r.endedAt, end_reason: r.endReason, screened_count: r.screenedCount, handoff_mode: r.handoffMode, handoff: r.handoff, handoff_on_human: r.humanHandoffMode, outbound_voicemail: r.outboundVoicemail, pending_questions: calls.pendingQuestions(r.id).map((q) => ({ question_id: q.id, question: q.question, urgency: q.urgency })) };
   }));
 
   s.registerTool('get_call_transcript', {

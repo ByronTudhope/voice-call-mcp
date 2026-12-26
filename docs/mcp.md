@@ -40,6 +40,10 @@ The tool descriptions the server sends are the authoritative reference; this pag
   the model to switch only within policy. Model speech is best effort. Exact scripts, disclosures and
   `say` are spoken as written, so supply them in a permitted language.
 - Set `handoff` to `off` or a mode allowed by `HANDOFF_ALLOWED_MODES`. The default is `HANDOFF_DEFAULT_MODE` when allowed, otherwise `off`.
+- Set `handoff_on_human` to an allowed `warm` or `cold` mode to [ring the owner only after a likely
+  human answer](handoff.md#ring-on-a-likely-human-answer). A missed owner ring keeps an unfinished
+  `callback` task open under its original expiry rules.
+
 - Set `outbound_voicemail` to an object with the approved `name` (up to 64 characters), `reason` (up to
   180 characters) and optional E.164 `callback_number`. Supply a `callback` task too. The selected line's
   [return number](configuration.md#outbound-voicemail) is used when no number is supplied. The bridge
@@ -156,7 +160,8 @@ A handoff wasn't answered. Sent when the agent records a message with `take_mess
  "summary": null, "time": "...", "timezone": "...", "started_at": "...", "instruction": "..."}
 ```
 
-`instruction` is a one-line hint for the receiving agent on how to relay it.
+`instruction` is a one-line hint for the receiving agent on how to relay it. If the call has a return-call task,
+the event also includes `callback_task_id`.
 
 ### Voicemail
 

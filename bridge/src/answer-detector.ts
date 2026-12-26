@@ -23,6 +23,22 @@ export function classifyAnswerTranscript(text: string): AnswerKind {
   return 'unknown';
 }
 
+const DIGITS: Record<string, string> = {
+  zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6',
+  seven: '7', eight: '8', nine: '9', star: '*', pound: '#',
+};
+const KEY = '([0-9*#]|zero|one|two|three|four|five|six|seven|eight|nine|star|pound)';
+const HUMAN_ROUTE = '(?:(?:(?:speak|talk|connect) (?:to|with)|reach) )?(?:an? |the )?(?:live (?:person|agent)|representative|operator|reception(?:ist)?|human|customer service)';
+const KEY_FIRST = new RegExp(`\\bpress (?:the )?${KEY}(?![0-9])(?:\\s|,)+(?:for|to) ${HUMAN_ROUTE}\\b`, 'gi');
+const HUMAN_FIRST = new RegExp(`\\b(?:for|to) ${HUMAN_ROUTE}\\b[ ,]*press (?:the )?${KEY}(?![a-z0-9])`, 'gi');
+
+export function operatorMenuKey(transcript: string): string | undefined {
+  const choices = new Set([...transcript.matchAll(KEY_FIRST), ...transcript.matchAll(HUMAN_FIRST)]
+    .filter(match => !/\b(?:do not|don't|never)\s*$/i.test(transcript.slice(Math.max(0, match.index - 16), match.index)))
+    .map(match => match[1].toLowerCase()).map(key => DIGITS[key] ?? key));
+  return choices.size === 1 ? [...choices][0] : undefined;
+}
+
 function toneFrequency(frame: Buffer, level: number): number {
   let best = 0;
   let frequency = 0;

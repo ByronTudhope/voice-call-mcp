@@ -49,6 +49,25 @@ Calls to the target extension and calls marked as being with the owner skip the 
 - **The agent decides**: when you genuinely need to speak to the other party, it calls `handoff_to_owner` with a brief.
 - **The operator decides**: the MCP tool `handoff_call(call_id, mode?, brief?)` starts a transfer on an answered call. If the call mode is `off`, supply an explicitly allowed transfer mode. Calls with the owner remain ineligible.
 
+## Ring on a likely human answer
+
+Set `make_call.handoff_on_human` to `warm` for a private brief or `cold` to connect directly.
+The selected mode must be [allowed](#handoff-permissions). The bridge validates it before dialling.
+The call's usual agent-initiated `handoff` mode is a separate setting.
+
+The bridge listens silently for up to 60 seconds after SIP answer. It can select an announced operator or
+customer-service option from an English keypad menu, up to three selections, and waits through queue
+announcements. The owner phone rings once a person seems likely. During this phase live listen and the
+opening greeting stay off. If a recording becomes clear while the owner phone is ringing, the bridge
+cancels the ring. An opted-in [outbound voicemail](configuration.md#outbound-voicemail) can still leave a
+message after a recording cue.
+
+Once the owner answers, a warm handoff puts the caller on hold for the private brief. A cold handoff
+connects them directly. If the owner does not answer, the voice agent asks for a callback and collects
+a short message. With a callback task and an approved return number, it asks the other party to call
+that number. The existing `handoff_unanswered` event carries the message and linked task ID when
+available. The agent attempts the owner ring once per call.
+
 ## What happens
 
 ```mermaid
