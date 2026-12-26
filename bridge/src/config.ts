@@ -1,3 +1,5 @@
+import { languagePolicy } from './languages.ts';
+
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
 export const settingKeys = new Set([
@@ -7,7 +9,8 @@ export const settingKeys = new Set([
   'MAX_CALL_SECONDS', 'RING_TIMEOUT_SECONDS', 'INBOUND_ANSWER_DELAY_MS', 'VOICEMAIL_GREETING',
   'VOICEMAIL_RING_SECONDS', 'VOICEMAIL_MAX_SECONDS', 'MAX_CONCURRENT_CALLS', 'COST_PER_MINUTE_USD',
   'COST_PER_TEXT_ITEM_USD', 'CALL_WEBHOOK_TIMEOUT_MS', 'SCREENED_CALL_DEBOUNCE_MS', 'WAIT_DEFAULT_SECONDS',
-  'WAIT_MAX_SECONDS', 'MAX_CONTEXT_PACK_CHARS', 'OPERATOR_QUESTION_TIMEOUT_SECONDS', 'HANDOFF_CONNECT_TONE',
+  'WAIT_MAX_SECONDS', 'MAX_CONTEXT_PACK_CHARS', 'OPERATOR_QUESTION_TIMEOUT_SECONDS', 'HANDOFF_CONNECT_TONE', 'HANDOFF_WAIT_AUDIO',
+  'INBOUND_VOICE_LANGUAGE', 'OUTBOUND_VOICE_LANGUAGE', 'VOICE_LANGUAGE_POLICY', 'VOICE_LANGUAGES',
   'HANDOFF_RING_SECONDS', 'HANDOFF_BRIEF_MAX_SECONDS', 'HANDOFF_MONITOR_MAX_SECONDS',
 ]);
 
@@ -16,9 +19,14 @@ const bool = (v: string | undefined, d = false) => (v === undefined || v === '' 
 const int = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Math.trunc(Number(v)) : d);
 const num = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Number(v) : d);
 const str = (v: string | undefined, d: string) => (v === undefined || v === '' ? d : v);
-export type HandoffMode = 'off' | 'warm' | 'cold' | 'monitored';
-export const HANDOFF_MODES: HandoffMode[] = ['off', 'warm', 'cold', 'monitored'];
-const handoffMode = (v: string | undefined, d: HandoffMode): HandoffMode => { const m = (v ?? '').trim().toLowerCase(); return (HANDOFF_MODES as string[]).includes(m) ? m as HandoffMode : d; };
+const TRANSFER_MODES = ['warm', 'cold', 'monitored'] as const;
+export type HandoffMode = 'off' | (typeof TRANSFER_MODES)[number];
+const handoffMode = (v: string | undefined): HandoffMode =>
+  TRANSFER_MODES.find(mode => mode === v?.trim().toLowerCase()) ?? 'off';
+const configuredHandoffModes = env.HANDOFF_ALLOWED_MODES?.trim().toLowerCase();
+const requestedHandoffModes = configuredHandoffModes === 'off'
+  ? []
+  : configuredHandoffModes?.split(',').map(mode => mode.trim()).filter(Boolean);
 
 const parseConfig = (env: NodeJS.ProcessEnv) => ({
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
@@ -29,6 +37,7 @@ const parseConfig = (env: NodeJS.ProcessEnv) => ({
   voice: str(env.GROK_VOICE, 'eve'),
   outboundGreetWaitMs: Number(env.OUTBOUND_GREET_WAIT_MS ?? 2500),
   languageHint: str(env.GROK_LANGUAGE_HINT, 'en'),
+  languages: languagePolicy(env),
   toolFormat: (str(env.GROK_TOOL_FORMAT, 'flat') === 'nested' ? 'nested' : 'flat') as 'flat' | 'nested',
   bargeInCancel: bool(env.BARGE_IN_SEND_CANCEL),
 
@@ -103,10 +112,12 @@ const parseConfig = (env: NodeJS.ProcessEnv) => ({
   liveListen: bool(env.LIVE_LISTEN_ENABLED),
   takeoverKey: str(env.LIVE_LISTEN_TAKEOVER_KEY, '*'),
   // Handoff to the owner mid-call (the agent's handoff_to_owner tool / MCP handoff_call). off | warm | cold | monitored.
-  handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE, 'off'),   // outbound make_call when no handoff param is given
-  handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE, 'off'),    // inbound calls answered by the agent
+  handoffAllowedModes: TRANSFER_MODES.filter(mode => requestedHandoffModes?.includes(mode) ?? true),
+  handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE),   // outbound make_call when no handoff param is given
+  handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE),   // inbound calls answered by the agent
   handoffTarget: (() => { const s = str(env.HANDOFF_TARGET, '1006').trim(); return /^\d{3,7}$/.test(s) ? s : '1006'; })(), // from-internal extension
   handoffConnectTone: bool(env.HANDOFF_CONNECT_TONE, true),
+  handoffWaitAudio: str(env.HANDOFF_WAIT_AUDIO, 'ringback').trim().toLowerCase(),
   handoffRingSeconds: Math.max(5, int(env.HANDOFF_RING_SECONDS, 30)),
   handoffBriefMaxSec: Math.max(5, int(env.HANDOFF_BRIEF_MAX_SECONDS, 30)),     // warm/monitored: connect anyway after this
   handoffMonitorMaxSec: Math.max(60, int(env.HANDOFF_MONITOR_MAX_SECONDS, 3600)), // monitored: stop monitoring (call continues) after this
@@ -129,8 +140,24 @@ export function applySettings(saved: Record<string, string>): void {
 /** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
 export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling;
 
+export const transfersEnabled = () => config.handoffAllowedModes.length > 0;
+
+export function assertHandoffModeAllowed(mode: HandoffMode): void {
+  if (mode !== 'off' && !config.handoffAllowedModes.includes(mode)) {
+    throw new Error(`Handoff mode "${mode}" is not allowed by HANDOFF_ALLOWED_MODES.`);
+  }
+}
+
+export function outboundHandoffDefault(): HandoffMode {
+  const mode = config.handoffDefaultMode;
+  return mode !== 'off' && config.handoffAllowedModes.includes(mode) ? mode : 'off';
+}
+
 export function validateConfig(values = env, current = config): void {
   const env = values, config = current;
+  if (requestedHandoffModes?.some(mode => !TRANSFER_MODES.some(valid => valid === mode))) {
+    throw new Error('Invalid HANDOFF_ALLOWED_MODES: use warm, cold, monitored, or off by itself');
+  }
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
     'LIVE_LISTEN_ENABLED', 'HANDOFF_CONNECT_TONE', 'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
     if (env[key] && !/^(1|0|true|false|yes|no|on|off)$/i.test(env[key])) throw new Error('Invalid ' + key);
@@ -142,6 +169,7 @@ export function validateConfig(values = env, current = config): void {
   }
   if (env.GROK_MODE && !/^(mock|live)$/i.test(env.GROK_MODE)) throw new Error('Invalid GROK_MODE');
   if (!['e164', 'pstn'].includes(config.gwDialFormat)) throw new Error('Invalid GW_DIAL_FORMAT');
+  if (!['ringback', 'music', 'silence'].includes(config.handoffWaitAudio)) throw new Error('Invalid HANDOFF_WAIT_AUDIO');
   if (!['off', 'always', 'unavailable'].includes(config.voicemailMode)) throw new Error('Invalid VOICEMAIL_MODE');
   if (!config.voicemailGreeting || config.voicemailGreeting.length > 1000) throw new Error('Invalid VOICEMAIL_GREETING');
   if (config.voicemailMode === 'unavailable' && (!/^\d{3,7}$/.test(str(env.HANDOFF_TARGET, '1006').trim()) ||

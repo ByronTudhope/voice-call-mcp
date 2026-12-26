@@ -8,7 +8,11 @@ minor versions may include breaking changes.
 - The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator
   questions into `data/voice.sqlite`. Read the [upgrade and recovery steps](docs/setup.md#sqlite-upgrade-and-recovery)
   before switching. New calls and MCP edits are stored only in SQLite.
+- Callers hear ringing during handoffs, including private briefings. Set `HANDOFF_WAIT_AUDIO` to `music` or `silence` to change it.
+- Restrict the Call Operator's transfer modes with `HANDOFF_ALLOWED_MODES`. Set it to `off` to disable all transfers,
+  including voice agent requests and keypad takeover. Live listen can still join on mute.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
+- Set the spoken language for incoming and outgoing calls separately. Restrict language changes with an allowlist or blocklist.
 - Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
   message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.
 - Android and landline calls now share one screening setting, trusted list and fallback phone.
