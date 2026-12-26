@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
+import { testDataDir } from './test-data.ts';
 import type { Ari } from '../src/ari.ts';
 import { chooseGateway, readGateways } from '../src/gateways.ts';
 
@@ -45,13 +43,12 @@ ari.endpoint = async () => { throw new Error('timeout'); };
 await assert.rejects(preview(), /online and idle/);
 assert.equal((await preview({ MCP_GATEWAY_MODE: 'fixed' })).reason, 'fixed');
 
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-routes-'));
+process.env.DATA_DIR = testDataDir();
 process.env.CALL_WEBHOOK_URL = '';
 const { config } = await import('../src/config.ts');
-(await import('../src/store.ts')).ensureDirs();
 const { CallManager } = await import('../src/calls.ts');
-Object.assign(config, { androidGwEnabled: true, realWorldDialling: true, gateways: readGateways(defaults), maxConcurrent: 1 });
 const calls = new CallManager(ari as unknown as Ari);
+Object.assign(config, { androidGwEnabled: true, realWorldDialling: true, gateways: readGateways(defaults), maxConcurrent: 1 });
 const dial = () => calls.makeCall({ destination, confirm: true, objective: 'test' });
 let attempts = 0;
 try {
@@ -75,7 +72,5 @@ try {
   assert.equal(attempts, 2);
 } finally {
   await calls.shutdown();
-  await new Promise(resolve => setTimeout(resolve, 250));
-  fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 }
 console.log('PASS automatic routing, admission and single originate');

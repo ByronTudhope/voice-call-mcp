@@ -88,6 +88,11 @@ jobs:
           grep -qx 'custom prompt for CI' data/prompts/base.md
           docker compose --profile mock config --quiet
           git diff --exit-code -- prompts
+      - name: Check desktop and Linux network settings
+        if: steps.scope.outputs.pbx != 'false'
+        run: |
+          ./scripts/test-desktop.sh
+          PBX_SSH_HOST=pbx.invalid docker compose -f docker-compose.yml -f compose.desktop.yml build tunnel
       - name: Render Asterisk config with every option enabled
         if: steps.scope.outputs.pbx != 'false'
         run: |

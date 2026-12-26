@@ -45,7 +45,7 @@ The landline ATA re-registers within about two minutes because of its short expi
 **Asterisk exits with `ASTdb initialization failed`**: the `astdbdir` folder (`/var/lib/asterisk/db`) is missing or
 not writable by the user Asterisk runs as. Create it: `sudo install -d -o asterisk -g asterisk /var/lib/asterisk/db`.
 
-**No hold music during handoff**: run `./scripts/get-moh.sh`, copy the files to your Asterisk MOH folder (see [asterisk.md](asterisk.md#hold-music)) and `moh reload`. Check
+**No hold music during handoff**. Set `HANDOFF_WAIT_AUDIO=music` and recreate the bridge. Run `./scripts/get-moh.sh`, copy the files to your Asterisk MOH folder (see [asterisk.md](asterisk.md#hold-music)) and run `moh reload`. Check
 `./scripts/ast.sh "moh show classes"`.
 
 **The agent rejects every call on a screened line.** Check `trusted-callers.json` and set `HOME_COUNTRY_CODE`
@@ -75,7 +75,8 @@ OpenAI-Realtime-style APIs, so it's a reasonable contribution.
 **What does it cost?** Grok realtime voice is billed per minute of session; the defaults estimate $0.08 per minute.
 Check current xAI pricing. Calls through your gateway cost whatever your line charges.
 
-**Where are transcripts?** `data/calls/<call_id>.transcript.md` and `.jsonl`.
+**Where are transcripts?** Use `get_call_transcript` with the call ID. New records live in
+`data/voice.sqlite`. Files under `data/calls/` only reflect history before the [upgrade](setup.md#sqlite-upgrade-and-recovery).
 
 **Can the agent dial emergency numbers?** The bridge only dials full `+E.164` numbers, which excludes short emergency
 codes. Don't rely on this setup for emergency calls.

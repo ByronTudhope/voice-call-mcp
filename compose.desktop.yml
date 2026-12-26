@@ -1,0 +1,53 @@
+# Layer over docker-compose.yml. All three processes share one private loopback.
+services:
+  bridge:
+    network_mode: !reset null
+    ports:
+      - "127.0.0.1:${MCP_LISTEN_PORT:-8790}:8790"
+    environment:
+      MCP_LISTEN_HOST: 0.0.0.0
+      MCP_LISTEN_PORT: "8790"
+      ARI_URL: http://127.0.0.1:8088
+      MEDIA_LISTEN_HOST: 127.0.0.1
+      MEDIA_PORT: "9099"
+      MOCK_GROK_URL: ws://127.0.0.1:8091/v1/realtime
+
+  mock-grok:
+    network_mode: service:bridge
+
+  tunnel:
+    build:
+      context: ./scripts
+      dockerfile: Dockerfile.tunnel
+      args:
+        BRIDGE_UID: ${BRIDGE_UID:?Run scripts/init-env.sh}
+    restart: unless-stopped
+    network_mode: service:bridge
+    volumes:
+      - type: bind
+        source: ./.pbx-ssh
+        target: /keys
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - ssh
+      - -NT
+      - -oBatchMode=yes
+      - -oIdentitiesOnly=yes
+      - -oStrictHostKeyChecking=yes
+      - -oUserKnownHostsFile=/keys/known_hosts
+      - -oExitOnForwardFailure=yes
+      - -oConnectTimeout=10
+      - -oServerAliveInterval=15
+      - -oServerAliveCountMax=3
+      - -i
+      - /keys/id_ed25519
+      - -L
+      - 127.0.0.1:8088:127.0.0.1:8088
+      - -R
+      - 127.0.0.1:9099:127.0.0.1:9099
+      - -l
+      - "${PBX_SSH_USER:-voice-tunnel}"
+      - --
+      - "${PBX_SSH_HOST:?Set PBX_SSH_HOST in .env}"

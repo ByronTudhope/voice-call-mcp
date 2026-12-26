@@ -11,13 +11,23 @@ minor versions may include breaking changes.
   from AI costs. Each outbound MCP gateway call keeps the price in effect when dialled.
 - [Set separate country rules](docs/configuration.md#mcp-gateway-policy) for outgoing MCP calls on Android
   and landline gateways. Existing fixed routes and direct owner dialling stay unchanged.
+- The bridge imports settings, prompts, trusted callers, context, call history, transcripts and operator
+  questions into `data/voice.sqlite`. Read the [upgrade and recovery steps](docs/setup.md#sqlite-upgrade-and-recovery)
+  before switching. New calls and MCP edits are stored only in SQLite.
+- Callers hear ringing during handoffs, including private briefings. Set `HANDOFF_WAIT_AUDIO` to `music` or `silence` to change it.
+- Restrict the Call Operator's transfer modes with `HANDOFF_ALLOWED_MODES`. Set it to `off` to disable all transfers,
+  including voice agent requests and keypad takeover. Live listen can still join on mute.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
+- Set the spoken language for incoming and outgoing calls separately. Restrict language changes with an allowlist or blocklist.
+- Choose exact greeting scripts for incoming and outgoing calls. The agent can pick a suitable opening or use the operator's selection.
 - Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
   message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.
 - Android and landline calls now share one screening setting, trusted list and fallback phone.
   `INBOUND_SCREENING` defaults to `true`. Existing `INBOUND_LANDLINE_SCREENING` values apply to both
   gateways until you switch to the new name. Missed-call alerts identify the gateway and group repeats per line.
 - After a handoff, only the person taking the call hears a short connection tone. Set `HANDOFF_CONNECT_TONE=false` to disable it.
+- [Run the bridge on Docker Desktop](docs/desktop.md) on macOS or Windows with a separate Linux Asterisk over SSH.
+  Existing Linux installs need no changes.
 
 ## [0.1.0-beta](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 2026-12-25
 
