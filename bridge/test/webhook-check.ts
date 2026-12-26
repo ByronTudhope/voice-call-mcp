@@ -19,6 +19,8 @@ process.env.HOME_COUNTRY_CODE = '971';
 process.env.CALL_WEBHOOK_URL = `http://127.0.0.1:${port}/hook?token=URLSECRET123`;
 process.env.CALL_WEBHOOK_SECRET = SECRET;
 process.env.CALL_WEBHOOK_TIMEOUT_MS = '500';
+const { applySettings } = await import('../src/config.ts');
+applySettings({});
 const logs: string[] = []; const ol = console.log; console.log = (...a: any[]) => { logs.push(a.join(' ')); ol(...a); };
 const { fireCallWebhook } = await import('../src/operator.ts');
 const payload = { call_id: 'call_x', direction: 'inbound' as const, caller: '1001', callee: null, caller_known: true, caller_name: 'Alex', caller_is_owner: true, objective: 'o', instructions: 'i', context_pack: 'c', started_at: new Date().toISOString() };
