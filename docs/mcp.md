@@ -23,6 +23,11 @@ The tool descriptions the server sends are the authoritative reference; this pag
 | `list_calls` | optional `limit` | Recent calls, newest first, including screened gateway calls |
 | `get_call_context` | `call_id` | Same payload as the call-start webhook |
 
+`get_call_result` keeps voice AI usage in `estimated_cost_usd`. Outbound gateway calls also include
+`gateway` and a separate [carrier estimate](configuration.md#carrier-rates) in `carrier` with `currency`,
+`prefix`, `per_minute`, `connected_seconds` and `estimated_cost`. Missing prices return a null prefix,
+rate and total. Free rates return zero. Older calls without a saved rate snapshot omit `carrier`.
+
 ### Fields of `make_call`
 
 - `objective`: what the call should achieve.

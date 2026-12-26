@@ -5,6 +5,7 @@ import { readGreetings } from './greetings.ts';
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
 export const settingKeys = new Set([
+  'MCP_ANDROID_RATES', 'MCP_LANDLINE_RATES', 'MCP_CARRIER_CURRENCY',
   'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
   'BARGE_IN_SEND_CANCEL', 'OWNER_NAME', 'AGENT_NAME', 'OWNER_TIMEZONE', 'AI_CALLER_ID_NAME', 'AI_CALLER_ID_NUM',
   'DISCLOSURE_GREETING', 'DISCLOSURE_TEXT', 'INBOUND_DISCLOSURE_TEXT', 'DEFAULT_CALL_SECONDS',

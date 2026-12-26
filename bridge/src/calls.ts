@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { Handoffs } from './handoff.ts';
 import { Screening, trunkCallerAllowed } from './screening.ts';
 import { CallStore } from './call-store.ts';
+import { carrierEstimate, lookupRate } from './rates.ts';
 import { fixedGateway, type GatewayId } from './gateways.ts';
 import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, transfersEnabled, type HandoffMode } from './config.ts';
 import {
@@ -241,6 +242,7 @@ export class CallManager extends EventEmitter {
     let dest = p.destination.trim();
     let endpoint: string;
     let gateway: GatewayId | undefined;
+    let carrierRate: CallRecord['carrierRate'];
     if (/^\d{2,6}$/.test(dest)) {
       if (!config.allowedExtensions.includes("*") && !config.allowedExtensions.includes(dest)) throw new Error(`Extension ${dest} is not in ALLOWED_EXTENSIONS (${config.allowedExtensions.join(', ')}).`);
       // Siperb is a dialplan extension with a group limit, not a numeric PJSIP endpoint.
@@ -249,6 +251,8 @@ export class CallManager extends EventEmitter {
       dest = dest.replace(/[\s\-().]/g, '');
       const line = fixedGateway(dest, config);
       gateway = line.id;
+      const rate = lookupRate(line, dest);
+      carrierRate = { currency: config.gateways.currency, prefix: rate?.prefix ?? null, perMinute: rate?.perMinute ?? null };
       endpoint = `PJSIP/${gwDialString(dest, line.dialFormat)}@${line.endpoint}`;
     } else throw new Error(`Invalid destination "${dest}". Use a local extension such as ${config.allowedExtensions[0] ?? '1001'}.`);
     if ((p.contextPack?.length ?? 0) + (p.conversationContext?.length ?? 0) > config.maxPackChars) throw new Error(`Context too large (max ${config.maxPackChars} characters in conversation_context + context_pack).`);
@@ -258,7 +262,7 @@ export class CallManager extends EventEmitter {
     const language = p.language === undefined ? config.languages.defaults.outbound : config.languages.check(p.language);
     if (p.greetingId !== undefined) greetingChoices(config.greetings, 'outbound', language, p.greetingId);
     const rt = this.newRuntime({
-      direction: 'outbound', gateway, destination: dest, remoteParty: dest, objective: p.objective,
+      direction: 'outbound', gateway, carrierRate, destination: dest, remoteParty: dest, objective: p.objective,
       language, greetingId: p.greetingId,
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
       maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
@@ -430,6 +434,7 @@ export class CallManager extends EventEmitter {
       duration_seconds: durationSec,
       ai_session_seconds: Math.round(r.aiSeconds),
       text_inputs: r.textItems,
+      gateway: r.gateway, carrier: carrierEstimate(r),
       estimated_cost_usd: Number(r.estimatedCostUsd.toFixed(4)),
       cost_basis: `${r.mode === 'mock' ? 'MOCK session, not billed. ' : ''}$${config.costPerMinute}/min of realtime session + $${config.costPerTextItem} per text input`,
       barge_ins: r.bargeIns,
@@ -444,7 +449,7 @@ export class CallManager extends EventEmitter {
 
   // ------------------------------------------------------------ internals
 
-  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' | 'language' | 'greetingId'> & { gateway?: GatewayId; callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
+  private newRuntime(p: Pick<CallRecord, 'direction' | 'destination' | 'remoteParty' | 'objective' | 'instructions' | 'conversationContext' | 'contextPack' | 'contact' | 'calleeIsOwner' | 'maxDurationSec' | 'language' | 'greetingId'> & { gateway?: GatewayId; carrierRate?: CallRecord['carrierRate']; callerInfo?: CallerInfo; handoffMode?: HandoffMode; voicemail?: boolean }): Runtime {
     const id = `call_${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${crypto.randomBytes(3).toString('hex')}`;
     const rec: CallRecord = {
       id, ...p, liveUpdates: [], mode: config.mode, status: 'queued', createdAt: nowIso(), followUps: [], transcript: [],
@@ -1125,6 +1130,7 @@ export class CallManager extends EventEmitter {
   private async teardown(rt: Runtime): Promise<void> {
     if (rt.ended) return;
     rt.ended = true;
+    if (rt.rec.carrierRate) rt.rec.endedAt ??= nowIso();
     rt.timers.forEach(clearTimeout);
     if (rt.dtmfTimer) clearTimeout(rt.dtmfTimer);
     if (rt.rec.voicemail && rt.rec.answeredAt) {
