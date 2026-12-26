@@ -5,6 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Callers hear ringing during handoffs, including private briefings. Set `HANDOFF_WAIT_AUDIO` to `music` or `silence` to change it.
 - Optional live listen rings your handoff phone on mute. Press a configurable key to take over, or let the agent transfer the call on the same line.
 - Optional [incoming voicemail](docs/configuration.md#voicemail) with a custom greeting, ring time,
   message limit and Call Operator notifications. To ring your phone first, install the updated dialplan.

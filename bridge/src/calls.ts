@@ -1084,7 +1084,10 @@ export class CallManager extends EventEmitter {
       if (info && (info.state === 'ringing' || info.state === 'briefing')) { info.state = 'cancelled'; info.failedReason = 'call_ended_during_handoff'; }
       if (!h.ownerGone) await this.ari.hangup(h.ownerChannelId).catch(() => undefined);
       if (info?.state === 'connected' && rt.callerChannelId) await this.ari.hangup(rt.callerChannelId).catch(() => undefined);
-      if (h.holdBridgeId) await this.ari.destroyBridge(h.holdBridgeId).catch(() => undefined);
+      if (h.holdBridgeId) {
+        await this.handoffs.stopWaitAudio(h.holdBridgeId).catch(() => undefined);
+        await this.ari.destroyBridge(h.holdBridgeId).catch(() => undefined);
+      }
     }
     if (rt.bridgeId) await this.ari.destroyBridge(rt.bridgeId).catch(() => undefined);
     for (const q of this.questions.values()) if (q.callId === rt.rec.id && q.status === 'pending') q.status = 'expired';
