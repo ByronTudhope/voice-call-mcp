@@ -1,5 +1,9 @@
 # Configuration
 
+The optional [dashboard](dashboard.md) uses `DASHBOARD_PASSWORD` (unset disables it), `DASHBOARD_PORT`
+(default `8789`) and an optional private HTTPS `DASHBOARD_ORIGIN`. Use a separate password of at least
+16 characters. [Pending settings](dashboard-settings.md) explain which changes need a restart or PBX reload.
+
 Create `.env` with `./scripts/init-env.sh`. The first bridge start imports the preferences in
 [`settingKeys`](../bridge/src/config.ts), including voice, names, greetings, timeouts and costs.
 At startup an explicit environment value (even empty) wins over SQLite, followed by built-in defaults.

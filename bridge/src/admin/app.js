@@ -11,7 +11,7 @@ const content = $('#content');
 const actions = $('#actions');
 const details = $('#details');
 let page = 'overview', routeTab = 'inbound', promptTab = 'base';
-let settings, rules, book, promptData, lastStatus, noticeTimer;
+let settings, rules, book, promptData, lastStatus, noticeTimer, sessionTimer;
 let signed = false, offset = 0, search = '', revision = 0, dirty = false;
 
 for (const box of document.querySelectorAll('[data-brand]')) box.append($('#brand').content.cloneNode(true));
@@ -22,6 +22,7 @@ $('#menu').innerHTML = icon('menu');
 $('#logout').innerHTML = icon('logout');
 
 function signOut() {
+  clearTimeout(sessionTimer);
   signed = false;
   revision++;
   details.close();
@@ -47,6 +48,11 @@ async function api(action, data = {}) {
   const body = await response.json();
   if (response.status === 401) signOut();
   if (!response.ok) throw new Error(body.error || 'Request failed.');
+  const remaining = response.headers.get('X-Session-Remaining');
+  if (remaining && signed) {
+    clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(signOut, Number(remaining));
+  }
   return body;
 }
 
@@ -73,7 +79,7 @@ function overview(status) {
     ['tasks', 'Open callbacks', status.callbacks, 'orange'],
     ['device', 'SIP devices online', status.stale ? '—' : `${online} / ${status.devices.length}`, 'purple'],
   ];
-  actions.innerHTML = html`<small>Updated ${time(Date.now())}</small>${button('Refresh','refresh','','','refresh')}`;
+  actions.innerHTML = html`<small>${status.stale ? 'Status unavailable' : 'Updated ' + time(status.refreshed)}</small>${button('Refresh','refresh','','','refresh')}`;
   content.innerHTML = html`<div class="metrics panel">${metrics.map(([glyph, label, number, color]) =>
     html`<div><span class="tile ${color}">${icon(glyph)}</span><div><small>${label}</small><strong>${number}</strong></div></div>`)}</div>
     <div class="overview">

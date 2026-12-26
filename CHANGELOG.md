@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- The optional [administrator dashboard](docs/dashboard.md) shows devices, calls and callbacks.
+  Preview routing and edit contacts, prompts and settings on a private connection.
+
 - [Inbound schedules](docs/configuration.md#inbound-schedules) can send calls to a phone, the agent or
   voicemail by line and local time. Install the updated dialplan before enabling phone routes.
 - [Return-call tasks](docs/mcp.md#return-call-tasks) can temporarily admit a dialled number through screening.

@@ -1,0 +1,44 @@
+# Voice Calls dashboard
+
+The dashboard is off by default. Set `DASHBOARD_PASSWORD` in the bridge host’s private `.env` to a
+unique password of at least 16 characters. Keep it separate from `MCP_TOKEN`. Recreate the bridge
+when calls are idle. On Linux run `docker compose up -d --build bridge`, then visit
+[the dashboard](http://127.0.0.1:8789/). Set `DASHBOARD_PORT` to change the port.
+
+On [Docker Desktop](desktop.md), add the dashboard overlay when starting or recreating the stack.
+
+```bash
+docker compose -f docker-compose.yml -f compose.desktop.yml -f compose.desktop-dashboard.yml --profile mock up -d --build
+```
+
+The overlay publishes only on host loopback. Use it with the Desktop network, never on Linux host
+networking. Leave the container-only `DASHBOARD_DESKTOP` flag out of `.env`.
+
+## Access
+
+One administrator session lasts 30 minutes. Signing in replaces the previous session. Sign out on shared
+devices. Anyone with the password can see call content and edit routing. Keep this port private.
+
+For another device, use SSH local forwarding to the same loopback port or a private HTTPS reverse proxy.
+For a proxy set `DASHBOARD_ORIGIN` to the exact private origin, such as `https://calls.example.test`,
+without a trailing slash. Preserve the original Host header and serve from the root path. The dashboard
+then accepts only that origin and sets a secure cookie. Keep MCP authentication separate.
+
+## Controls
+
+- **Overview** shows Asterisk connectivity and PJSIP endpoint states. Samples refresh every 15 seconds.
+  A stale reading means the last refresh failed. Check Asterisk before relying on an old registration.
+- **Call history** searches by name, number or call ID. Select a call for its transcript, context,
+  questions, transfer status and costs. Follow the links to a saved contact or a callback.
+- **Callbacks** shows deadlines and active tasks. Complete or cancel a task to stop the agent using it.
+  Closed tasks retain their call links. Their private details drop out of the task view.
+- **Phone book** lets you manage people and businesses and review suggestions. File-managed trust and
+  owner status remain separate. See [Phone book](configuration.md#phone-book).
+- **Routing** previews a draft without making calls. Incoming previews take your device’s date and time
+  and show the corresponding owner time, winning rule and callback exception. Check the day when the two
+  zones differ. Outgoing previews use current endpoint availability, country rules and draft rates.
+- **Prompts** saves the base prompt, operator rules and standing context in SQLite. Prompt edits
+  supersede the corresponding Markdown files. Active calls retain their original base prompt.
+- **Settings** searches all groups by name or environment key. Review the
+  [steps to apply settings](dashboard-settings.md) after saving. Asterisk changes also require the
+  rendered configuration on the PBX host.

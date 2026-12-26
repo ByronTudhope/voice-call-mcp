@@ -26,6 +26,7 @@ const calls = new CallManager(ari);
 const media = startMediaServer(config.mediaPort, config.mediaUser, config.mediaPassword, (conn) => calls.attachMedia(conn), config.mediaHost);
 const mcp = startMcp(calls, ari);
 const dashboard = startDashboard(calls, ari);
+dashboard?.on('error', () => log('dashboard', 'Cannot listen. Check DASHBOARD_PORT and local permissions.'));
 ari.start();
 
 let stopping = false;

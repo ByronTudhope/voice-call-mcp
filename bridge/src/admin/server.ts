@@ -33,7 +33,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   const api = adminApi(calls, ari);
   let session = '', until = 0;
   const failures: number[] = [];
-  const cookie = (id: string) => `voice_admin=${id}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${id ? lifetime / 1000 : 0}${proxy ? '; Secure' : ''}`;
+  const cookie = (id: string) => `voice_admin=${id}; HttpOnly; Path=/api; SameSite=Strict; Max-Age=${id ? lifetime / 1000 : 0}${proxy ? '; Secure' : ''}`;
 
   const server = http.createServer({ requestTimeout: 15_000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -81,6 +81,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       }
       const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith('voice_admin='));
       if (!session || now() >= until || token !== 'voice_admin=' + session) return send(401, { error: 'Please sign in.' });
+      res.setHeader('X-Session-Remaining', String(until - now()));
       if (input?.action === 'logout') {
         session = '';
         res.setHeader('Set-Cookie', cookie(''));
