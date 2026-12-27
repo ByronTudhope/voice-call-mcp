@@ -97,7 +97,11 @@ BEGIN
 END
 "@ | Set-Content -LiteralPath $rc -Encoding ASCII
     Invoke-Tool (Find-SdkTool 'rc.exe') @('/nologo', '/fo', $res, $rc)
-    Invoke-Tool 'llvm-cvtres.exe' @("/machine:$windowsArch", "/out:$object", $res)
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $cvtres = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cvtres.exe' |
+        Sort-Object -Descending | Select-Object -First 1
+    if (!$cvtres) { throw 'Install Visual Studio C++ Build Tools for Windows resources.' }
+    Invoke-Tool $cvtres @('/nologo', "/machine:$windowsArch", "/out:$object", $res)
     @{ Replace = @{ $resourcePath = $object } } | ConvertTo-Json | Set-Content -LiteralPath $overlay -Encoding utf8NoBOM
     Push-Location $managerRoot
     try { Invoke-Tool 'go' @('build', '-trimpath', "-overlay=$overlay", "-ldflags=-X main.releaseKey=$releaseKey -X main.managerVersion=$Version", '-o', $managerExe, '.') }

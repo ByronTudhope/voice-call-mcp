@@ -16,14 +16,15 @@ echo 'Signing the upgrade, repository metadata and manifest with disposable test
   GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/sign-test.XXXXXXXX")
   trap 'gpgconf --kill all || true; rm -rf -- "$GNUPGHOME"' EXIT
   gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
-    'Installer CI <installer@example.invalid>' rsa3072 sign 1d
+    'Installer CI <installer@example.invalid>' ed25519 cert 1d
   export LINUX_SIGNING_KEY VOICE_RELEASE_KEY
   LINUX_SIGNING_KEY=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')
+  gpg --batch --pinentry-mode loopback --passphrase '' --quick-add-key "$LINUX_SIGNING_KEY" rsa3072 sign 1d
   openssl genpkey -algorithm ed25519 -out "$GNUPGHOME/release.pem"
   VOICE_RELEASE_KEY=$(openssl pkey -in "$GNUPGHOME/release.pem" -pubout -outform DER | tail -c 32 | base64 -w0)
   version=0.0.0-dev.2
   signed="$RUNNER_TEMP/signed-upgrade"
-  LINUX_SIGNING_PRIVATE_KEY=$(gpg --batch --export-secret-keys "$LINUX_SIGNING_KEY" | base64 -w0) \
+  LINUX_SIGNING_PRIVATE_KEY=$(gpg --batch --export-secret-subkeys "$LINUX_SIGNING_KEY" | base64 -w0) \
     VOICE_REQUIRE_SIGNING=1 bash manager/release/build-native.sh linux "$version" amd64 "$signed"
   bash manager/packaging/build-linux-repos.sh development "$signed" "$RUNNER_TEMP/repositories"
   repo="$RUNNER_TEMP/repositories/development"
