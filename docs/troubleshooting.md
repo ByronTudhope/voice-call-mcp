@@ -48,7 +48,7 @@ not writable by the user Asterisk runs as. Create it: `sudo install -d -o asteri
 **No hold music during handoff**. Set `HANDOFF_WAIT_AUDIO=music` and recreate the bridge. Run `./scripts/get-moh.sh`, copy the files to your Asterisk MOH folder (see [asterisk.md](asterisk.md#hold-music)) and run `moh reload`. Check
 `./scripts/ast.sh "moh show classes"`.
 
-**The agent rejects every call on a screened line.** Check `trusted-callers.json` and set `HOME_COUNTRY_CODE`
+**The agent rejects every call on a screened line.** Check [caller access](configuration.md#trusted-callers) and set `HOME_COUNTRY_CODE`
 so national numbers match. If every call looks withheld, check caller ID detection on the ATA or whether
 the Android gateway passes `P-Asserted-Identity`. Set `SCREENED_RING_EXTENSION` to ring a phone instead.
 

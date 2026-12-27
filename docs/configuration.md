@@ -8,8 +8,9 @@ explain which changes need a restart or PBX reload.
 
 Create `.env` with `./scripts/init-env.sh`. The first bridge start imports the preferences in
 [`settingKeys`](../bridge/src/config.ts), including voice, names, greetings, timeouts and costs.
-At startup an explicit environment value (even empty) wins over SQLite, followed by built-in defaults.
-An override leaves the original database value intact. Removing the override restores that value.
+A preference edited in the dashboard uses its SQLite value on subsequent starts.
+For other preferences, an explicit environment value (even empty) wins over the imported
+value, followed by built-in defaults. Removing the override restores the imported value.
 Recreate the bridge after editing `.env` with `docker compose up -d bridge`.
 
 Secrets, endpoints, service paths, mode, dialling permissions, screening and opt-ins such as live listen
@@ -72,7 +73,7 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `HOME_COUNTRY_CODE` | (empty) | Digits only. Normalises national numbers (`0...`) for caller matching and PSTN dialling |
 | `PROMPT_FILE` | `/data/prompts/base.md` | Base persona and rules until replaced via MCP |
 | `OPERATOR_RULES_FILE` | `/data/prompts/operator-rules.md` | Sent with every operator question |
-| `TRUSTED_CALLERS_FILE` | `/prompts/trusted-callers.json` | Re-read on every inbound call |
+| `TRUSTED_CALLERS_FILE` | `/prompts/trusted-callers.json` | Imported into SQLite when the dashboard starts |
 
 ### Call policy
 
@@ -85,7 +86,7 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `MAX_CALL_SECONDS` | `900` | Caps agent calls until a successful handoff. Human conversation can continue afterwards |
 | `RING_TIMEOUT_SECONDS` | `30` | Outbound ring time |
 | `INBOUND_ANSWER_DELAY_MS` | `5000` | Caller hears ringing this long before the agent answers. `0` answers at once |
-| `AI_CALLER_ID_NAME` / `AI_CALLER_ID_NUM` | `Grok AI` / `1002` | Caller ID on internal calls |
+| `AI_CALLER_ID_NAME` / `AI_CALLER_ID_NUM` | `AGENT_NAME` / `1002` | Caller ID on internal calls |
 | `DISCLOSURE_GREETING` | `off` | `on` speaks `DISCLOSURE_TEXT` (outbound) or `INBOUND_DISCLOSURE_TEXT` (inbound) first |
 | `DISCLOSURE_TEXT`, `INBOUND_DISCLOSURE_TEXT` | generic AI notice | |
 | `COST_PER_MINUTE_USD` / `COST_PER_TEXT_ITEM_USD` | `0.08` / `0.004` | For the per-call cost estimate |
@@ -116,8 +117,8 @@ docker compose restart bridge
 ```
 
 Save replaces the complete rule list in SQLite. Use `[]` to clear it. Restart only when calls have
-finished. An explicit `INBOUND_SCHEDULE` in the environment (single-line JSON) overrides SQLite and
-disables CLI saves. Invalid rules are rejected before saving.
+finished. An explicit `INBOUND_SCHEDULE` in the environment (single-line JSON) disables CLI saves and
+overrides the imported value until the dashboard saves a schedule. Invalid rules are rejected before saving.
 
 - Use `days` (Monday 1 through Sunday 7) or `date` with optional inclusive `through`. A single date
   overrides a date range, which overrides a weekly window. Same-priority overlaps on one line are invalid.
@@ -337,7 +338,9 @@ There are no connection fees or billing increments in the estimate. Existing rec
 The paths in the table above reflect Compose. Outside Compose, set `PROMPT_FILE` and `OPERATOR_RULES_FILE` explicitly for private copies.
 
 Compose uses private editable copies in `data/prompts/` for Markdown and a read-only mount for
-`prompts/trusted-callers.json`. The bridge imports file changes on use. If a Markdown file disappears,
+`prompts/trusted-callers.json`. The first dashboard start adopts these files in SQLite. Manage them
+in Contacts and Instructions thereafter, even if you later disable the dashboard.
+Without dashboard adoption, the bridge imports file changes on use. If a Markdown file disappears,
 the last stored copy remains available. A missing or invalid caller list grants no trust. Keep tracked examples generic.
 
 - `base.md`: the voice agent's persona and rules. Placeholders: `{{AGENT_NAME}}`, `{{OWNER}}`, `{{NOW}}`, `{{TZ}}`,
@@ -376,8 +379,8 @@ To edit, run `save` again with the same `id` and the full replacement. Omit the 
 `docker compose exec -T bridge node src/phone-book-cli.ts delete ID`. Changes apply on future calls.
 
 The [trusted list](#trusted-callers) controls screening and ownership for each number independently.
-File entries appear automatically. A manual entry for a matching number supplies its name and notes
-until removed. To revoke trust or remove the file entry, edit the trusted list too. Never mark a shared
+Imported entries appear automatically. Use Contacts to change access or delete a number
+and revoke its access together. The CLI edits contact details only. Never mark a shared
 number as the owner's. Business entries suppress owner recognition. Adding another number to an owner
 contact grants no privileges to that number.
 
@@ -400,8 +403,10 @@ Neither the voice agent nor the MCP client can approve suggestions.
 
 ## Trusted callers
 
-Edit `prompts/trusted-callers.json` on the host. The bridge reads it on each incoming call. Add your own
-trusted numbers using the format below.
+In **Contacts**, choose access separately for each number. Saving a new contact grants no trust.
+Only the dashboard administrator can change access in the interface. Suggestions cannot grant access.
+Before first dashboard use, or on a CLI-only installation, seed `prompts/trusted-callers.json` on the host
+using the format below. After adoption, editing or deleting the old file cannot change caller access.
 
 ```json
 {

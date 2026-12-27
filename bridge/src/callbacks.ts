@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { config } from './config.ts';
 import { normalizeNumber } from './numbers.ts';
@@ -18,16 +19,37 @@ export type CallbackRequest = z.infer<typeof callbackSchema>;
 export type CallbackPack = Pick<CallbackRequest, 'permitted_actions' | 'constraints' | 'context' | 'progress'> & { objective: string };
 
 export function prepareCallback(record: CallRecord, request: CallbackRequest): void {
+  const { number, purpose, pack, windowMs } = callbackData(record.destination, record.objective, request);
+  database().prepare(`INSERT INTO callback_tasks (id, number, purpose, pack, window_ms, status)
+    VALUES (?, ?, ?, ?, ?, 'pending')`).run(record.id, number, purpose, pack, windowMs);
+  record.callbackTaskId = record.id;
+}
+
+function callbackData(destination: string, objective: string, request: CallbackRequest) {
   const { purpose, expires_in_hours = 72, ...details } = callbackSchema.parse(request);
-  const number = normalizeNumber(record.destination);
-  const pack = JSON.stringify({ objective: record.objective, ...details });
+  const number = normalizeNumber(destination);
+  const pack = JSON.stringify({ objective, ...details });
   const windowMs = Math.round(expires_in_hours * 3600000);
   if (!Number.isSafeInteger(windowMs + Date.now()) || windowMs < 1) throw new Error('Invalid callback expiry.');
   if (pack.length > config.maxPackChars) throw new Error('Callback context is too large.');
   if (!/^(?:[1-9]\d{1,5}|\+[1-9]\d{7,14})$/.test(number)) throw new Error('Callback requires a dialable number.');
-  database().prepare(`INSERT INTO callback_tasks (id, number, purpose, pack, window_ms, status)
-    VALUES (?, ?, ?, ?, ?, 'pending')`).run(record.id, number, words(purpose), pack, windowMs);
-  record.callbackTaskId = record.id;
+  return { number, purpose: words(purpose), pack, windowMs };
+}
+
+// A manual expectation opens immediately and never creates an outgoing call.
+export function expectCall(destination: string, objective: string, request: CallbackRequest) {
+  const { number, purpose, pack, windowMs } = callbackData(destination, objective, request);
+  return transaction(db => {
+    const now = Date.now();
+    if (db.prepare(`SELECT 1 FROM callback_tasks WHERE number = ? AND purpose = ?
+        AND (status = 'pending' OR (status = 'open' AND expires_at > ?))`).get(number, purpose, now)) {
+      throw new Error('You are already expecting this caller for the same reason.');
+    }
+    const id = randomUUID();
+    db.prepare(`INSERT INTO callback_tasks (id, number, purpose, pack, window_ms, status, opened_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`).run(id, number, purpose, pack, windowMs, now, now + windowMs);
+    return { id };
+  });
 }
 
 export function pendingCallback(id: string): boolean {

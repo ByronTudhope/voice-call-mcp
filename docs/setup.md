@@ -33,7 +33,8 @@ when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
    Save to initialise missing secrets. Reopen to resume. Existing passwords are kept unless
    replaced explicitly. Custom prompts, contacts and unrelated settings are preserved.
    The wizard checks edits against all saved preferences, including language restrictions.
-   Explicit `.env` values take precedence over SQLite. Edits become `.env` overrides.
+   The wizard uses `.env` overrides except for preferences already saved in the dashboard.
+   Edit those preferences in the dashboard.
    Use one literal `KEY=value` assignment per line.
 3. **Run the isolated test.** The wizard builds the production bridge and runs
    [the mock suite](../scripts/ci-mock-calls.sh) on a disposable, offline Docker network.
@@ -82,7 +83,7 @@ Run the setup script from the repository root.
 `prompts/trusted-callers.json`. Running it again keeps existing values.
 Run it as the regular Linux account that owns this checkout. Compose uses its numeric `BRIDGE_UID` and
 `BRIDGE_GID` to access the private files. On upgrades verify that this account owns `data/` and can
-read `prompts/trusted-callers.json`. Edit the local copies in `data/prompts/`. The tracked originals
+read `prompts/trusted-callers.json`. Before dashboard adoption, edit the local copies in `data/prompts/`. The tracked originals
 only seed missing copies. Review any owner entries left over from older example files.
 
 Edit `.env` and set at least:

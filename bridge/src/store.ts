@@ -48,7 +48,8 @@ export function migrate(db: DatabaseSync): void {
       db.exec(`PRAGMA user_version = ${i + 1}`);
     }
     const saved = db.prepare('SELECT key, value FROM settings').all();
-    applySettings(Object.fromEntries(saved.map(({ key, value }) => [key, value])));
+    const managed = db.prepare("SELECT value FROM documents WHERE key = 'dashboard-keys'").get();
+    applySettings(Object.fromEntries(saved.map(({ key, value }) => [key, value])), JSON.parse(String(managed?.value ?? '[]')));
   });
 }
 
@@ -109,4 +110,16 @@ export function editable(key: Source): { text: string; source: 'file' | 'sqlite'
       .run(key, text);
   }
   return { text, source: 'file' };
+}
+
+// Take a final snapshot on dashboard adoption. Never resurrect a removed trust file
+// from an older, unmanaged cache. CLI-only installations retain file sync.
+export function adoptDocuments(): void {
+  transaction(db => {
+    for (const key of ['trusted', 'base', 'rules'] as const) {
+      if (db.prepare('SELECT managed FROM documents WHERE key = ?').get(key)?.managed) continue;
+      const current = editable(key);
+      if (current || key === 'trusted') saveDocument(key, current?.text ?? '[]');
+    }
+  });
 }

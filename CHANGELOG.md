@@ -5,6 +5,12 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- The [dashboard](docs/dashboard.md) now shows live call activity, named phones, searchable
+  history and update checks. Add an expected call, preview routing and manage access per number.
+  **Upgrade note** — starting the dashboard adopts the trusted list and existing prompt files
+  into SQLite. Manage them there from then on. Dashboard preferences override earlier file
+  values and can take effect while idle. Internal caller ID follows the assistant name when blank.
+
 - On Linux, the beta and development tracks start the dashboard with the default password `admin`.
   Set `DASHBOARD_LAN_ENABLED=true` for access at the host’s private IP address.
 - Bridge images built by the updater can read their application files even under a restrictive umask.

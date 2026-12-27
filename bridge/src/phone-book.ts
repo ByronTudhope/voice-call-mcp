@@ -152,3 +152,53 @@ export function phoneBookSection(match?: PhoneMatch): string {
     JSON.stringify({ kind: match.kind, name: match.name, note: match.note, numberNote: match.numberNote }),
   ].join('\n');
 }
+
+// Access changes are only accepted by the authenticated dashboard. Suggestions,
+// the voice agent and ordinary contact imports cannot grant these roles.
+export const access = z.enum(['contact', 'trusted', 'owner']);
+type Access = z.infer<typeof access>;
+
+function updateAccess(before: ReturnType<typeof listContacts>[number] | undefined, after?: Contact, roles: Access[] = []) {
+  const trusted = loadTrustedCallers();
+  if (!trusted) throw new Error('Cannot read caller access. No changes were made.');
+  const replaced = new Set(before?.numbers.map(n => n.number));
+  const next = trusted.filter(c => !replaced.has(normalizeNumber(c.number)));
+  if (after) {
+    if (roles.length !== after.numbers.length) throw new Error('Choose access for each number.');
+    for (const [index, item] of after.numbers.entries()) {
+      if (next.some(c => normalizeNumber(c.number) === item.number)) throw new Error('This number already belongs to another contact.');
+      if (roles[index] === 'contact') continue;
+      const owner = roles[index] === 'owner';
+      if (owner && after.kind !== 'person') throw new Error('A shared number cannot have owner access.');
+      next.push({ number: item.number, name: after.name, is_owner: owner });
+    }
+  }
+  saveDocument('trusted', JSON.stringify(next));
+}
+
+export function editDashboardContact(input: unknown, roles: Access[], confirmed: boolean) {
+  return transaction(() => {
+    const parsed = contact.safeParse(input);
+    if (!parsed.success) throw new Error('Enter a name and a valid extension or international phone number.');
+    const value = parsed.data;
+    const before = listContacts().find(c => c.id === value.id);
+    if (value.id && !before) throw new Error('This contact no longer exists.');
+    const elevated = value.numbers.some((n, i) => {
+      const prior = before?.numbers.find(old => old.number === n.number);
+      return roles[i] === 'owner' ? !prior?.isOwner : roles[i] === 'trusted' && !prior?.trusted;
+    });
+    if (elevated && !confirmed) throw new Error('Confirm the change to caller access.');
+    const saved = put({ ...value, id: before?.imported ? undefined : value.id });
+    updateAccess(before, saved, roles);
+    return saved;
+  });
+}
+
+export function removeDashboardContact(id: string) {
+  transaction(() => {
+    const before = listContacts().find(c => c.id === id);
+    if (!before) throw new Error('This contact no longer exists.');
+    updateAccess(before);
+    if (!before.imported) saveDocument('contacts', JSON.stringify(manual().filter(c => c.id !== id)));
+  });
+}

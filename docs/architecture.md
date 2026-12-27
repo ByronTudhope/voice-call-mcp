@@ -104,8 +104,8 @@ Two paths, both off by default:
 | Path | Contents |
 |---|---|
 | `data/voice.sqlite` | Settings, private documents, calls with ordered transcripts, Markdown and operator questions |
-| `data/prompts/` | Editable base prompt and operator rules |
-| `prompts/trusted-callers.json` | Local caller list |
+| `data/prompts/` | Initial base prompt and operator rules |
+| `prompts/trusted-callers.json` | Initial trusted list before dashboard adoption |
 | `asterisk/etc/` | Rendered Asterisk config (contains secrets) |
 
 All of these are git-ignored. Transcripts contain real conversations and have no automatic expiry.

@@ -8,7 +8,7 @@ import { fireMissedCallWebhook, formatOwnerTime, type MissedCallScreenedPayload 
 
 type Gateway = MissedCallScreenedPayload['source'];
 
-/** Gateway screening: a trunk caller is answered only if caller ID is a real +E.164 number in trusted-callers.json
+/** Gateway screening: a trunk caller is trusted only if caller ID is a real +E.164 number on the trusted list
  *  (extension-style IDs like "1001" never count on a trunk, withheld numbers never do). */
 export function trunkCallerAllowed(from: string): boolean {
   const c = lookupCaller(from, true);

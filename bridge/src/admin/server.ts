@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { WebSocketServer } from 'ws';
+import { adoptDocuments } from '../store.ts';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { CallManager } from '../calls.ts';
@@ -8,6 +10,8 @@ import { dashboardAccess, privateAddress } from './fields.ts';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/settings.js', ['settings.js', 'text/javascript']],
+  ['/labels.js', ['labels.js', 'text/javascript']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/view.js', ['view.js', 'text/javascript']],
   ['/routing.js', ['routing.js', 'text/javascript']],
@@ -33,7 +37,13 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   const lan = host !== '127.0.0.1';
   const origins = new Set([proxy || 'http://' + host + ':' + port]);
   if (!proxy && !lan) origins.add('http://localhost:' + port);
+  adoptDocuments();
   const api = adminApi(calls, ari);
+  const live = new WebSocketServer({ noServer: true, maxPayload: 128 });
+  function revoke() {
+    session = '';
+    for (const client of live.clients) client.close(4001, 'Sign in again');
+  }
   let session = '', until = 0;
   const failures: number[] = [];
   const cookie = (id: string) => `voice_admin=${id}; HttpOnly; Path=/api; SameSite=Strict; Max-Age=${id ? lifetime / 1000 : 0}${proxy ? '; Secure' : ''}`;
@@ -78,6 +88,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
           return send(401, { error: 'Incorrect administrator password.' });
         }
         failures.length = 0;
+        revoke();
         session = randomBytes(32).toString('hex');
         until = now() + lifetime;
         res.setHeader('Set-Cookie', cookie(session));
@@ -86,17 +97,59 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith('voice_admin='));
       if (!session || now() >= until || token !== 'voice_admin=' + session) return send(401, { error: 'Please sign in.' });
       if (input?.action === 'logout') {
-        session = '';
+        revoke();
         res.setHeader('Set-Cookie', cookie(''));
         return send(200, {});
       }
       const result = await api(input);
+      if (/^(activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
       if (token !== 'voice_admin=' + session || now() >= until) return send(401, { error: 'Session expired.' });
       res.setHeader('X-Session-Remaining', String(until - now()));
       send(200, result ?? {});
     } catch (error) {
       send(400, { error: error instanceof InvalidEdit ? error.message : 'Unable to process this request. Check the input and try again.' });
     }
+  });
+  // Send only invalidations. Every data request still passes through the
+  // authenticated API and an expired session cannot keep receiving changes.
+  server.on('upgrade', (req, socket, head) => {
+    const origin = (proxy ? 'https://' : 'http://') + req.headers.host;
+    const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith('voice_admin='));
+    if (req.url !== '/api/live' || req.headers.origin !== origin || !origins.has(origin) ||
+        (lan && !privateAddress(req.socket.remoteAddress ?? '')) ||
+        !session || now() >= until || token !== 'voice_admin=' + session) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    live.handleUpgrade(req, socket, head, ws => {
+      const timer = setTimeout(() => ws.close(4001), until - now());
+      ws.once('close', () => clearTimeout(timer));
+      ws.on('error', () => ws.terminate());
+      ws.on('message', () => ws.close(1008));
+    });
+  });
+  let pending: NodeJS.Timeout | undefined;
+  function invalidate() {
+    if (pending || !live.clients.size) return;
+    pending = setTimeout(() => {
+      pending = undefined;
+      if (now() >= until) return revoke();
+      for (const client of live.clients) if (client.readyState === client.OPEN && !client.bufferedAmount) client.send('change');
+    }, 150);
+  }
+  const deviceChange = (ev: { type: string }) => {
+    if (['DeviceStateChanged', 'EndpointStateChange', 'PeerStatusChange', 'ContactStatusChange'].includes(ev.type)) invalidate();
+  };
+  calls.on('event', invalidate);
+  ari.on('event', deviceChange);
+  ari.on('connected', invalidate);
+  server.once('close', () => {
+    clearTimeout(pending);
+    calls.off('event', invalidate);
+    ari.off('event', deviceChange);
+    ari.off('connected', invalidate);
+    revoke();
+    live.close();
   });
   server.listen(port, env.DASHBOARD_DESKTOP === 'true' ? '0.0.0.0' : host);
   return server;

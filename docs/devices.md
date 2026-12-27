@@ -109,7 +109,7 @@ How it behaves:
   (`identify_by=username,auth_username`).
 - The trunk's AOR limits the registration expiry to 120 to 180 seconds (`default_expiration`, `maximum_expiration`),
   so after an Asterisk restart the ATA re-registers within about two minutes instead of waiting for a long timer.
-- Screening: with `INBOUND_SCREENING=true` (default for both gateways), only callers in `trusted-callers.json` reach the agent.
+- Screening: with `INBOUND_SCREENING=true` (default for both gateways), trusted numbers and expected calls can reach the agent.
   Others ring `SCREENED_RING_EXTENSION` for 30 seconds (the ATA only picks up the line if someone answers), or get
   `486 Busy` if it's empty. Busy and timeout results produce a `missed_call_screened` webhook.
   For callers who hang up during ringing, install the updated [screening contexts](asterisk.md#option-2-merge-into-an-existing-asterisk).

@@ -49,7 +49,13 @@ try {
   db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     INSERT INTO settings VALUES ('VOICE_LANGUAGE_POLICY', 'allowlist'), ('VOICE_LANGUAGES', 'fr'),
       ('INBOUND_VOICE_LANGUAGE', 'fr'), ('OUTBOUND_VOICE_LANGUAGE', 'fr');`);
+  db.exec(`CREATE TABLE documents (key TEXT PRIMARY KEY, value TEXT NOT NULL, managed INTEGER NOT NULL);
+    INSERT INTO documents VALUES ('dashboard-keys', '["AGENT_NAME"]', 1);
+    INSERT INTO settings VALUES ('AGENT_NAME', 'Dashboard name');`);
   db.close();
+  const managed = setup.state();
+  assert.equal(managed.values.AGENT_NAME, 'Dashboard name');
+  assert.throws(() => setup.save({ ...managed.values, AGENT_NAME:'Other' }, managed.revision), /dashboard/);
   updateEnv(setup.file, { VOICE_LANGUAGE_POLICY: null, VOICE_LANGUAGES: null,
     INBOUND_VOICE_LANGUAGE: null, OUTBOUND_VOICE_LANGUAGE: 'fr-CA' });
   const resumed = setup.state();

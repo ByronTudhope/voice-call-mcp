@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
 
 const groups = {
@@ -65,7 +66,7 @@ export function dashboardAccess(env: NodeJS.ProcessEnv) {
   return { host, password };
 }
 
-export function validateFields(changes: Record<string, string>, env: NodeJS.ProcessEnv): void {
+export function validateFields(changes: Record<string, string>, env: NodeJS.ProcessEnv, preview = false): void {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('Expected settings by name.');
   for (const [key, value] of Object.entries(changes)) {
     const field = byKey.get(key);
@@ -74,8 +75,8 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
     if (typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) throw invalid;
     if (switches.test(key) && /^(1|0|true|false|yes|no|on|off)$/i.test(value)) continue;
     if (field.options && !field.options.includes(value)) throw invalid;
-    if (key === 'DASHBOARD_PASSWORD' && value.trim().length < 16) throw invalid;
-    if (key === 'MCP_TOKEN' && value.trim().length < 32) throw invalid;
+    if (key === 'DASHBOARD_PASSWORD' && value.trim().length < 16) throw new Error('Use at least 16 characters for the dashboard password.');
+    if (key === 'MCP_TOKEN' && value.trim().length < 32) throw new Error('Use at least 32 characters for the assistant access token.');
     if (!value && /^(ARI_PASSWORD|MEDIA_WS_PASSWORD|SIP_\d+_PASSWORD|HOST_LAN_IP|HANDOFF_TARGET)$/.test(key)) throw invalid;
     if (!value) continue;
     if (field.pbx && !/^[a-zA-Z0-9_@+.,:%=/-]+$/.test(value)) throw invalid;
@@ -94,30 +95,96 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
     }
     if (key === 'UPDATE_MAINTENANCE_WINDOW' && value.slice(0, 5) === value.slice(6)) throw invalid;
   }
-  dashboardAccess(env);
-  if (env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD === env.MCP_TOKEN) throw new Error('Use separate dashboard and MCP credentials.');
-  if (env.GROK_MODE?.toLowerCase() === 'live' && !env.XAI_API_KEY) throw new Error('Live mode requires XAI_API_KEY.');
+  // Simulations never deploy a service or connect a line.
+  if (preview) return;
+  const touched = (...keys: string[]) => keys.some(key => Object.hasOwn(changes, key));
+  if (touched('DASHBOARD_LAN_ENABLED', 'DASHBOARD_ORIGIN', 'HOST_LAN_IP', 'UPDATE_TRACK')) dashboardAccess(env);
+  if (touched('DASHBOARD_PASSWORD', 'MCP_TOKEN') && env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD === env.MCP_TOKEN) throw new Error('Use separate dashboard and MCP credentials.');
+  if (touched('GROK_MODE', 'XAI_API_KEY') && env.GROK_MODE?.toLowerCase() === 'live' && !env.XAI_API_KEY) throw new Error('Live mode requires XAI_API_KEY.');
+  if (touched('UPDATE_TRACK', 'DASHBOARD_ORIGIN') && !dashboardAccess(env).password) {
+    throw new Error('Set a dashboard password before changing to a channel or address that requires one.');
+  }
   const enabled = (key: string) => /^(1|true|yes|on)$/i.test(env[key] ?? '');
   for (const prefix of ['ANDROID_GW', 'HT813_GW', 'SIPERB']) {
-    if (enabled(prefix + '_ENABLED') && !env[prefix + '_PASSWORD']) throw new Error('Missing ' + prefix + '_PASSWORD.');
+    if (touched(prefix + '_ENABLED', prefix + '_PASSWORD') && enabled(prefix + '_ENABLED') && !env[prefix + '_PASSWORD']) {
+      const name = prefix === 'ANDROID_GW' ? 'Android' : prefix === 'HT813_GW' ? 'landline' : 'Siperb';
+      throw new Error('Enter the ' + name + ' password before connecting this line.');
+    }
   }
-  if (enabled('SIPERB_ENABLED') && (!env.SIPERB_HOST || !env.SIPERB_USERNAME || !env.SIPERB_SBC_IP)) throw new Error('Complete Siperb configuration.');
-  if (enabled('UPDATE_AUTO_INSTALL') && !env.UPDATE_MAINTENANCE_WINDOW) throw new Error('Set UPDATE_MAINTENANCE_WINDOW.');
+  if (Object.keys(changes).some(key => key.startsWith('SIPERB_')) && enabled('SIPERB_ENABLED') && (!env.SIPERB_HOST || !env.SIPERB_USERNAME || !env.SIPERB_SBC_IP)) throw new Error('Complete Siperb configuration.');
+  if (touched('UPDATE_AUTO_INSTALL', 'UPDATE_MAINTENANCE_WINDOW') && enabled('UPDATE_AUTO_INSTALL') && !env.UPDATE_MAINTENANCE_WINDOW) throw new Error('Set UPDATE_MAINTENANCE_WINDOW.');
   const ports = [env.MCP_LISTEN_PORT || 8790, env.MEDIA_PORT || 9099, env.DASHBOARD_PORT || 8789].map(Number);
-  if (new Set(ports).size !== ports.length) throw new Error('Choose distinct dashboard, media and MCP ports.');
+  if (touched('MCP_LISTEN_PORT', 'MEDIA_PORT', 'DASHBOARD_PORT') && new Set(ports).size !== ports.length) throw new Error('Choose distinct dashboard, media and MCP ports.');
 }
 
-export const draftFile = 'dashboard-pending.json';
+export const draftFile = 'dashboard-pending.sqlite';
+export const oldDraft = (file: string) => file.replace(/\.sqlite$/, '.json');
 export type Draft = { changes: Record<string, string>; expected: Record<string, string> };
 export const fingerprint = (value?: string) => createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
 
+function privateFile(file: string) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077))) throw new Error('Check pending settings permissions.');
+  return !!stat;
+}
+
 export function readDraft(file: string): Draft {
-  try {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077)) throw new Error();
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { changes: {}, expected: {} };
-    throw new Error('Check permissions and contents of ' + draftFile);
+  const changes: Record<string, string> = {}, expected: Record<string, string> = {};
+  if (!privateFile(file)) {
+    if (!privateFile(oldDraft(file))) return { changes, expected };
+    try {
+      const legacy: Draft = JSON.parse(fs.readFileSync(oldDraft(file), 'utf8'));
+      for (const [key, value] of Object.entries(legacy.changes)) {
+        if (!byKey.has(key) || typeof value !== 'string' || typeof legacy.expected[key] !== 'string') throw new Error();
+        changes[key] = value;
+        expected[key] = legacy.expected[key];
+      }
+      return { changes, expected };
+    } catch { throw new Error('Check the previous dashboard draft.'); }
   }
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    for (const row of db.prepare('SELECT key, value, expected FROM pending').all()) {
+      const key = String(row.key);
+      if (!byKey.has(key)) throw new Error('Unexpected pending setting.');
+      changes[key] = String(row.value);
+      expected[key] = String(row.expected);
+    }
+  } finally { db.close(); }
+  return { changes, expected };
+}
+
+export function clearDraft(file: string) {
+  // Remove legacy data first, so an interrupted cleanup cannot restore an old credential.
+  if (privateFile(oldDraft(file))) fs.unlinkSync(oldDraft(file));
+  if (privateFile(file)) fs.unlinkSync(file);
+}
+
+// Keep replacement credentials outside the durable call database and its exports.
+export function writeCredentials(file: string, draft: Draft) {
+  if (!Object.keys(draft.changes).length) return clearDraft(file);
+  const tmp = file + '.new';
+  fs.closeSync(fs.openSync(tmp, 'wx', 0o600));
+  try {
+    const db = new DatabaseSync(tmp);
+    try {
+      db.exec('BEGIN; CREATE TABLE pending (key TEXT PRIMARY KEY, value TEXT NOT NULL, expected TEXT NOT NULL) STRICT');
+      const insert = db.prepare('INSERT INTO pending VALUES (?,?,?)');
+      for (const [key, value] of Object.entries(draft.changes)) insert.run(key, value, draft.expected[key]);
+      db.exec('COMMIT');
+    } finally { db.close(); }
+    fs.renameSync(tmp, file);
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+// Host tooling runs outside the bridge with Node alone. Only write-only inputs
+// (and old drafts awaiting their first apply) need the private credentials file.
+export function deploymentDraft(db: DatabaseSync, file: string): Draft {
+  const row = db.prepare("SELECT value FROM documents WHERE key = 'deployment'").get();
+  const stored: Draft | undefined = row && JSON.parse(String(row.value));
+  const legacy = readDraft(file);
+  return {
+    changes: { ...stored?.changes, ...legacy.changes },
+    expected: { ...stored?.expected, ...legacy.expected },
+  };
 }

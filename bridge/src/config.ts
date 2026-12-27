@@ -6,6 +6,8 @@ import { readGreetings } from './greetings.ts';
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
 export const settingKeys = new Set([
+  'VOICEMAIL_MODE', 'HANDOFF_TARGET', 'LIVE_LISTEN_TAKEOVER_KEY',
+  'MCP_ANDROID_CALLBACK_NUMBER', 'MCP_LANDLINE_CALLBACK_NUMBER',
   'MCP_ANDROID_RATES', 'MCP_LANDLINE_RATES', 'MCP_CARRIER_CURRENCY',
   'INBOUND_SCHEDULE', 'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
   'BARGE_IN_SEND_CANCEL', 'OWNER_NAME', 'AGENT_NAME', 'OWNER_TIMEZONE', 'AI_CALLER_ID_NAME', 'AI_CALLER_ID_NUM',
@@ -95,7 +97,7 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   inboundScreening: bool(env.INBOUND_SCREENING || env.INBOUND_LANDLINE_SCREENING, true),
   // Both gateways share a fallback extension. Empty means 486 Busy.
   screenedRingExtension: (() => { const s = str(env.SCREENED_RING_EXTENSION, '').trim(); return /^\d{3,7}$/.test(s) ? s : ''; })(),
-  callerIdName: str(env.AI_CALLER_ID_NAME, 'Grok AI'),
+  callerIdName: str(env.AI_CALLER_ID_NAME, str(env.AGENT_NAME, 'Ava')),
   callerIdNum: str(env.AI_CALLER_ID_NUM, '1002'),
   agentName: str(env.AGENT_NAME, 'Ava'),
   // Forced spoken AI-disclosure line at the start of calls. OFF by default (set DISCLOSURE_GREETING=on to restore it).
@@ -145,18 +147,18 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
 });
 
 // Load deployment paths and credentials first. A partial override may depend on a saved preference.
-const bootstrap = Object.fromEntries(Object.entries(env).filter(([key]) => !settingKeys.has(key)));
+const bootstrap = Object.fromEntries(Object.entries(env).filter(([key]) => !settingKeys.has(key) || key.endsWith('_CALLBACK_NUMBER')));
 export const config = parseConfig(bootstrap);
 
 export function loadedPreference(key: string): string | undefined {
   return settingKeys.has(key) ? env[key] : undefined;
 }
 
-export function applySettings(saved: Record<string, string>): void {
+export function applySettings(saved: Record<string, string>, managed: string[] = []): void {
   const effective = { ...process.env };
   for (const [key, value] of Object.entries(saved)) {
     if (!settingKeys.has(key)) throw new Error('Unsupported stored setting');
-    effective[key] ??= value;
+    if (managed.includes(key) || effective[key] === undefined) effective[key] = value;
   }
   const next = parseConfig(effective);
   validateConfig(effective, next);

@@ -151,7 +151,13 @@ export class CallManager extends EventEmitter {
   calls = new Map<string, Runtime>();
   questions = new Map<string, OperatorQuestion>();
   private records = new CallStore(this.calls, e => this.emitEvent(e));
-  inbound: InboundContext;
+  private savedInbound?: InboundContext;
+  get inbound(): InboundContext {
+    return this.savedInbound ?? {
+      instructions: `Answer calls for ${config.ownerName}. Find out who is calling and why. Help with simple questions if you can; otherwise take a message: name, reason for calling, callback number and how urgent it is. Use ask_operator if the caller needs a decision from ${config.ownerName}.`,
+      context: '',
+    };
+  }
   private stopping = false;
   private inboundInFlight = 0;
   private byChannel = new Map<string, string>();
@@ -179,10 +185,7 @@ export class CallManager extends EventEmitter {
       },
     });
     this.defaults = readDocument<DefaultContext>('default') ?? { profile: '', instructions: '' };
-    this.inbound = readDocument<InboundContext>('inbound') ?? {
-      instructions: `Answer calls for ${config.ownerName}. Find out who is calling and why. Help with simple questions if you can; otherwise take a message: name, reason for calling, callback number and how urgent it is. Use ask_operator if the caller needs a decision from ${config.ownerName}.`,
-      context: '',
-    };
+    this.savedInbound = readDocument<InboundContext>('inbound');
     database().exec(`UPDATE questions SET record = json_set(record, '$.status', 'expired')
       WHERE json_extract(record, '$.status') = 'pending'`);
     for (const row of database().prepare('SELECT record FROM questions ORDER BY rowid DESC LIMIT 200').all().reverse()) {
@@ -589,7 +592,7 @@ export class CallManager extends EventEmitter {
     if (p.instructions !== undefined) next.instructions = p.instructions;
     if (p.context !== undefined) next.context = p.context;
     saveDocument('inbound', JSON.stringify(next));
-    this.inbound = next;
+    this.savedInbound = next;
     return this.inbound;
   }
 

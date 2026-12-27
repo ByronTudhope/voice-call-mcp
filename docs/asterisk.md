@@ -79,7 +79,7 @@ extension. `AI_CALLER_ID_NUM` sets the caller ID the bridge supplies when dialli
    `callerid` and password variable (e.g. `${SIP_1007_PASSWORD}`).
 2. Add a matching `exten => 1007,1,Dial(PJSIP/1007,30)` line in `[from-internal]` in `extensions.conf.tmpl`.
 3. Add `SIP_1007_PASSWORD=` to `.env` and to the key list in `scripts/init-env.sh`, then run `./scripts/init-env.sh`.
-4. Optionally add the number to `ALLOWED_EXTENSIONS` (so `make_call` can dial it) and to `trusted-callers.json`.
+4. Optionally add the number to `ALLOWED_EXTENSIONS` (so `make_call` can dial it) and to [trusted callers](configuration.md#trusted-callers).
 5. Render, install the files, and `module reload res_pjsip.so` plus `dialplan reload`.
 
 Use `context=from-owner` for devices that may dial real-world numbers, `from-internal` for the rest.

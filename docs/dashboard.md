@@ -29,25 +29,52 @@ devices. Anyone with the password can see call content and edit routing. Keep th
 With the listener on loopback, another device can use SSH forwarding or a private HTTPS reverse proxy.
 For a proxy set `DASHBOARD_ORIGIN` to the exact private origin, such as `https://calls.example.test`,
 without a trailing slash. Preserve the original Host header and serve from the root path. The dashboard
-then accepts only that origin and sets a secure cookie. Keep MCP authentication separate.
+then accepts only that origin and sets a secure cookie. Forward WebSocket upgrades on
+`/api/live` for live changes. Keep MCP authentication separate.
 
-## Controls
+## Everyday use
 
-- **Overview** shows Asterisk connectivity and PJSIP endpoint states. Samples refresh every 15 seconds.
-  A stale reading means the last refresh failed. Check Asterisk before relying on an old registration.
-  After a successful [update check](updates.md), it also shows the time, release track and revisions
-  that the host compared. Changing tracks in Settings takes effect on the next check after applying `.env`.
-- **Call history** searches by name, number or call ID. Select a call for its transcript, context,
-  questions, transfer status and costs. Follow the links to a saved contact or a callback.
-- **Callbacks** shows deadlines and active tasks. Complete or cancel a task to stop the agent using it.
-  Closed tasks retain their call links. Their private details drop out of the task view.
-- **Phone book** lets you manage people and businesses and review suggestions. File-managed trust and
-  owner status remain separate. See [Phone book](configuration.md#phone-book).
-- **Routing** previews a draft without making calls. Incoming previews take your device’s date and time
-  and show the corresponding owner time, winning rule and callback exception. Check the day when the two
-  zones differ. Outgoing previews use current endpoint availability, country rules and draft rates.
-- **Prompts** saves the base prompt, operator rules and standing context in SQLite. Prompt edits
-  supersede the corresponding Markdown files. Active calls retain their original base prompt.
-- **Settings** searches all groups by name or environment key. Review the
-  [steps to apply settings](dashboard-settings.md) after saving. Asterisk changes also require the
-  rendered configuration on the PBX host.
+- **Overview** shows recent calls, phones and what would happen to incoming calls now.
+  Select a phone to rename it. The name stays local to the dashboard. A WebSocket signals
+  changes without carrying call details. The dashboard also checks every 30 seconds for
+  time-based changes and registrations. An unavailable reading shows when the phone was last seen.
+- **Check for updates** checks the active release channel against GitHub. It does not install anything.
+  The installed version comes from the last [host check](updates.md). Local builds may have no
+  comparable revision. Run another host check after replacing the image manually.
+- **Call history** filters as you type. Search by name, number or call ID, choose a period,
+  direction or status and select a column heading to sort. Select a call for more detail.
+  Use **Add contact** to save an unfamiliar number. Both directions use current contact names.
+- **Expected calls** lets a number through screening for a limited time. Select **Expect a call**
+  and enter a distinctive phrase, what the assistant can do and what needs your approval.
+  The window starts immediately and defaults to 72 hours. The assistant needs a matching
+  number and spoken phrase before it can use the task details. The [usual callback rules](mcp.md#return-call-tasks)
+  still apply. Closing a request stops any active assistant call using it.
+- **Contacts** manages caller access per number. Contact only keeps screening in place.
+  Trusted bypasses screening. Reserve Owner for your own personal numbers.
+  Caller ID can be spoofed. Verify sensitive requests separately. Review proposed notes before saving.
+
+## Configuration
+
+The first start with the dashboard enabled imports the current trusted list and existing
+prompt files into SQLite. Changes to those source files subsequently have no effect on
+the imported records. Manage access in **Contacts** and prompts in **Instructions**.
+Review old entries before upgrading. Keep your installation files private.
+
+- **Call routing → Who answers** shows the regular answering policy and exceptions. Try a line,
+  caller type and time to see the result. The time picker uses your device’s time zone.
+  The result shows the schedule’s local time. Specific dates beat date ranges and weekly rules.
+- **Which line to use** lets you select a preferred outgoing line or compare prices on idle
+  lines. Connect an Android phone or a landline adapter under **Phone lines**.
+  Siperb is a phone for transfers. Check a destination without dialling it.
+- **Instructions** separates answering guidance, standing instructions, operator replies
+  and the advanced conversation template. Keep private background out of global instructions.
+- **Settings** groups controls by task. Use search to find advanced settings.
+  See [how changes take effect](dashboard-settings.md).
+
+## Local preview
+
+With Node 24 and the bridge dependencies installed, run `node test/dashboard-preview.ts` in
+`bridge/`. Open [the loopback preview](http://127.0.0.1:48879/) and use `admin`.
+The preview creates disposable sample data and simulated phones. It has no PBX, MCP server,
+voice session or webhook connection. The update button checks the public GitHub repository.
+Use synthetic details only. Stop with Ctrl+C to remove the disposable data.

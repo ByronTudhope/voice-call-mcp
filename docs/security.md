@@ -12,7 +12,7 @@ Voice Call MCP can make phone calls that cost money and can speak on your behalf
 - [ ] Real-world dialling stays off until you need it (`ANDROID_GW_ENABLED`, `ENABLE_REAL_WORLD_DIALLING`).
 - [ ] `DENIED_PREFIXES` covers premium-rate ranges for your country.
 - [ ] `MAX_CALL_SECONDS` and `MAX_CONCURRENT_CALLS` are set to limits you're comfortable paying for.
-- [ ] `trusted-callers.json` lists only numbers you trust with personal details; `is_owner` only for your own numbers.
+- [ ] Review [caller access](configuration.md#trusted-callers) in Contacts. Grant Owner only to personal numbers.
 - [ ] Webhooks use `CALL_WEBHOOK_SECRET`. The receiver verifies the HMAC signature or, for a
   [Grok Bot routine](setup.md#7-connect-grok-bot-or-another-mcp-client), the bearer token.
 - [ ] fail2ban or similar, if used, exempts your LAN and VPN ranges.

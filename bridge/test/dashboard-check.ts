@@ -3,6 +3,8 @@ import { EventEmitter, once } from 'node:events';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
+import WebSocket from 'ws';
+import type { CallRecord } from '../src/call-types.ts';
 import type { Ari } from '../src/ari.ts';
 import { testDataDir } from './test-data.ts';
 
@@ -19,13 +21,22 @@ Object.assign(process.env, {
   GROK_MODE: 'mock', TRUSTED_CALLERS_FILE: '/nonexistent',
 });
 
+const trusted = join(process.env.DATA_DIR!, 'trusted.json');
+process.env.TRUSTED_CALLERS_FILE = trusted;
+writeFileSync(trusted, JSON.stringify([{ name: 'Imported', number: '1001', is_owner: true }]));
+const { database } = await import('../src/store.ts');
+const { config } = await import('../src/config.ts');
+const { lookupCaller } = await import('../src/callers.ts');
+const { checkUpdates } = await import('../src/admin/updates.ts');
+const { claimCallback, hasActiveCallback } = await import('../src/callbacks.ts');
 const { startDashboard } = await import('../src/admin/server.ts');
 const { dashboardAccess } = await import('../src/admin/fields.ts');
 const { CallManager } = await import('../src/calls.ts');
 const mock = Object.assign(new EventEmitter(), {
-  connected: true,
+  connected: true, busy: false,
   async req(method: string, route: string) {
     assert.equal(method, 'GET');
+    if (route === '/channels') return this.busy ? [{}] : [];
     assert.equal(route, '/endpoints/PJSIP');
     return [{ resource: '1005', state: 'online', channel_ids: ['private-id'] }];
   },
@@ -52,14 +63,23 @@ async function post(action: string, params = {}, source = origin) {
   return fetch(origin + '/api', { method: 'POST', headers: { cookie, origin: source, 'content-type': 'application/json' },
     body: JSON.stringify({ action, ...params }) });
 }
+const socket = (source = origin) => new WebSocket(origin.replace('http:', 'ws:') + '/api/live', { headers: { cookie, origin: source } });
+let live: WebSocket | undefined;
 try {
   assert.equal((await post('history')).status, 401);
+  assert.match(String((await once(socket(), 'error'))[0]), /403/);
   assert.equal((await post('login', { password: process.env.MCP_TOKEN })).status, 401);
   const login = await post('login', { password });
   const auth = login.headers.get('set-cookie')!;
   assert.match(auth, /HttpOnly.*SameSite=Strict/);
   cookie = auth.split(';')[0];
   assert.equal((await post('settings', {}, 'https://invalid.example')).status, 403);
+  assert.match(String((await once(socket('https://invalid.example'), 'error'))[0]), /403/);
+  live = socket();
+  await once(live, 'open');
+  const message = once(live, 'message', { signal: AbortSignal.timeout(2000) });
+  manager.emit('event', { type: 'status', call_id: 'private-id' });
+  assert.equal(String((await message)[0]), 'change');
   const fields = await (await post('settings')).text();
   assert.match(fields, /DASHBOARD_PASSWORD/);
   assert(!fields.includes(password) && !fields.includes(process.env.MCP_TOKEN!));
@@ -69,32 +89,111 @@ try {
   const state = await (await post('status')).json();
   assert.deepEqual(state.update, update);
   assert.deepEqual(state.devices, [{ id: '1005', state: 'online', channels: 1 }]);
+  assert.equal(state.deviceNames['1005'], 'Owner phone');
+  assert.equal((await post('renameDevice', { id: '1005', name: 'Desk' })).status, 200);
+  const renamed = await (await post('status')).json();
+  assert.equal(renamed.deviceNames['1005'], 'Desk');
+  assert.equal((await post('renameDevice', { id: '9000', name: 'Missing' })).status, 400);
+  mock.busy = true;
+  const waiting = await (await post('saveSettings', { changes: { AGENT_NAME: 'New name' } })).json();
+  assert(waiting.preferences && !waiting.apply);
+  assert.notEqual(config.agentName, 'New name');
+  mock.busy = false;
+  assert.equal((await (await post('activatePreferences')).json()).restart, false);
+  assert.equal(config.agentName, 'New name');
+  assert.equal((await post('saveSettings', { changes: { OWNER_NAME:'Owner test' } })).status, 200);
+  assert.match(manager.inbound.instructions, /Owner test/);
   mock.connected = false;
   const stale = await (await post('status')).json();
-  assert(!stale.connected && stale.stale && stale.refreshed === state.refreshed);
+  assert(!stale.connected && stale.stale && stale.refreshed === renamed.refreshed);
   const text = 'Check the booking before proceeding.';
   const marker = join(process.env.DATA_DIR!, '.update-maintenance');
   writeFileSync(marker, '');
   assert.equal((await post('savePrompt', { key: 'base', text })).status, 400);
+  for (const action of ['deleteContact','activatePreferences','renameDevice','checkUpdates']) {
+    assert.equal((await post(action, { id: '1005', name: 'Ignore' })).status, 400);
+  }
   unlinkSync(marker);
   assert.notEqual(manager.getBasePrompt().text, text);
   await post('savePrompt', { key: 'base', text });
   assert.equal(manager.getBasePrompt().text, text);
   assert.equal((await post('savePrompt', { key: 'base', text: '' })).status, 400);
   assert.equal(manager.getBasePrompt().text, text);
+  // The dashboard adopts the imported trust list once, including revocations.
+  unlinkSync(trusted);
+  assert(lookupCaller('1001').isOwner);
+  const imported = (await (await post('contacts')).json()).contacts[0];
+  const edited = { id: imported.id, kind:'person', name:'Desk user', numbers:[{number:'1001'}] };
+  const local = await (await post('editContact', {contact:edited, roles:['contact'], confirmed:false})).json();
+  assert(!lookupCaller('1001').trusted);
+  writeFileSync(trusted, JSON.stringify([{ number: '1001', is_owner:true }]));
+  assert(!lookupCaller('1001').isOwner);
+  const owner = { contact:local, roles:['owner'], confirmed:false };
+  assert.equal((await post('editContact', owner)).status,400);
+  assert(!lookupCaller('1001').isOwner);
+  assert.equal((await post('editContact', { ...owner, confirmed:true, contact:{...local,kind:'business'} })).status,400);
+  assert.equal((await post('editContact', { ...owner, confirmed:true })).status,200);
+  assert(lookupCaller('1001').isOwner && !lookupCaller('1001',true).isOwner);
+  assert.equal((await post('deleteContact',{ id:local.id })).status,200);
+  assert(!lookupCaller('1001').known);
   const contact = { name: 'Sample', kind: 'business', numbers: [{ number: '1003' }] };
   const saved = await (await post('saveContact', { contact })).json();
   assert.equal((await (await post('contacts')).json()).contacts[0].id, saved.id);
+  const db = database();
+  for (let i = 0; i < 30; i++) {
+    const id = 'call_20261220120000_' + i.toString(16).padStart(6,'0');
+    const createdAt = new Date(Date.now() - (i === 29 ? 90000000 : i * 60000)).toISOString();
+    const row = { id, createdAt, direction: i % 2 ? 'inbound' : 'outbound', remoteParty: i % 2 ? '1005' : '1003',
+      transcript: [], status:i % 2 ? 'rejected' : 'completed' };
+    db.prepare('INSERT INTO calls VALUES (?,?,?,NULL)').run(id, createdAt, JSON.stringify(row));
+  }
+  const result = await (await post('history',{ search:'sample', direction:'outbound', sort:'createdAt', ascending:true })).json();
+  assert.equal(result.rows.length,15);
+  assert.equal(result.rows[0].name,'Sample');
+  assert.equal(result.rows[0].contactId,saved.id);
+  assert(result.rows[0].createdAt < result.rows[1].createdAt);
+  assert.equal((await (await post('history',{ status:'rejected', recent:true })).json()).rows.length,14);
+  assert.equal((await (await post('history',{offset:25})).json()).rows.length,5);
+  assert.equal((await (await post('status')).json()).hourly.reduce((a:number,b:number) => a+b),29);
+  assert.equal((await post('history',{sort:'unexpected'})).status,400);
   assert.equal((await post('deleteContact', { id: saved.id })).status, 200);
+  const plan = { number:'+14155550123', objective:'Confirm timing', request:{
+    purpose:'Delivery time', permitted_actions:['Choose a slot'], constraints:'No fees', expires_in_hours:3,
+  }};
+  const expected = await (await post('expectCall',plan)).json();
+  assert(hasActiveCallback(plan.number) && !lookupCaller(plan.number).trusted);
+  assert.equal((await post('expectCall',plan)).status,400);
+  const incoming = { direction:'inbound', id:'test', createdAt:new Date().toISOString(),
+    callerInfo:{number:plan.number}, transcript:[{role:'caller', text:'Something else'}] } as CallRecord;
+  assert.equal(claimCallback(incoming),undefined);
+  incoming.transcript[0].text = 'I am calling about the delivery time.';
+  assert.equal(claimCallback(incoming)?.id,expected.id);
+  assert.equal((await post('closeTask',{id:expected.id,status:'completed'})).status,200);
+  assert(!hasActiveCallback(plan.number));
+  assert(!('pack' in await (await post('task',{id:expected.id})).json()));
   const schedule = [{ line: 'android', name: 'Holiday', date: '2027-03-10', route: 'voicemail', callbackPriority: true }];
   const preview = await (await post('schedule', { line: 'android', at: '2027-03-10T12:00:00Z',
     changes: { INBOUND_SCHEDULE: JSON.stringify(schedule) } })).json();
   assert.equal(preview.ordinary, 'voicemail');
   assert.equal(preview.callback, 'agent');
+  process.env.UPDATE_TRACK = 'stable';
+  const releases = await checkUpdates(async path => path === 'releases?per_page=100' ?
+    ['v2.9.0','v2.10.0','v3.0.0-beta'].map(tag_name => ({ tag_name, prerelease:tag_name.includes('beta'), draft:false })) :
+    { sha:'a'.repeat(40) });
+  assert.equal(releases.update?.target, 'v2.10.0');
+  process.env.UPDATE_TRACK = 'development';
+  const unverified = await checkUpdates(async path => path.startsWith('branches/') ?
+    { commit:{sha:'a'.repeat(40)} } : { workflow_runs:[] });
+  assert.match(unverified.message!, /awaiting/);
+  const closed = once(live,'close', {signal:AbortSignal.timeout(2000)});
+  assert.equal((await post('logout')).status,200);
+  assert.equal((await closed)[0],4001);
+  cookie = (await post('login',{password})).headers.get('set-cookie')!.split(';')[0];
   now += 30 * 60_000;
   assert.equal((await post('prompts')).status, 401);
 } finally {
+  live?.terminate();
   server.close();
   await manager.shutdown();
 }
-console.log('PASS dashboard authentication, device freshness, edits and schedule preview');
+console.log('PASS dashboard sessions, live updates, caller access, expected calls, history, preferences and routing');

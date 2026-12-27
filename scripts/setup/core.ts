@@ -78,10 +78,15 @@ export class Setup {
     const exists = fs.existsSync(this.file);
     const original = exists ? readEnv(this.file) : {};
     const env: Values = { PBX_SSH_USER: 'voice-tunnel', ...readEnv(this.file + '.example') };
+    const managed = new Set<string>();
     const dbPath = path.join(this.root, 'data', 'voice.sqlite');
     if (fs.existsSync(dbPath)) {
       const db = new DatabaseSync(dbPath, { readOnly: true });
       try {
+        if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='documents'").get()) {
+          const row = db.prepare("SELECT value FROM documents WHERE key='dashboard-keys'").get();
+          for (const key of JSON.parse(String(row?.value ?? '[]'))) if (settingKeys.has(key)) managed.add(key);
+        }
         for (const { key, value } of db.prepare('SELECT key, value FROM settings').all()) {
           if (typeof key !== 'string' || !settingKeys.has(key) || typeof value !== 'string') {
             throw new Error('Unsupported stored setting.');
@@ -90,8 +95,8 @@ export class Setup {
         }
       } finally { db.close(); }
     }
-    Object.assign(env, original);
-    return { exists, original, env };
+    for (const [key, value] of Object.entries(original)) if (!managed.has(key)) env[key] = value;
+    return { exists, original, env, managed };
   }
 
   private guide(env: Values) {
@@ -119,7 +124,7 @@ export class Setup {
 
   save(input: Values, revision: string) {
     if (revision !== this.state().revision) throw new Error('Settings changed. Reopen setup to review the latest values.');
-    const { exists, original, env } = this.load();
+    const { exists, original, env, managed } = this.load();
     const changes: Values = {};
     for (const { key, label, choices, platform, secret } of fields) {
       if (platform && input.platform !== platform) continue;
@@ -128,7 +133,10 @@ export class Setup {
       if (typeof value !== 'string' || value.length > 120 || /[\x00-\x1f]/.test(value) ||
           (!value.trim() && key !== 'HOME_COUNTRY_CODE') || (choices && !choices.includes(value))) throw new Error('Check ' + label + '.');
       if (platform && secret && !/^[A-Za-z0-9_.-]{16,120}$/.test(value)) throw new Error('Use the generated Linux PBX passwords.');
-      if (key !== 'platform' && value !== env[key]) changes[key] = value;
+      if (key !== 'platform' && value !== env[key]) {
+        if (managed.has(key)) throw new Error('Change ' + label + ' in the dashboard. It takes precedence over setup.');
+        changes[key] = value;
+      }
     }
     if (input.platform === 'Linux' && env.PBX_SSH_HOST) changes.PBX_SSH_HOST = '';
     validateFields(changes, { ...env, ...changes });
