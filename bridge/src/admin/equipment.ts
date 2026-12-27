@@ -3,7 +3,7 @@ import { listMcpClients } from '../access-store.ts';
 import { z } from 'zod';
 import { assistantTypes, legacySystem, validateSystem, type PhoneSystem } from '../phone-system.ts';
 import { readPlan } from '../schedules.ts';
-import { readSystemApplyResult, incompleteAccounts, missingRule, readSystem, stageSystem, unlinkedRoutes } from '../system-store.ts';
+import { readSystemApplyResult, incompleteAccounts, missingRule, readSystem, stageSystem, unlinkedRoutes, voicemailExtension } from '../system-store.ts';
 import { aliases } from './history.ts';
 import { extensionContactEdit, linkExtensionContact, listContacts } from '../phone-book.ts';
 
@@ -35,8 +35,8 @@ function setupAddress(g:PhoneSystem['gateways'][number], env:NodeJS.ProcessEnv) 
   return g.deviceAddress || (fallback && !/^(localhost(?:\..*)?|127\.|0\.0\.0\.0$)/i.test(fallback) ? fallback : '');
 }
 
-function nextExtensionNumber(system:PhoneSystem) {
-  const used = new Set([system.serviceNumber,...system.extensions.map(extension=>extension.number)]);
+function nextExtensionNumber(system:PhoneSystem, mailbox?:string) {
+  const used = new Set([system.serviceNumber,mailbox,...system.extensions.map(extension=>extension.number)]);
   for (let number = 1001; number <= 9999; number++) {
     if (!used.has(String(number))) return String(number);
   }
@@ -79,7 +79,7 @@ export function publicEquipment(env:NodeJS.ProcessEnv, installedEnv = env) {
     changes:pending ? equipmentChanges(equipment(installedEnv,false).data,data) : [],
     revision, pending, incomplete, installedRevision:env.PHONE_SYSTEM_REVISION || '',
     lastApply:revision ? readSystemApplyResult(env.DATA_DIR || '/data',revision) : undefined, unassigned, unlinked:unlinkedRoutes(data,env),
-    policy:data.policy, serviceNumber:data.serviceNumber, nextExtensionNumber:nextExtensionNumber(data), providers:data.providers, assistantTypes,
+    policy:data.policy, serviceNumber:data.serviceNumber, nextExtensionNumber:nextExtensionNumber(data,env.VOICEMAIL_EXTENSION), providers:data.providers, assistantTypes,
     gateways:data.gateways.map(g=>{
       const { password,setupFingerprint:confirmation,...row } = g;
       const address = setupAddress(g,env);
@@ -145,7 +145,7 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
       }
       if (collection === 'extensions') {
         const old = data.extensions[index];
-        if (!old && (row.number === undefined || row.number === '')) row.number = nextExtensionNumber(data);
+        if (!old && (row.number === undefined || row.number === '')) row.number = nextExtensionNumber(data,env.VOICEMAIL_EXTENSION);
         if (old && typeof row.number === 'string' && old.number !== row.number) {
           for (const key of ['HANDOFF_TARGET','SCREENED_RING_EXTENSION']) if (env[key]===old.number) related[key]=row.number;
           const plan = readPlan(env.INBOUND_SCHEDULE);
@@ -194,6 +194,7 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
     }
   }
   const validated = validateSystem(next,true);
+  voicemailExtension(env.VOICEMAIL_EXTENSION,validated);
   if (changedId && incompleteAccounts(validated).includes(changedId)) {
     throw new Error(collection === 'assistants' ? 'Enter the signing secret or access token for this connection.' :
       collection === 'providers' ? 'Enter the provider address and IP.' : 'Enter the sign-in details for this account.');

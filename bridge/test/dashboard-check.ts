@@ -158,11 +158,13 @@ try {
   const stale = await (await post('status')).json();
   assert(!stale.connected && stale.stale && stale.refreshed === renamed.refreshed);
   const pending = await (await post('saveSettings', { changes:{ ARI_USER:'synthetic-ari', MEDIA_LISTEN_HOST:'127.0.0.2' } })).json();
+  assert.equal((await (await post('status')).json()).pendingPbx,true);
   const version = pending.fields.find((field:{ key:string }) => field.key === 'ARI_USER').undo;
   const undone = await (await post('discardPendingSetting', { key:'ARI_USER', version })).json();
   assert.deepEqual(undone.fields.filter((field:{ deployment:boolean }) => field.deployment).map((field:{ key:string }) => field.key), ['MEDIA_LISTEN_HOST']);
   assert.equal((await post('discardPendingSetting', { key:'ARI_USER', version })).status,400);
   assert.equal((await post('discardDeployment')).status,200);
+  assert.equal((await (await post('status')).json()).pendingPbx,false);
   const text = 'Check the booking before proceeding.';
   const marker = join(process.env.DATA_DIR!, '.update-maintenance');
   writeFileSync(marker, '');
@@ -218,7 +220,7 @@ try {
   assert.equal((await (await post('status')).json()).hourly.reduce((a:number,b:number) => a+b),29);
   assert.equal((await post('history',{sort:'unexpected'})).status,400);
   assert.equal((await post('deleteContact', { id: saved.id })).status, 200);
-  const plan = { number:'+14155550123', objective:'Confirm timing', request:{
+  const plan = { number:'+14155550123', objective:'Confirm timing for order 123456', request:{
     purpose:'Delivery time', permitted_actions:['Choose a slot'], constraints:'No fees', expires_in_hours:3,
   }};
   const expected = await (await post('expectCall',plan)).json();
@@ -231,7 +233,15 @@ try {
   assert.equal(claimCallback(incoming)?.id,expected.id);
   assert.equal((await post('closeTask',{id:expected.id,status:'completed'})).status,200);
   assert(!hasActiveCallback(plan.number));
-  assert(!('pack' in await (await post('task',{id:expected.id})).json()));
+  writeCall(db,{...incoming,transcript:[],status:'completed',callbackTaskId:expected.id,summary:'Timing confirmed for 123456.'},null);
+  const past = (await (await post('tasks')).json()).find((task:{id:string})=>task.id===expected.id);
+  assert.equal(past.objective,'Confirm timing for order ••••');
+  assert.equal(past.last_inbound,incoming.createdAt);
+  assert(!('pack' in past));
+  const details = await (await post('task',{id:expected.id})).json();
+  assert(!('pack' in details));
+  assert.deepEqual(details.links,[{id:incoming.id,created_at:incoming.createdAt,direction:'inbound',
+    status:'completed',summary:'Timing confirmed for ••••.'}]);
   const multi = await (await post('saveContact',{ contact:{ name:'Test studio', kind:'business',
     numbers:[{number:'2101'}, {number:'2102'}] } })).json();
   const adHoc = { contactId:multi.id, objective:'Arrange delivery', request:{

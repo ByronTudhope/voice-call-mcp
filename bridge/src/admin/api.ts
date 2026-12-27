@@ -10,7 +10,7 @@ import { database, saveDocument } from '../store.ts';
 import { readOperatorRules } from '../operator.ts';
 import { listContacts, listSuggestions, saveContact, removeDashboardContact, editDashboardContact, access, reviewSuggestion } from '../phone-book.ts';
 import { expectationSchema, expectCall, listCallbacks } from '../callbacks.ts';
-import { pendingExtensions } from '../system-store.ts';
+import { pendingEquipment } from '../system-store.ts';
 import { legacySystem } from '../phone-system.ts';
 import { previewLocal, previewSchedule } from '../schedules.ts';
 import { gatewayCurrency, availableGateways, chooseGateway, permitsNumber, screeningFor } from '../gateways.ts';
@@ -18,7 +18,7 @@ import { carrierEstimate, lookupRate } from '../rates.ts';
 import { libraryEdit, selectedProfile } from '../profiles.ts';
 import { equipmentEdit } from './equipment.ts';
 import { connectExternalPbx, createManagedPbx, pbxStatus, removeManagedPbx, repairManagedPbx, restartManagedPbx, testManagedPbx } from './pbx.ts';
-import { editProfile, saveEquipment, activatePreferences, discardDeployment, discardPendingSetting, previewConfig, saveSettings, settingsView } from './settings.ts';
+import { editProfile, pendingPhoneSettings, saveEquipment, activatePreferences, discardDeployment, discardPendingSetting, previewConfig, saveSettings, settingsView } from './settings.ts';
 
 export class InvalidEdit extends Error {}
 const string = z.string();
@@ -57,6 +57,9 @@ const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('schedule'), changes, line:id, at:z.iso.datetime({offset:true}).optional(), local:string.max(16).optional() }),
   z.object({ action: z.literal('rates'), changes, destination: string.trim().max(20) }),
 ]);
+
+// Request previews can contain numeric entry codes. Only show those in the original record.
+const requestPreview = (text:unknown) => String(text ?? '').replace(/\b\d(?:[ -]?\d){3,}\b/g,'••••').replace(/\s+/g,' ').trim();
 
 function routeView(current: typeof config, line:string, date:Date|string) {
   const preview = typeof date === 'string' ? previewLocal(current.inboundSchedule,line,date,current.timezone) :
@@ -183,8 +186,10 @@ export function adminApi(calls: CallManager, ari: Ari) {
           const device = devices.find(d=>d.id === endpoint);
           return {id,name,incoming,outgoing,state:device?.state,channels:device?.channels};
         });
+        const pending = pendingEquipment(config.dataDir);
         return {
-          revisionMismatch:ari.revisionMismatch, draftRoutes:!!draft?.system, pendingPhones:pendingExtensions(config.dataDir), devices:phones, deviceNames, phoneNames, gateways, aliases: names, dateFormat:config.dateFormat, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
+          pendingPbx:pending.pending || pendingPhoneSettings(), pendingPhones:pending.extensions,
+          revisionMismatch:ari.revisionMismatch, draftRoutes:!!draft?.system, devices:phones, deviceNames, phoneNames, gateways, aliases: names, dateFormat:config.dateFormat, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
           maintenance: maintenanceLocked(), update: lastUpdateCheck(),
           active: calls.activeCount(), counts, hourly, callbacks: open?.n, timezone: config.timezone,
           recent: history(undefined, 7).rows,
@@ -224,14 +229,21 @@ export function adminApi(calls: CallManager, ari: Ari) {
           const c = contacts.get(String(t.contact_id));
           const numbers: string[] = JSON.parse(String(t.numbers ?? 'null')) ?? [String(t.number)];
           const active = t.contact_id ? numbers.filter(number => c?.numbers.some(n => n.number === number)) : numbers;
-          return { ...t, ...(!t.contact_id ? identify(String(t.number)) : { contactId:c?.id, name:c?.name }),
+          const {objective, ...task} = t;
+          const preview = requestPreview(objective);
+          return { ...task, ...(!t.contact_id ? identify(String(t.number)) : { contactId:c?.id, name:c?.name }),
+            ...(!['pending','open'].includes(String(t.status)) && preview ?
+              {objective:preview.length > 140 ? preview.slice(0,140)+'…' : preview} : {}),
             numbers: active, number: active[0] ?? '' };
         });
       }
       case 'task': {
         const task = database().prepare(`SELECT purpose, pack FROM callback_tasks
           WHERE id = ? AND (status = 'pending' OR (status = 'open' AND expires_at > ?))`).get(data.id, Date.now());
-        const links = database().prepare("SELECT id FROM calls WHERE json_extract(record,'$.callbackTaskId') = ? ORDER BY created_at").all(data.id);
+        const links = database().prepare(`SELECT r.id,r.created_at,r.direction,r.status,c.summary
+          FROM call_records r LEFT JOIN call_content c ON c.call_id=r.id
+          WHERE r.expected_call_id=? ORDER BY r.created_at DESC`).all(data.id)
+          .map(row=>({...row,summary:requestPreview(row.summary)}));
         return { purpose: task?.purpose, pack: task && JSON.parse(String(task.pack)), links };
       }
       case 'closeTask': return edit(() => calls.closeCallback(data.id, data.status));

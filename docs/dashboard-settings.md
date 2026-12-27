@@ -15,7 +15,7 @@ Choose **Phone server/PBX** and enter the Asterisk address and account. Save pho
 ## Preferences
 
 The dashboard stores bridge preferences in `data/voice.sqlite`. This includes names, voice,
-language selection, greetings, disclosure text, voicemail, the transfer phone, system time limits,
+language selection, greetings, disclosure text, voicemail greetings and timing, the transfer phone, system time limits,
 shared schedules and their rules. A preference saved here takes precedence over an older `.env`
 entry, including after a restart. See [configuration](configuration.md) for the full list.
 
@@ -87,6 +87,9 @@ travel with it. Discarding that draft also discards those related changes.
 ## Apply from the dashboard
 
 Asterisk needs a working control account with module reload permission, an audio connection and a private folder shared with the bridge. For a managed installation, point Asterisk’s pjsip.conf and extensions.conf includes at the corresponding files in that folder. The default is `DATA_DIR/asterisk`. The bridge host can override it with `PBX_CONFIG_DIR`. Use a dedicated folder writable by the bridge and readable by Asterisk under the same account. The Compose service mounts the templates read-only.
+
+The **Voicemail extension** changes the PBX dial plan. The bell next to **Settings** opens
+the saved changes, including an extension added or removed under **Voicemail**.
 
 Open **Settings → Phone server/PBX**. Save your edits, review the changes below the form and choose **Apply configuration**. The bridge checks for calls, reloads the managed endpoints and dialplan, verifies the revision and reconnects. If the reload fails it restores the prior files and keeps the draft. Correct the connection or account settings and choose **Retry**. The app never runs shell commands supplied by a browser.
 

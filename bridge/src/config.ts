@@ -1,4 +1,4 @@
-import { loadPhoneSettings } from './system-store.ts';
+import { loadPhoneSettings, voicemailExtension } from './system-store.ts';
 import { isVoiceProvider } from './voice-catalog.ts';
 import { readSchedule } from './schedules.ts';
 import { installedSystem, managedGateways, type PhoneSystem } from './phone-system.ts';
@@ -123,6 +123,7 @@ export const parseConfig = (env: NodeJS.ProcessEnv, system:PhoneSystem | undefin
   // Inbound calls ring this long (ARI ringing indication) before the bridge answers. 0 = answer immediately.
   inboundAnswerDelayMs: Math.max(0, int(env.INBOUND_ANSWER_DELAY_MS, 5000)),
   voicemailEnabled: bool(env.VOICEMAIL_ENABLED,true),
+  voicemailExtension: voicemailExtension(env.VOICEMAIL_EXTENSION,system),
   voicemailMode: bool(env.VOICEMAIL_ENABLED,true) ? str(env.VOICEMAIL_MODE, 'off').trim().toLowerCase() : 'off',
   voicemailGreeting: str(env.VOICEMAIL_GREETING, 'Please leave your name, number and a message.').trim(),
   voicemailRingSeconds: int(env.VOICEMAIL_RING_SECONDS, 20),
@@ -215,7 +216,7 @@ export function validateConfig(values = env, current = config, draft = false): v
     throw new Error('Choose a phone extension for HANDOFF_TARGET.');
   }
   const phones = [config.handoffTarget,config.screenedRingExtension].filter(Boolean);
-  if (!draft && phones.some(n=>n === service || n === '600' || (config.system && !config.system.extensions.some(e=>e.number === n)))) {
+  if (!draft && phones.some(n=>n === service || n === config.voicemailExtension || n === '600' || (config.system && !config.system.extensions.some(e=>e.number === n)))) {
     throw new Error('Select a configured phone for screening and transfers.');
   }
   if (config.liveListen && !config.handoffTarget) throw new Error('Choose a transfer phone before listening in.');

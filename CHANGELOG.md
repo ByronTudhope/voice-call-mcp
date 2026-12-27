@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Show the objective and last matching call time in past expected calls, with call summaries in the request details.
+- Add a bell beside Settings that opens unapplied PBX changes.
+- Add an optional internal voicemail extension that goes straight to the greeting and recording tone.
+
 - Refresh managed phone and gateway registrations within a minute of relay restarts. Show reachability and active calls consistently in Overview and phone settings.
 - Restart the Mac phone relay in place during checkout upgrades and wait for the SIP listener. The dashboard reports the managed phone network as offline if the relay is unavailable.
 

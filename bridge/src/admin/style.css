@@ -72,6 +72,12 @@ nav,#sections { display:grid; gap:4px }
 .nav,#logout { width:100%; border:none; border-radius:9px; color:#565765; gap:12px; text-align:left; background:none; padding:12px; justify-content:flex-start; font-size:14px; font-weight:500 }
 .nav:hover,#logout:hover { background:var(--soft); color:var(--ink) }
 .nav.current { color:#5638c1; font-weight:600; background:var(--tint) }
+.settings-nav { position:relative }
+.settings-nav .nav { padding-right:46px }
+.pbx-alert { position:relative; margin-left:auto; width:34px; height:34px; padding:0; border:1px solid #f7d490; border-radius:10px; color:#894505; background:#fff1cf }
+.pbx-alert:hover { background:#ffe4a4 }
+.pbx-alert::after { content:""; position:absolute; top:3px; right:4px; width:7px; height:7px; border-radius:50%; background:#d93e23; box-shadow:0 0 0 1.5px #fff1cf }
+.settings-nav .pbx-alert { position:absolute; right:6px; top:50%; transform:translateY(-50%) }
 .caption { padding:24px 12px 6px; color:#767786; font-size:11px; font-weight:620; letter-spacing:.09em; text-transform:uppercase }
 .account { margin-top:auto; padding-top:30px }
 #connection { padding:16px 12px; border-top:1px solid var(--line); font-weight:550; font-size:13px }
@@ -91,6 +97,8 @@ header { display:none }
 .foot .glyph { width:16px }
 .foot,.bar,.line + .line,.line + details,.foot + .line { border-top:1px solid var(--line) }
 .line { padding:16px var(--pad); overflow-wrap:anywhere }
+.request-row > .row:last-child { flex:none }
+.request-objective { margin:5px 0; font-size:14px; line-height:1.45; overflow-wrap:anywhere }
 .line small,td small { margin-top:2px }
 .line.token-row { display:grid; grid-template-columns:minmax(0,1fr) max-content; gap:5px 14px; padding-inline:0 }
 .token-row > button, .agent-limits > button { white-space:nowrap; flex:none }

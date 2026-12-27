@@ -37,6 +37,7 @@ exten => 1002,1,NoOp(Inbound call for the AI voice agent)
  same => n,Stasis(grok-bridge,inbound,\${CALLERID(num)})
  same => n,Hangup()
 
+${VOICEMAIL_ROUTE}
 ; @end
 ; Anything else is rejected here. Real-world dialling happens through the bridge (ARI originate,
 ; make_call confirm=true) or from an owner device in [from-owner] below.

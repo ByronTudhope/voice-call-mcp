@@ -25,6 +25,18 @@ export function incompleteAccounts(profile:PhoneSystem) {
   ].map(row=>row.id);
 }
 
+// The voicemail destination shares the internal dial plan, but has no SIP account.
+export function voicemailExtension(value = '', system?:PhoneSystem) {
+  if (!value) return '';
+  if (!/^[1-9]\d{2,5}$/.test(value) || value==='600') {
+    throw new Error('Use a 3–6 digit voicemail extension other than 600.');
+  }
+  const taken = system ? system.serviceNumber === value || system.extensions.some(e=>e.number===value) :
+    ['1001','1002','1003','1005','1006'].includes(value);
+  if (taken) throw new Error('That extension is in use. Choose another number for voicemail.');
+  return value;
+}
+
 // Old installations can reference a phone or line they never registered.
 // Surface the affected controls and keep unrelated draft edits possible.
 export function missingRule(profile:PhoneSystem, rule:{line:string;target?:string}) {
@@ -82,11 +94,17 @@ export function readSystem(dir:string, revision = '', includeDraft = false): Sys
 
 // Show new phones before installation without loading draft credentials or
 // including the phones in the active dialplan.
-export function pendingExtensions(dir:string) {
+export function pendingEquipment(dir:string) {
   const db = open(dir);
   try {
-    if (!db || systemFormat(db)!=='normalized') return [];
-    return db.prepare(`SELECT e.id,e.name,e.number,p.name AS provider
+    if (!db) return {pending:false,extensions:[]};
+    db.exec('BEGIN');
+    const format = systemFormat(db);
+    if (format==='legacy') return {pending:!!db.prepare("SELECT 1 FROM profiles WHERE slot='draft'").get(),extensions:[]};
+    if (format!=='normalized' || !db.prepare("SELECT 1 FROM config_versions WHERE state='draft'").get()) {
+      return {pending:false,extensions:[]};
+    }
+    const extensions = db.prepare(`SELECT e.id,e.name,e.number,p.name AS provider
       FROM config_versions v JOIN extensions e ON e.version_id=v.id
       LEFT JOIN sip_providers p ON p.version_id=v.id AND p.id=e.provider_id
       WHERE v.state='draft' AND NOT EXISTS (
@@ -95,6 +113,7 @@ export function pendingExtensions(dir:string) {
       ) ORDER BY e.position`).all().map(row=>({
         extensionId:String(row.id), name:String(row.name), number:String(row.number), provider:String(row.provider ?? ''),
       }));
+    return {pending:true,extensions};
   } finally { db?.close(); }
 }
 
@@ -180,7 +199,7 @@ export function installSystem<T>(dir:string, current:string, apply:(next?:System
 // Only settings managed by the authenticated phone installation can override bootstrap values.
 export const phoneSettings = new Set([
   'HOST_LAN_IP','ARI_URL','ARI_USER','ARI_PASSWORD','MEDIA_WS_PASSWORD','MEDIA_PORT','MEDIA_LISTEN_HOST',
-  'HOME_COUNTRY_CODE','SCREENED_RING_EXTENSION','INBOUND_SCREENING','LIVE_LISTEN_ENABLED',
+  'HOME_COUNTRY_CODE','SCREENED_RING_EXTENSION','INBOUND_SCREENING','VOICEMAIL_EXTENSION','LIVE_LISTEN_ENABLED',
   'HANDOFF_ALLOWED_MODES','HANDOFF_DEFAULT_MODE','HANDOFF_INBOUND_MODE','ENABLE_REAL_WORLD_DIALLING',
   'DENIED_PREFIXES','PSTN_NATIONAL_PREFIX','PSTN_INTERNATIONAL_PREFIX','PHONE_SYSTEM_REVISION',
   'PBX_INSTALLATION_MODE','PBX_RENDER_REVISION',

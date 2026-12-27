@@ -175,6 +175,7 @@ Screening runs first. Voicemail takes messages only on incoming calls that would
 | Variable | Default | Notes |
 |---|---|---|
 | `VOICEMAIL_ENABLED` | `true` | Allows incoming voicemail routes. When disabled, explicit voicemail routes return busy and shared voicemail mode follows regular assistant answering. |
+| `VOICEMAIL_EXTENSION` | Empty | Optional internal number of 3–6 digits starting with 1–9. Choose an unused number other than `600`. Phones with assistant access can dial it to leave a message immediately, regardless of the incoming schedule or ring delay. Returns busy when voicemail is disabled. |
 | `VOICEMAIL_MODE` | `off` | `off` keeps the usual conversation. `always` rings then plays your greeting. `unavailable` tries your phone first |
 | `VOICEMAIL_RING_SECONDS` | `20` | Replaces `INBOUND_ANSWER_DELAY_MS`. Set to `0` for immediate pickup in `always` mode |
 | `VOICEMAIL_GREETING` | Please leave your name, number and a message. | Spoken verbatim after the optional inbound disclosure. Up to 1,000 characters |

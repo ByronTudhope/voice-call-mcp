@@ -1,6 +1,7 @@
 import { isIPv4 } from 'node:net';
 import { readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { voicemailExtension } from './system-store.ts';
 import type { PhoneSystem } from './phone-system.ts';
 
 const safe = (value:unknown, pattern:RegExp = /^[a-zA-Z0-9_.+-]{1,80}$/) => {
@@ -87,12 +88,15 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
     const transport = part('tls',{HOST_LAN_IP:renderRevision ? '0.0.0.0' : host});
     pjsip.push(renderRevision ? transport + `external_signaling_address=${host}\nexternal_media_address=${host}\n` : transport);
   }
+  const service = extension(system.serviceNumber);
+  const mailbox = voicemailExtension(env.VOICEMAIL_EXTENSION,system);
+  const restricted = [service,mailbox].filter(Boolean).map(n=>`exten => ${n},1,Busy(5)`).join('\n');
   for (const phone of system.extensions) {
     const number = extension(phone.number);
     const base = (phone.dialExternal ?? phone.owner) === true ? 'from-owner' : 'from-internal';
     // Legacy phones could reach the service extension. New phones opt in.
     const context = phone.dialAssistant === false ? 'from-phone-' + label(phone.id) : base;
-    if (context !== base) routes.push(`[${context}]\nexten => ${extension(system.serviceNumber)},1,Busy(5)\ninclude => ${base}\n`);
+    if (context !== base) routes.push(`[${context}]\n${restricted}\ninclude => ${base}\n`);
     const endpoint = phone.providerId ? label(phone.id) : number;
     const common = { ENDPOINT:endpoint, CONTEXT:endpointContext(context), PASSWORD:credential(phone.password) };
     if (!phone.providerId) {
@@ -115,7 +119,8 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
     phones.push(part('extension',{NUMBER:number,ENDPOINT:endpoint,LIMIT:phone.providerId?'2':'128',TIMEOUT:phone.providerId?'45':'30'}));
   }
   if (!renderRevision || system.extensions.some(phone=>phone.dialAssistant !== false)) {
-    phones.push(`exten => ${extension(system.serviceNumber)},1,Stasis(grok-bridge,inbound,\${CALLERID(num)})\n same => n,Hangup()\n`);
+    phones.push(`exten => ${service},1,Stasis(grok-bridge,inbound,\${CALLERID(num)})\n same => n,Hangup()\n`);
+    if (mailbox) phones.push(`exten => ${mailbox},1,Stasis(grok-bridge,voicemail)\n same => n,Hangup()\n`);
   }
   for (const gateway of system.gateways) {
     if (gateway.incoming !== true && gateway.outgoing !== true) continue;

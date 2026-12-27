@@ -134,10 +134,16 @@ func TestManagedInstallation(t *testing.T) {
 		for _, number := range []string{"3101", "3102"} {
 			rev := post("settings", nil)["system"].(map[string]any)["revision"]
 			post("saveEquipment", map[string]any{"collection": "extensions", "revision": rev,
-				"values": map[string]any{"name": "Test phone " + number, "number": number, "providerId": "", "username": "", "password": sipPassword, "owner": false, "dialExternal": false, "dialAssistant": false, "callable": true, "localOnly": false}})
+				"values": map[string]any{"name": "Test phone " + number, "number": number, "providerId": "", "username": "", "password": sipPassword, "owner": false, "dialExternal": false, "dialAssistant": number == "3101", "callable": true, "localOnly": false}})
 		}
+		post("saveSettings", map[string]any{"changes": map[string]string{"VOICEMAIL_EXTENSION": "3199"}})
 		post("applyPhones", map[string]any{"version": post("settings", nil)["deploymentVersion"]})
 		must(m.load())
+		dialplan, e := engine.run(ctx, "exec", m.state.PBXID, "asterisk", "-rx", "dialplan show 3199@from-internal")
+		must(e)
+		if !strings.Contains(dialplan, "Stasis(grok-bridge,voicemail)") {
+			t.Fatal("Asterisk did not load the direct voicemail extension")
+		}
 		testCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		phones := exec.CommandContext(testCtx, "node", "../bridge/test/managed-phones.ts")

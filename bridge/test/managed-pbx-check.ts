@@ -19,7 +19,7 @@ for (const id of ['a'.repeat(24), '1600000000000']) {
   assert(validSetupClaim(id+'.'+mac));
   assert(!validSetupClaim('c'.repeat(24)+'.'+mac));
 }
-const { readSystem, pendingExtensions, loadPhoneSettings, readManagedPbxTransition, writeManagedPbxTransition,
+const { readSystem, pendingEquipment, loadPhoneSettings, readManagedPbxTransition, writeManagedPbxTransition,
   markManagedPbxRemoval } = await import('../src/system-store.ts');
 const { managedPbxFiles } = await import('../src/render-phones.ts');
 const { currentPbxGeneration, renderPbxGeneration, selectPbxGeneration } = await import('../src/pbx-generation.ts');
@@ -132,10 +132,19 @@ try {
   saveDocument('deployment',JSON.stringify({changes:{MCP_LISTEN_HOST:'127.0.0.1',DASHBOARD_PORT:'48123'},expected:{}}));
   assert(!settingsView().fields.find(f=>f.key==='MCP_LISTEN_HOST')?.deployment);
   assert.throws(()=>saveSettings({MCP_LISTEN_HOST:'127.0.0.1'}),/installation manager/);
+  assert.equal(config.voicemailExtension,'');
+  assert.throws(()=>saveSettings({VOICEMAIL_EXTENSION:'600'}),/voicemail extension/);
+  assert.throws(()=>saveSettings({VOICEMAIL_EXTENSION:config.system!.serviceNumber}),/in use/);
+  const number = settingsView().system.nextExtensionNumber;
+  const mailbox = saveSettings({VOICEMAIL_EXTENSION:number});
+  assert(mailbox.apply && mailbox.system.nextExtensionNumber !== number);
+  assert.throws(()=>saveEquipment({action:'saveEquipment',collection:'serviceNumber',revision:phoneRevision(),
+    values:{number}}),/in use/);
   const edit = saveEquipment({action:'saveEquipment',collection:'extensions',revision:phoneRevision(),
     values:{id:'ignored',name:'Office',number:'3100',providerId:'',username:'',password:'synthetic-device',owner:false,
       callable:true,localOnly:false,dialAssistant:true}});
-  assert.deepEqual(pendingExtensions(dir),[{extensionId:edit.system.extensions[0].id,name:'Office',number:'3100',provider:''}]);
+  assert.deepEqual(pendingEquipment(dir),{pending:true,extensions:[{extensionId:edit.system.extensions[0].id,name:'Office',number:'3100',provider:''}]});
+  assert.throws(()=>saveSettings({VOICEMAIL_EXTENSION:'3100'}),/in use/);
   directCall = true;
   await assert.rejects(applyManagedPbx(calls,ari,edit.deploymentVersion,svc),/call is in progress/);
   directCall = false;
@@ -148,7 +157,9 @@ try {
   assert.equal(readManagedPbxTransition(dir),undefined);
   const applied = await applyManagedPbx(calls,ari,edit.deploymentVersion,svc);
   assert.equal(applied.apply,false);
-  assert.deepEqual(pendingExtensions(dir),[]);
+  assert.equal(config.voicemailExtension,number);
+  assert(read('extensions.conf').includes(`exten => ${number},1,Stasis(grok-bridge,voicemail)`));
+  assert.deepEqual(pendingEquipment(dir),{pending:false,extensions:[]});
   assert(applied.fields.some(f=>f.key==='DASHBOARD_PORT' && f.hostOnly && 'value' in f && f.value==='48123'));
   assert.equal(process.env.MCP_LISTEN_HOST,'0.0.0.0');
   assert.match(read('pjsip.conf'),/^\[3100\]\(ep-common\)/m);
@@ -160,9 +171,11 @@ try {
   assert.deepEqual([config.ariUser,config.ariPassword,config.mediaPassword],credentials);
   const installed = phoneRevision();
 
-  const moved = saveSettings({HOST_LAN_IP:'192.168.40.47'});
+  const moved = saveSettings({HOST_LAN_IP:'192.168.40.47',VOICEMAIL_EXTENSION:''});
   await applyManagedPbx(calls,ari,moved.deploymentVersion,svc);
   assert.equal(address,'192.168.40.47');
+  assert.equal(config.voicemailExtension,'');
+  assert(!read('extensions.conf').includes('Stasis(grok-bridge,voicemail)'));
   assert.equal(phoneRevision(),installed);
   assert.match(read('pjsip.conf'),/^external_signaling_address=192\.168\.40\.47$/m);
   assert(operations.includes('restart-pbx'));

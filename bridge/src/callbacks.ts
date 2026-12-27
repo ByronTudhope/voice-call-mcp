@@ -133,7 +133,9 @@ export function recoverCallbacks(): void {
 export function listCallbacks(dashboard = false) {
   return database().prepare(`SELECT id, number, opened_at, expires_at, claimed_by,
     ${dashboard ? `contact_id, (SELECT json_group_array(number ORDER BY position) FROM expected_numbers
-      WHERE expected_call_id = t.id) AS numbers, revision, manual,` : ''}
+      WHERE expected_call_id = t.id) AS numbers, revision, manual,
+      substr(json_extract(pack,'$.objective'),1,141) AS objective,
+      (SELECT max(created_at) FROM call_records WHERE expected_call_id=t.id AND direction='inbound') AS last_inbound,` : ''}
     CASE WHEN status = 'open' AND expires_at <= ? THEN 'expired' ELSE status END AS status
     FROM expected_calls t ORDER BY t.rowid DESC`).all(Date.now());
 }

@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 ENV_FILE="${ENV_FILE:-.env}"
 [ -f "$ENV_FILE" ] || { echo "No .env - run ./scripts/init-env.sh first" >&2; exit 1; }
 case "$ENV_FILE" in /*) ;; *) ENV_FILE="./$ENV_FILE";; esac
-unset PHONE_SYSTEM_REVISION
+unset PHONE_SYSTEM_REVISION VOICEMAIL_EXTENSION
 # Only import keys used by Asterisk. Never evaluate .env as shell code.
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%$'\r'}"
@@ -20,7 +20,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     ANDROID_GW_ENABLED|ANDROID_GW_ENDPOINT|ANDROID_GW_USERNAME|ANDROID_GW_PASSWORD|\
     HT813_GW_ENABLED|HT813_GW_USERNAME|HT813_GW_PASSWORD|SIPERB_ENABLED|SIPERB_HOST|\
     SIPERB_SBC_IP|SIPERB_USERNAME|SIPERB_PASSWORD|ENABLE_REAL_WORLD_DIALLING|\
-    GW_DIAL_FORMAT|SCREENED_RING_EXTENSION|HOME_COUNTRY_CODE|DENIED_PREFIXES|\
+    GW_DIAL_FORMAT|SCREENED_RING_EXTENSION|VOICEMAIL_EXTENSION|HOME_COUNTRY_CODE|DENIED_PREFIXES|\
     PSTN_NATIONAL_PREFIX|PSTN_INTERNATIONAL_PREFIX) ;;
     *) continue ;;
   esac
@@ -64,6 +64,13 @@ export DENIED_PREFIXES_RE
 required=(HOST_LAN_IP ARI_PASSWORD MEDIA_WS_PASSWORD)
 if [ -z "${PHONE_SYSTEM_REVISION:-}" ]; then
   required+=(SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD)
+  export VOICEMAIL_ROUTE=''
+  if [ -n "${VOICEMAIL_EXTENSION:-}" ]; then
+    [[ "$VOICEMAIL_EXTENSION" =~ ^[1-9][0-9]{2,5}$ && ! "$VOICEMAIL_EXTENSION" =~ ^(600|100[12356])$ ]] ||
+      { echo 'Choose an unused 3–6 digit voicemail extension' >&2; exit 1; }
+    VOICEMAIL_ROUTE="exten => $VOICEMAIL_EXTENSION,1,Stasis(grok-bridge,voicemail)
+ same => n,Hangup()"
+  fi
 fi
 for key in "${required[@]}"; do
   [ -n "${!key:-}" ] || { echo "render: $key is empty in $ENV_FILE - run ./scripts/init-env.sh or set it" >&2; exit 1; }

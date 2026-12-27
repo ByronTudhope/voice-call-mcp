@@ -141,6 +141,9 @@ function field(f,settings) {
     if (['HANDOFF_TARGET','SCREENED_RING_EXTENSION'].includes(key) && !settings.system.extensions.length) {
       control = html`${control}${link('Set up an extension','section','extensions')}`;
     }
+  } else if (key === 'VOICEMAIL_EXTENSION') {
+    control = html`<input name="${key}" type="tel" inputmode="numeric" autocomplete="off" pattern="[1-9][0-9]{2,5}"
+      title="3–6 digits, starting with 1–9" value="${value}" placeholder="Not assigned">`;
   } else if (['VOICEMAIL_GREETING','DISCLOSURE_TEXT','INBOUND_DISCLOSURE_TEXT'].includes(key)) {
     control = html`<textarea name="${key}" rows="3" maxlength="1000">${value}</textarea>`;
   } else if (secret) {

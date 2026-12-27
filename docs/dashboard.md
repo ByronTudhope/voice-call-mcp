@@ -59,6 +59,8 @@ then accepts only that origin and sets a secure cookie. Forward WebSocket upgrad
   Open the request to edit it or close it as handled or cancelled. Closing also ends any active
   assistant call using the request. [Automated callbacks](mcp.md#return-call-tasks) still require
   the original number and a phrase.
+  **Past requests** shows the objective and the most recent matching call time. Select **View**
+  to see available summaries for related calls.
 - **Contacts** manages caller access per number. Contact only keeps screening in place.
   Trusted bypasses screening. Reserve Owner for your own personal numbers.
   Caller ID can be spoofed. Verify sensitive requests separately. Review proposed notes before saving.
@@ -70,6 +72,11 @@ prompt files into SQLite. Changes to those source files subsequently have no eff
 the imported records. Manage access in **Contacts** and prompts under **Settings → Assistant settings**.
 Review old entries before upgrading. Keep your installation files private.
 
+- The bell next to **Settings** opens pending PBX changes for review. Choose **Apply configuration**
+  to install them. On small screens the bell also appears in the header.
+- **Settings → Voicemail** lets you choose an optional **Voicemail extension**. Enter an unused
+  number, save it and apply the PBX changes. Dial it from a phone with assistant access to hear
+  the greeting and leave a message after the tone. Clear the number and apply to remove the shortcut.
 - **Settings → Schedules** stores named hours. Add weekdays, specific dates or several periods for a split shift.
   **Use in routing** links a schedule to a gateway. Edits affect every linked rule.
 - **Call routing → Incoming** lets you choose a gateway, set regular answering and add rules for

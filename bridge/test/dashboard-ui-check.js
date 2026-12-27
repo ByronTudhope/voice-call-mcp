@@ -41,6 +41,7 @@ assert.match(pages.profiles,/Test &amp; &quot;Voice&quot;/);
 assert.match(pages.phones,/Phone server\/PBX/);
 assert.match(pages.phones,/value="asterisk"[^>]*>Asterisk/);
 assert.match(pages.voicemail,/Enable voicemail/);
+assert.match(pages.voicemail,/Voicemail extension.*name="VOICEMAIL_EXTENSION".*placeholder="Not assigned"/s);
 assert.match(pages.transfer,/Only you hear the tone/);
 assert.match(pages.safeguards,/No limit/);
 assert.match(pages.identity,/<select name="OWNER_TIMEZONE">/);
@@ -165,6 +166,9 @@ const table = String(callTable([{ id:'synthetic', status:'completed', direction:
 assert.match(table,/&lt;em&gt;Example&lt;\/em&gt;/);
 assert.match(table,/Outgoing/);
 assert.match(table,/Add contact/);
+const past = String(tasks([{id:'past',status:'completed',name:'Sample',objective:'Delivery & <pickup>',last_inbound:Date.now()}]));
+assert.match(past,/Delivery &amp; &lt;pickup&gt;.*Called /s);
+assert.doesNotMatch(past,/Deadline/);
 assert.match(String(tasks([{id:'1', number:'1005', status:'open', expires_at:Date.now()+60000}])),/Until /);
 closeStore();
 console.log('PASS dashboard controls, field coverage, escaped caller names, routing labels and defaults');

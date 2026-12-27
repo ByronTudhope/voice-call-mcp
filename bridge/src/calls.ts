@@ -754,10 +754,10 @@ export class CallManager extends EventEmitter {
           const rt = this.calls.get(args[1]);
           if (!rt || rt.ended || rt.callerChannelId !== ch.id) { await this.ari.hangup(ch.id).catch(() => undefined); return; }
           await this.onAnswered(rt);
-        } else if (args[0] === 'inbound' || args[0] === 'screened-cancel' || args[0] === 'screened-missed') {
+        } else if (args[0] === 'inbound' || args[0] === 'voicemail' || args[0] === 'screened-cancel' || args[0] === 'screened-missed') {
           this.inboundInFlight++;
           try {
-            if (args[0] === 'inbound') await this.onInbound(ch, args);
+            if (args[0] === 'inbound' || args[0] === 'voicemail') await this.onInbound(ch, args);
             else await this.screening.onScreenedMissed(ch, args[0] === 'screened-cancel' ? args[1] : ch.id);
           } finally {
             this.inboundInFlight--;
@@ -865,6 +865,12 @@ export class CallManager extends EventEmitter {
     }
     // The PBX context is independent of caller-supplied Stasis argument delimiters.
     const context = ch.dialplan?.context as string | undefined;
+    const directVoicemail = args[0] === 'voicemail';
+    if (directVoicemail && (!config.voicemailExtension || ch.dialplan?.exten !== config.voicemailExtension ||
+        (context !== 'from-internal' && context !== 'from-owner'))) {
+      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
+      return;
+    }
     const scheduledReturn = context === 'scheduled-ring';
     const pending = scheduledReturn ? this.takePhoneRing(ch.id) : undefined;
     const afterRing = context === 'voicemail-ring' || scheduledReturn;
@@ -891,12 +897,14 @@ export class CallManager extends EventEmitter {
     const raw = String(ch.caller?.number || args[1] || 'unknown');
     const from = trunk && !/^\+?[0-9 ().-]{1,32}$/.test(raw) ? 'unknown' : raw;
     const { match, ...callerInfo } = lookupCaller(from, trunk);
-    const expectedCallback = !!callerInfo.number && this.hasActiveCallback(callerInfo.number);
+    const expectedCallback = !directVoicemail && !!callerInfo.number && this.hasActiveCallback(callerInfo.number);
     let profileId:string|undefined;
     let ruleName:string|undefined;
     let ruleId:string|undefined;
     let route: 'agent' | 'voicemail' | undefined;
-    if (scheduledReturn) {
+    if (directVoicemail) {
+      route = 'voicemail';
+    } else if (scheduledReturn) {
       if (!trunk || (args[3] !== 'agent' && args[3] !== 'voicemail')) {
         await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
         return;
@@ -1012,7 +1020,8 @@ export class CallManager extends EventEmitter {
     rt.rec.ringingAt ??= nowIso();
     this.records.addTranscript(rt, 'event', `Inbound call from ${maskNumber(from)} (${callerInfo.known ? `known caller${callerInfo.isOwner ? ', owner' : ''}` : 'unknown number'})`);
     log('calls', `inbound call ${rt.rec.id} from ${maskNumber(from)} (${callerInfo.known ? `known${callerInfo.isOwner ? ', owner' : ''}` : 'unknown'})`);
-    const delayMs = scheduledReturn ? 0 : voicemail ? (afterRing ? 0 : config.voicemailRingSeconds * 1000) : config.inboundAnswerDelayMs;
+    const delayMs = scheduledReturn || directVoicemail ? 0 :
+      voicemail ? (afterRing ? 0 : config.voicemailRingSeconds * 1000) : config.inboundAnswerDelayMs;
     if (delayMs > 0) {
       if (rt.ended) return;
       await this.ari.ring(ch.id).catch((e) => log('calls', `${rt.rec.id} ring indication failed: ${e.message}`));

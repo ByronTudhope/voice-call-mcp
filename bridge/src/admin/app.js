@@ -40,9 +40,16 @@ const initialQuery = () => ({ offset:0, recent:false, search:'', direction:'', g
 let query = initialQuery();
 
 for (const box of document.querySelectorAll('[data-brand]')) box.append($('#brand').content.cloneNode(true));
+const pbxAlert = html`<button type="button" class="pbx-alert" data-do="reviewPhones" hidden
+  title="Review pending PBX changes" aria-label="Review pending PBX changes">${icon('bell')}</button>`;
+function showPbxAlert(pending) {
+  document.querySelectorAll('.pbx-alert').forEach(button => button.hidden = !pending);
+}
 $('nav').innerHTML = html`${Object.entries(pages).map(([key,label]) => html`
   ${key === 'routing' ? html`<small class="caption">Manage</small>` : ''}
-  ${button(label,'page',key,'nav',key)}`)}`;
+  ${key==='settings' ? html`<div class="settings-nav">${button(label,'page',key,'nav',key)}${pbxAlert}</div>` :
+    button(label,'page',key,'nav',key)}`)}`;
+$('header').append($('.pbx-alert').cloneNode(true));
 $('#menu').innerHTML = icon('menu');
 $('#logout').innerHTML = html`${icon('logout')} Sign out`;
 
@@ -52,6 +59,7 @@ function signOut() {
   clearTimeout(sessionTimer);
   clearTimeout(noticeTimer);
   signed = false;
+  showPbxAlert(false);
   revision++;
   details.close();
   details.replaceChildren();
@@ -106,6 +114,8 @@ async function api(action, data = {}) {
   signal.throwIfAborted();
   if (response.status === 401) signOut();
   if (!response.ok) throw new Error(friendlyError(body.error || 'Request failed.'));
+  if (action==='status') showPbxAlert(body.pendingPbx);
+  else if (body?.system && typeof body.apply==='boolean') showPbxAlert(body.apply);
   const remaining = response.headers.get('X-Session-Remaining');
   if (remaining && signed) {
     clearTimeout(sessionTimer);
@@ -376,7 +386,7 @@ async function navigate(next, force = false, filters = {}) {
   document.title = pages[page] + ' · Voice Calls';
   $('#page h1').textContent = pages[page];
   $('#subtitle').textContent = subtitles[page] || '';
-  document.querySelectorAll('nav button').forEach(b => {
+  document.querySelectorAll('nav .nav').forEach(b => {
     b.classList.toggle('current', b.dataset.id === page);
     if (b.dataset.id === page) b.setAttribute('aria-current','page');
     else b.removeAttribute('aria-current');
@@ -614,6 +624,7 @@ async function action(name,id,target) {
       return equipmentEditor(settings,'extensions:'+id+':setup');
     case 'reviewPhones':
       if (!discard()) return;
+      fieldSearch = '';
       section = 'phones';
       await navigate('settings',true);
       if ($('.pending-review')) $('.pending-review').open = true;

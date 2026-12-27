@@ -113,6 +113,25 @@ config.unknownCallerAction = 'voicemail';
 config.inboundSchedule = parse({ ...daily, route:'ring-first', fallback:'agent' });
 assert.deepEqual(await inbound('from-android-gw'), ['scheduled-ring:1005*30*cellular*agent']);
 assert.deepEqual(await inbound('scheduled-ring','agent'), ['hangup']);
+// An internal voicemail call skips normal routing, ringing and expected-call matching.
+config.voicemailExtension = '3199';
+config.voicemailMode = 'unavailable';
+config.voicemailRingSeconds = 20;
+expected = true;
+async function dialMailbox(context:string, exten='3199') {
+  ari.emit('event', {type:'StasisStart',channel:{...channel,dialplan:{context,exten}},args:['voicemail']});
+  await setImmediate();
+  return actions.splice(0);
+}
+assert.deepEqual(await dialMailbox('from-internal'),['hangup']); // disabled
+config.voicemailEnabled = true;
+assert.deepEqual(await dialMailbox('from-android-gw'),['hangup']);
+assert.deepEqual(await dialMailbox('from-internal','3198'),['hangup']);
+assert.equal((await dialMailbox('from-owner'))[0],'answer');
+const message = [...calls.calls.values()].at(-1)!;
+assert.equal(message.rec.voicemail,true);
+assert.equal(message.rec.destination,'3199');
+assert.equal(message.expectedCallback,false);
 const defaultLine = config.gateways.lines[0];
 assert.equal(screeningFor(config,{...defaultLine,screening:'agent'}).unknownAction,'agent');
 assert.equal(screeningFor(config,{...defaultLine,screening:'shared'}).unknownAction,'voicemail');

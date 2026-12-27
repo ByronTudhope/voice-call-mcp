@@ -152,10 +152,18 @@ export function expectationData(form) {
 export function tasks(list) {
   const active = list.filter(t => ['pending','open'].includes(t.status));
   const past = list.filter(t => !active.includes(t));
-  const item = t => html`<div class="line"><div class="row">${avatar(t.name)}
+  const item = t => {
+    const waiting = active.includes(t);
+    const number = t.numbers?.length>1 ? t.numbers.length+' numbers' : t.name && t.number;
+    const when = waiting ? (t.expires_at ? 'Until '+stamp(t.expires_at) : 'Waiting for the outgoing call to finish') :
+      t.last_inbound ? 'Called '+stamp(t.last_inbound) : t.status==='expired' ? 'Expired '+stamp(t.expires_at) :
+      t.opened_at ? 'Requested '+stamp(t.opened_at) : '';
+    return html`<div class="line request-row"><div class="row">${avatar(t.name)}
       <div>${link(t.name || t.number || 'Contact removed','task',t.id)}
-      <small>${t.numbers?.length > 1 ? t.numbers.length + ' numbers · ' : t.name ? t.number + ' · ' : ''}${t.expires_at ? (t.status === 'open' ? 'Until ' : 'Deadline ') + stamp(t.expires_at) : 'Waiting for the outgoing call to finish'}</small></div></div>
+        ${t.objective ? html`<div class="request-objective">${t.objective}</div>` : ''}
+        <small>${[when,number].filter(Boolean).join(' · ')}</small></div></div>
       <div class="row">${t.status !== 'open' ? pill(t.status) : t.claimed_by ? pill('in use') : ''}${button('View','task',t.id)}</div></div>`;
+  };
   return html`<div class="panel"><div class="panelhead"><h2>Waiting for a call</h2><strong>${active.length}</strong></div>
     ${active.length ? active.map(item) : empty('No expected calls. Add a number to let it through screening for a limited time.')}</div>
     ${past.length ? html`<details class="panel advanced"><summary>Past requests (${past.length})</summary>${past.map(item)}</details>` : ''}`;
@@ -164,11 +172,13 @@ export function tasks(list) {
 export function taskDetails(task, { pack, purpose, links }) {
   modal(task.name || 'Expected call', html`<div class="row">${pill(task.claimed_by && task.status === 'open' ? 'in use' : task.status)} ${task.numbers.join(' · ') || 'No current numbers'}</div>
     ${info('Deadline', task.expires_at ? stamp(task.expires_at,true) : 'After the outgoing call')}
-    ${info('Matching phrase', purpose)}${info('Objective', pack?.objective)}
+    ${info('Matching phrase', purpose)}${info('Objective', pack?.objective || task.objective)}
     ${info('Permitted actions', pack?.permitted_actions.join('\n'))}${info('Limits',pack?.constraints)}
     ${info('Context',pack?.context)}${info('Progress',pack?.progress)}
     ${task.contactId ? link('Edit contact','contact',task.contactId) : task.number ? link('Add contact','newContact',task.number) : ''}
-    ${links.length ? html`<h3>Related calls</h3>${links.map(({id},i) => html`<div>${link('Call ' + (i+1),'call',id)}</div>`)}` : ''}
+    ${links.length ? html`<h3>Related calls</h3>${links.map(call => html`<div>
+      ${link(human(call.direction)+' · '+stamp(call.created_at),'call',call.id)}
+      <small>${human(call.status)}</small>${call.summary ? html`<p>${call.summary}</p>` : ''}</div>`)}` : ''}
     ${pack ? html`<div class="buttons">${button('Close request','endTask',task.id)}
       ${task.status === 'open' && !task.claimed_by ? button('Edit expected call','editTask',task.id,'primary','edit') : ''}</div>` : ''}`);
 }

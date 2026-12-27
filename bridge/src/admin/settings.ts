@@ -41,6 +41,9 @@ const defaults: Record<string, string> = {
 
 const managedKeys = () => readDocument<string[]>('dashboard-keys') ?? [];
 const phoneChange = (key:string) => phoneSettings.has(key) || settingKeys.has(key) || key==='XAI_API_KEY';
+export function pendingPhoneSettings(changes = pendingDraft().changes) {
+  return Object.keys(changes).some(phoneChange);
+}
 function keepChanges(draft:Draft, keep:(key:string)=>boolean) {
   for (const key of Object.keys(draft.changes)) if (!keep(key)) {
     delete draft.changes[key];
@@ -95,7 +98,7 @@ export function settingsView() {
       deployment: key in changes, hostOnly: key in changes && !phoneChange(key), ...(key in changes ? { undo: undoVersion(key,draft,env), undoFields:undoFields(key,draft) } : {}) };
   });
   const system = publicEquipment({ ...env, ...changes }, env);
-  const apply = system.pending || Object.keys(changes).some(phoneChange);
+  const apply = system.pending || pendingPhoneSettings(changes);
   const restart = system.pending || rows.some(f => f.pending);
   const pbx = system.pending || rows.some(f => f.pending && f.pbx);
   const preferencesPending = rows.some(f => f.pending && (settingKeys.has(f.key) || f.key==='XAI_API_KEY') && !(f.key in changes));
@@ -174,7 +177,8 @@ function stageSettings(changes: Record<string, string>) {
       managed.add(key);
       delete draft.changes[key];
       delete draft.expected[key];
-    } else if (process.env[key] === value || (key === 'LIVE_LISTEN_ENABLED' && !listenChanged)) {
+    } else if (process.env[key] === value || (key === 'VOICEMAIL_EXTENSION' && !value && !process.env[key]) ||
+               (key === 'LIVE_LISTEN_ENABLED' && !listenChanged)) {
       delete draft.changes[key];
       delete draft.expected[key];
     } else {
