@@ -214,6 +214,7 @@ func (m *Manager) createApp() error {
 	args = append(args, "--network-alias", "bridge",
 		"--user", uid+":"+gid, "--mount", m.mount("data", "/data", false), "--mount", m.mount("config", "/managed", false),
 		"-p", "127.0.0.1:"+d+":"+d, "-p", "127.0.0.1:"+mcp+":"+mcp,
+		"-p", "127.0.0.1::8791/tcp", "-e", "ANDROID_GATEWAY_BIND=0.0.0.0",
 		"-e", "PBX_CONFIG_DIR=/managed", "-e", "DASHBOARD_DESKTOP=true", "-e", "DASHBOARD_PORT="+d,
 		"-e", "MCP_LISTEN_HOST=0.0.0.0", "-e", "MCP_LISTEN_PORT="+mcp, "-e", "DATA_DIR=/data",
 		"-e", "VOICE_MANAGER_TOKEN", "-e", "UPDATE_TRACK="+string(m.state.Policy.Channel), img.ID)

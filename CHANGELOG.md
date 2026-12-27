@@ -5,6 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Pair Voice Calls MCP Gateway with a one-time QR code or manual key. See phone health and control incoming and outgoing interception from the dashboard.
 - Add a Voicemails inbox with message previews, an unread count in the sidebar and read status shared across browsers.
 - Play the voicemail beep directly on the caller’s Asterisk channel after the greeting. Fall back to a separate audio cue if the PBX rejects playback.
 - Start listening for voicemail even if a playback notification is missing.

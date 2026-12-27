@@ -57,6 +57,17 @@ func (p *phoneNetwork) ensure(m *Manager) error {
 	go func(appID, pbxID string, engine Engine, done chan struct{}) {
 		defer close(done)
 		defer cancel()
+		// Device management has its own TLS listener. The admin dashboard and
+		// MCP remain on loopback. Older images have no gateway port mapping.
+		if addr.IsPrivate() {
+			mapping, err := engine.run(ctx, "port", appID, "8791/tcp")
+			if err == nil && strings.HasPrefix(mapping, "127.0.0.1:") {
+				if devices, err := net.Listen("tcp4", net.JoinHostPort(addr.String(), "8791")); err == nil {
+					defer devices.Close()
+					go forwardTCP(ctx, devices, mapping)
+				}
+			}
+		}
 		ports := []uint16{5060, 5070}
 		for _, port := range ports {
 			number := strconv.Itoa(int(port))

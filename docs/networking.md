@@ -56,6 +56,7 @@ router. Windows and native Linux device testing remain outstanding.
 | 8088 TCP | `127.0.0.1` | Asterisk ARI / HTTP | Never |
 | 9099 TCP | `127.0.0.1` | Bridge media websocket | Never |
 | 8790 TCP | `127.0.0.1` | Bridge MCP | Only through a private network (e.g. `tailscale serve`) |
+| 8791 TCP | Private phone LAN address | Android pairing, health and configuration over pinned HTTPS | LAN only |
 | 8091 TCP | `127.0.0.1` | mock-grok | Never |
 
 `modules.conf` disables channel drivers that would otherwise listen on all interfaces (IAX2, DUNDi, UNISTIM).
@@ -85,6 +86,7 @@ Don't publish the MCP endpoint on the open internet. The bearer token is the onl
 
 ## Firewall checklist
 
-- No router port forwards for 5060, 5070, 8088, 8790 or 9099.
+- No router port forwards for 5060, 5070, 8088, 8790, 8791 or 9099.
+- Allow TCP 8791 from trusted phones for the Android gateway. Keep the dashboard on loopback.
 - If you use a host firewall, allow 5060 and 5070 (UDP/TCP) and 10000-10099/UDP from the LAN.
 - If you run fail2ban, exempt your LAN and VPN ranges so your own devices are never banned.

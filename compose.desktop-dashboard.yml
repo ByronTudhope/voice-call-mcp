@@ -2,5 +2,7 @@ services:
   bridge:
     environment:
       DASHBOARD_DESKTOP: "true"
+      ANDROID_GATEWAY_BIND: "0.0.0.0"
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8789}:${DASHBOARD_PORT:-8789}"
+      - "${ANDROID_GATEWAY_HOST:-${HOST_LAN_IP:-127.0.0.1}}:${ANDROID_GATEWAY_PORT:-8791}:${ANDROID_GATEWAY_PORT:-8791}"

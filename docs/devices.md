@@ -128,6 +128,51 @@ To test screening without a real call: `./scripts/ast.sh "channel originate Loca
 
 ## Android gateway
 
+### Voice Calls MCP Gateway
+
+The dedicated Android app pairs directly with an installed Android gateway.
+Use a dedicated Android 12+ phone with one active SIM on the same trusted
+private network as the server. Stop other gateway apps using the same SIP account
+before enabling call access. Asterisk accepts one registration per gateway.
+
+1. Add an Android gateway in **Settings → Gateways**, choose the incoming and
+   outgoing permissions and apply the phone configuration. For an existing
+   gateway, keep its account and routing.
+2. Choose **Android app → Generate pairing code**. Scan the QR in **Voice Calls MCP
+   Gateway**, or enter the endpoint and pairing key manually on the phone.
+   The code expires in five minutes and works once. It authorises just this
+   gateway. Never send the QR or key to someone else.
+3. Check the server address on the phone, confirm pairing and allow the requested
+   phone and microphone permissions. Choose wireless debugging on the phone,
+   root or an existing Shizuku installation. For wireless setup, open Developer
+   options → Wireless debugging → Pair device with pairing code. Reply to the
+   gateway notification with the pairing port, a space and the six digits.
+   A reboot can require starting wireless debugging again. No computer is needed.
+4. Keep the app running with unrestricted battery use. **Android app online**
+   means the phone is checking in. Check **Call access**, **Cellular** and
+   **SIP** before relying on the line. Actual call audio depends on device firmware.
+
+The two interception switches sync in both directions. Turn both off to use
+the normal dialer while keeping the phone paired. The installed gateway's
+permissions still take precedence. When incoming interception is active and
+the call helper is running, the app declines incoming calls if the PBX is
+unavailable. Personal calls placed with the phone’s dialer stay local.
+
+**Reset gateway** removes the saved pairing on the phone. If the phone is offline,
+also choose **Revoke paired phone** in the dashboard. Revocation ends management
+access. Rotate the installed SIP password if you lose a device. Standalone manual
+SIP setup is available without dashboard sync.
+
+The phone pins a private HTTPS certificate for pairing and settings. Keep TCP
+8791 local. On a native Linux host, the listener defaults to `HOST_LAN_IP`.
+For a separate PBX set `ANDROID_GATEWAY_HOST` to the bridge's private IPv4
+address. `ANDROID_GATEWAY_BIND` and `ANDROID_GATEWAY_PORT` override the listener
+address and port. The desktop manager forwards port 8791 on the selected private
+phone address. The dashboard and MCP ports can stay on loopback. SIP and RTP
+use the existing unencrypted LAN transports. Do not expose them to the internet.
+
+### Alternative setup with Voice SIP Agent
+
 An Android phone with a SIM can act as a SIP-to-cellular gateway using
 [Voice SIP Agent](https://github.com/sparkcyf/android-voice-sip-agent) (`android-voice-sip-agent`). It needs Android
 11+ (arm64) and no root. It handles one call at a time. Read its README too: it relies on undocumented Android
