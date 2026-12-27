@@ -41,7 +41,7 @@ in **Agent connections**. Each gateway can choose another recipient or disable n
 
 Under **Extensions**, choose **Contact** to link an existing entry or create a person or business with the extension number. This does not grant caller access. The number stays in Contacts if the phone draft is discarded.
 
-Under **Agent connections**, add an agent and optionally enable a notification webhook. Expand that agent’s **MCP access** to issue or revoke tokens and set limits for context size, reply time and event waits. The one-time token dialog shows the Streamable HTTP endpoint and authentication method. Existing unassigned tokens remain available for revocation.
+Under **Agent connections**, add an agent and optionally enable a notification webhook. Expand **MCP access** to review each token’s permissions, issue a token or revoke one. Choose **Service limits** on the agent to set the question reply time, context size and event wait. Reply times start at five seconds. The default option shows the fallback duration. The one-time token dialog shows the Streamable HTTP endpoint and authentication method. Existing unassigned tokens remain available for revocation.
 
 The dashboard starts with accounts from the existing installation. It imports their settings
 when you first edit equipment. Review the extensions and their permissions before installing.

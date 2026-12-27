@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- List each token’s permissions separately and keep Revoke on one line. Set reply times per agent, including options under a minute.
+
 - Edit one assistant’s name, voice, languages, greetings, disclosure and instructions on one page.
 - Review saved values, routing rules and individual phone changes before applying them. Credentials remain hidden.
 

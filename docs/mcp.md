@@ -146,7 +146,8 @@ The voice agent calls `ask_operator` when it needs a fact or a decision. The ope
 | `answer_question` | `question_id`, `answer` | The answer is spoken as given, so answer only what was asked |
 
 A question carries `question_id`, `call_id`, `question`, `urgency`, `asked_at` and `operator_rules` (the contents of
-`data/prompts/operator-rules.md`). Unanswered questions expire after `OPERATOR_QUESTION_TIMEOUT_SECONDS`.
+`data/prompts/operator-rules.md`). Set the reply time under **Settings → Agent connections → Service limits** for the agent handling the call.
+If the agent has no saved reply time or the call has no controlling agent, the bridge uses `OPERATOR_QUESTION_TIMEOUT_SECONDS`.
 
 If `cursor_reset` is true, the supplied sequence is ahead of the bridge, for example after a restart.
 Refresh call status and pending questions, then continue from the returned `next_seq`.

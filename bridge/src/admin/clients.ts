@@ -32,8 +32,7 @@ export function changeAgentLimits(dir: string, input: unknown) {
   if (!equipment(process.env).data.assistants.some(agent => agent.id === agentId)) {
     throw new Error('Choose a saved agent connection.');
   }
-  const { serviceLimits } = clientView(dir);
-  if (Object.entries(limits).some(([key,value]) => value !== undefined && value > serviceLimits[key as keyof typeof serviceLimits])) {
+  if ((limits.waitSeconds ?? 0) > config.waitMaxSec || (limits.contextChars ?? 0) > config.maxPackChars) {
     throw new Error('Agent limits cannot exceed the system-wide limits.');
   }
   saveAgentLimits(dir,agentId,limits);

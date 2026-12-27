@@ -95,7 +95,7 @@ function choicesFor(f,settings) {
   return f.options?.map(id=>[id,choices[id] || human(id)]);
 }
 
-const minutes = ['HANDOFF_MONITOR_MAX_SECONDS','DEFAULT_CALL_SECONDS','MAX_CALL_SECONDS','OPERATOR_QUESTION_TIMEOUT_SECONDS'];
+const minutes = ['HANDOFF_MONITOR_MAX_SECONDS','DEFAULT_CALL_SECONDS','MAX_CALL_SECONDS'];
 function field(f,settings) {
   const {key,value,secret} = f;
   const toggle = f.options?.length === 2 && f.options.includes('true');
@@ -304,7 +304,7 @@ export function sectionMenu(current,query = '') {
   const item = id=>{
     const [label,glyph,main,advanced] = fieldsFor(id);
     const synonyms = {gateways:'android landline gateway rates costs calling limits',extensions:'phones siperb extension',
-      assistants:'notifications webhook openclaw dots hermes',profiles:'instructions assistant name guidance operator replies greetings AI disclosure voice languages conversation template',accounts:'voice presets',providers:'siperb'};
+      assistants:'notifications webhook openclaw dots hermes service limits time to answer a question reply timeout operator',profiles:'instructions assistant name guidance operator replies greetings AI disclosure voice languages conversation template',accounts:'voice presets',providers:'siperb'};
     const matches = (main + ' ' + advanced).split(' ').filter(k=>k && match(k,query));
     if (query && !matches.length && ![label,synonyms[id]].join(' ').toLowerCase().includes(query.toLowerCase())) return [];
     return html`<button type="button" data-do="section" data-id="${id}" class="nav ${id === selected?'current':''}" aria-pressed="${id === selected}">

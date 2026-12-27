@@ -1430,7 +1430,7 @@ export class CallManager extends EventEmitter {
       if (q.status !== 'pending') return;
       q.status = 'expired'; this.records.saveQuestion(q);
       if (!rt.ended) { this.operatorMessage(rt, `No answer to "${q.question}" is coming. Tell the other person ${config.ownerName} will follow up.`); this.requestResponse(rt); }
-    }, Math.min(config.operatorQuestionTimeoutSec,limit ?? config.operatorQuestionTimeoutSec) * 1000);
+    }, (limit ?? config.operatorQuestionTimeoutSec) * 1000);
     rt.timers.push(timer);
     return q;
   }

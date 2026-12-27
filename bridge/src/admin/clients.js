@@ -1,3 +1,4 @@
+import { lengthText } from './controls.js';
 import { button, check, html, input, modal, select, stamp } from './view.js';
 
 export function clientsSection(settings) {
@@ -10,21 +11,29 @@ export function clientsSection(settings) {
 }
 
 function clientRow(settings,client) {
-  return html`<div class="line">
-    <div><strong>${client.name}</strong><small>${client.revokedAt ? 'Revoked ' + stamp(client.revokedAt) :
-      client.scopes.map(scope => settings.scopeOptions?.[scope]).filter(Boolean).join(' · ') || 'No permissions'}</small></div>
-    ${client.revokedAt ? '' : button('Revoke','revokeMcpClient',client.id)}
+  const scopes = client.scopes.map(scope=>settings.scopeOptions?.[scope]).filter(Boolean);
+  return html`<div class="line token-row">
+    <strong>${client.name}</strong>
+    ${client.revokedAt ? html`<small>Revoked ${stamp(client.revokedAt)}</small>` : html`
+      ${button('Revoke','revokeMcpClient',client.id)}
+      ${scopes.length ? html`<ul class="token-permissions">${scopes.map(label=>html`<li>${label}</li>`)}</ul>` :
+        html`<small>No permissions</small>`}`}
   </div>`;
 }
 
 export function agentAccess(settings,agent) {
   const clients = (settings.clients || []).filter(client=>client.agentId===agent.id);
   const active = clients.filter(client=>!client.revokedAt).length;
+  const timeout = settings.agentLimits?.[agent.id]?.questionSeconds ?? settings.serviceLimits?.questionSeconds;
   return html`<details class="padded">
     <summary>MCP access · ${active ? active + (active===1?' active token':' active tokens') : 'Off'}</summary>
     ${clients.map(client=>clientRow(settings,client))}
-    <div class="row wrap">${button('Issue token','newMcpClient',agent.id,'','add')}${button('Service limits','agentLimits',agent.id)}</div>
-  </details>`;
+    <div class="row wrap">${button('Issue token','newMcpClient',agent.id,'','add')}</div>
+  </details>
+  <div class="line agent-limits">
+    <span>Time to answer a question${timeout ? html`<strong>${lengthText(timeout)}</strong>` : ''}</span>
+    ${button('Service limits','agentLimits',agent.id)}
+  </div>`;
 }
 
 export function clientEditor(settings,agentId) {
@@ -52,16 +61,24 @@ export function showClientToken(token,url) {
   </div>`);
 }
 
+export function questionTimeout(seconds, fallback) {
+  const durations = new Set([5,10,15,20,30,45,60,90,120,180,300,600]);
+  if (seconds) durations.add(seconds);
+  const options = [...durations].sort((a,b)=>a-b).map(n=>[String(n),lengthText(n)]);
+  return select('Time to answer a question','questionSeconds',
+    [['',lengthText(fallback)+' (default)'],...options],String(seconds ?? ''));
+}
+
 export function agentLimitsEditor(settings,agentId) {
   const agent = settings.system.assistants.find(item=>item.id===agentId);
   if (!agent) return;
   const limits = settings.agentLimits?.[agentId] || {};
-  const fields = {waitSeconds:'Maximum event wait in seconds',questionSeconds:'Operator reply time in seconds',contextChars:'Context characters'};
+  const fields = {waitSeconds:'Maximum event wait (seconds)',contextChars:'Information limit per call (characters)'};
   modal(agent.name + ' service limits',html`<form id="agentLimits" data-id="${agentId}" class="stack">
+    ${questionTimeout(limits.questionSeconds,settings.serviceLimits.questionSeconds)}
     ${Object.entries(fields).map(([key,label])=>html`<label>${label}<input type="number" min="1"
       max="${settings.serviceLimits[key]}" name="${key}" value="${limits[key]}"
       placeholder="${settings.serviceLimits[key]} · System limit"></label>`)}
-    <small>Leave blank to use the system limit.</small>
     <div class="buttons">${button('Cancel','close')}<button class="primary">Save limits</button></div>
   </form>`);
 }

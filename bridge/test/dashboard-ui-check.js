@@ -7,6 +7,7 @@ import { settingsPage, entry } from '../src/admin/settings.js';
 import { calendarPage, scheduleText } from '../src/admin/calendar.js';
 import { durationOptions, lengthText } from '../src/admin/controls.js';
 import { routing, routeName } from '../src/admin/routing.js';
+import { questionTimeout } from '../src/admin/clients.js';
 import { callTable, tasks } from '../src/admin/directory.js';
 
 const dir = testDataDir();
@@ -26,7 +27,7 @@ const all = Object.values(pages).join('');
 const controls = [...all.matchAll(/data-key="([^"]+)"/g)].map(match => match[1]);
 // The remaining environment fields belong to the host, the schedule library,
 // a composite language control or an independent equipment editor.
-const separate = /^(?:DASHBOARD_PASSWORD|MCP_TOKEN|COMPOSE_PROJECT_NAME|VOICE_LANGUAGE_POLICY|INBOUND_SCHEDULE|E2E_ISOLATED|AI_CALLER_ID_NUM|ALLOWED_EXTENSIONS|CALL_WEBHOOK_(?:URL|SECRET|AUTH)|CALL_ENDED_WEBHOOK|GW_DIAL_FORMAT|SIP_.*|SIPERB_.*|ANDROID_GW_.*|HT813_GW_.*|MCP_(?:ANDROID|LANDLINE)_.*|MCP_GATEWAY(?:_.*)?)$/;
+const separate = /^(?:DASHBOARD_PASSWORD|MCP_TOKEN|OPERATOR_QUESTION_TIMEOUT_SECONDS|COMPOSE_PROJECT_NAME|VOICE_LANGUAGE_POLICY|INBOUND_SCHEDULE|E2E_ISOLATED|AI_CALLER_ID_NUM|ALLOWED_EXTENSIONS|CALL_WEBHOOK_(?:URL|SECRET|AUTH)|CALL_ENDED_WEBHOOK|GW_DIAL_FORMAT|SIP_.*|SIPERB_.*|ANDROID_GW_.*|HT813_GW_.*|MCP_(?:ANDROID|LANDLINE)_.*|MCP_GATEWAY(?:_.*)?)$/;
 assert.deepEqual(controls.sort(),settings.fields.map(f=>f.key).filter(k=>!separate.test(k)).sort());
 for (const { key } of settings.fields) {
   assert.ok(names[key] && !names[key].includes('_'), key);
@@ -80,11 +81,17 @@ assert.doesNotMatch(review,/synthetic|profileId|scheduleId|Phones &amp; connecti
 assert.match(pages.accounts,/Add account/);
 assert.match(pages.dashboard,/Change password/);
 assert.doesNotMatch(pages.assistants,/Add client/);
-const agentSettings = {...settings,system:{...settings.system,assistants:[
+const agentSettings = {...settings,serviceLimits:{questionSeconds:60},agentLimits:{'test-agent':{questionSeconds:15}},
+  clients:[{id:'client',agentId:'test-agent',name:'Desk',scopes:['read','control']}],
+  scopeOptions:{read:'Read call history',control:'Control active calls'},system:{...settings.system,assistants:[
   {id:'test-agent',name:'Test agent',kind:'openclaw',hasAddress:false},
 ]}};
 const agents = String(settingsPage(agentSettings,'assistants'));
 assert.match(agents,/Test agent.+Webhook off.+MCP access.+Issue token.+Service limits/s);
+assert.match(agents,/<ul class="token-permissions"><li>Read call history<\/li><li>Control active calls<\/li><\/ul>/);
+assert.match(agents,/Time to answer a question<strong>15 seconds/);
+assert.doesNotMatch(pages.clients,/Time to answer a question|OPERATOR_QUESTION_TIMEOUT/);
+assert.match(String(questionTimeout(17,60)),/1 minute \(default\).*5 seconds.*15 seconds.*selected>17 seconds.*45 seconds/s);
 assert.match(String(entry('VOICE_GREETINGS')),/Opening line/);
 assert.match(String(settingsPage(settings,'phones','container')),/<details class="advanced" open>/);
 assert.equal(lengthText(90),'1 minute 30 seconds');

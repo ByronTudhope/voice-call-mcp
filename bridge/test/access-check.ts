@@ -11,7 +11,7 @@ import { testDataDir } from './test-data.ts';
 const dir = testDataDir();
 const bootstrap = 'synthetic-legacy-token-for-access-check';
 process.env = {
-  DATA_DIR: dir, MCP_TOKEN: bootstrap, CALL_WEBHOOK_URL: '', ALLOWED_EXTENSIONS:'1001',
+  DATA_DIR: dir, MCP_TOKEN: bootstrap, CALL_WEBHOOK_URL: '', ALLOWED_EXTENSIONS:'1001', OPERATOR_QUESTION_TIMEOUT_SECONDS:'10',
   PROMPT_FILE: join(dir, 'base.md'), OPERATOR_RULES_FILE: join(dir, 'rules.md'),
 };
 const probe = createServer().listen(0, '127.0.0.1');
@@ -89,6 +89,10 @@ try {
   const agent = (await added.json()).system.assistants.find((item:{name:string})=>item.name==='Synthetic agent');
   assert.equal(agent.hasAddress,false);
   assert.equal((await post('saveAgentLimits',{agentId:agent.id,waitSeconds:0})).status,400);
+  assert.equal((await post('saveAgentLimits',{agentId:agent.id,questionSeconds:0})).status,400);
+  const longer = await post('saveAgentLimits',{agentId:agent.id,questionSeconds:15});
+  assert.equal((await longer.json()).agentLimits[agent.id].questionSeconds,15);
+  assert.equal(config.operatorQuestionTimeoutSec,10);
   const limits = await post('saveAgentLimits',{agentId:agent.id,waitSeconds:1,questionSeconds:1,contextChars:4});
   assert.equal(limits.status,200);
   assert.deepEqual((await limits.json()).agentLimits[agent.id],{waitSeconds:1,questionSeconds:1,contextChars:4});

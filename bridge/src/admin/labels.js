@@ -31,7 +31,7 @@ export const groups = [
 export const lineSections = {
   safeguards: ['System-wide limits','clock','MAX_CALL_SECONDS MAX_CONCURRENT_CALLS DENIED_PREFIXES','DEFAULT_CALL_SECONDS RING_TIMEOUT_SECONDS COST_PER_MINUTE_USD COST_PER_TEXT_ITEM_USD'],
   outgoing: ['External calls','outbound','ENABLE_REAL_WORLD_DIALLING MCP_CARRIER_CURRENCY OUTBOUND_GREET_WAIT_MS','PSTN_NATIONAL_PREFIX PSTN_INTERNATIONAL_PREFIX'],
-  clients: ['Shared MCP settings','link','OPERATOR_QUESTION_TIMEOUT_SECONDS','MCP_LISTEN_HOST MCP_LISTEN_PORT WAIT_DEFAULT_SECONDS WAIT_MAX_SECONDS MAX_CONTEXT_PACK_CHARS CALL_WEBHOOK_TIMEOUT_MS SCREENED_CALL_DEBOUNCE_MS'],
+  clients: ['Shared MCP settings','link','WAIT_DEFAULT_SECONDS WAIT_MAX_SECONDS','MCP_LISTEN_HOST MCP_LISTEN_PORT MAX_CONTEXT_PACK_CHARS CALL_WEBHOOK_TIMEOUT_MS SCREENED_CALL_DEBOUNCE_MS'],
 };
 
 export const names = {
@@ -61,7 +61,7 @@ export const names = {
   XAI_REALTIME_URL: 'Live service address', MOCK_GROK_URL: 'Test service address', E2E_ISOLATED: 'Isolated test environment',
   CALL_WEBHOOK_URL: 'Send call events to', CALL_WEBHOOK_SECRET: 'Signing secret', CALL_ENDED_WEBHOOK: 'Send full transcripts after calls',
   CALL_WEBHOOK_AUTH: 'Authentication method', CALL_WEBHOOK_TIMEOUT_MS: 'Delivery timeout', SCREENED_CALL_DEBOUNCE_MS: 'Group repeat missed calls within',
-  MCP_TOKEN: 'Assistant access token', MCP_LISTEN_HOST: 'Assistant server address', MCP_LISTEN_PORT: 'Assistant server port',
+  MCP_TOKEN: 'Assistant access token', MCP_LISTEN_HOST: 'MCP server address', MCP_LISTEN_PORT: 'MCP server port',
   WAIT_DEFAULT_SECONDS: 'Wait for an event', WAIT_MAX_SECONDS: 'Maximum wait for an event',
   MAX_CONTEXT_PACK_CHARS: 'Information limit per call (characters)', OPERATOR_QUESTION_TIMEOUT_SECONDS: 'Time to answer a question',
   PBX_TYPE:'Phone server', HOST_LAN_IP: 'IP address', SIP_1001_PASSWORD: 'Softphone password · 1001',
