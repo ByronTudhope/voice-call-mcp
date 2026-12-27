@@ -102,7 +102,7 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
   // Simulations never deploy a service or connect a line.
   if (preview) return;
   const touched = (...keys: string[]) => keys.some(key => Object.hasOwn(changes, key));
-  const examineDashboard = touched('DASHBOARD_LAN_ENABLED', 'DASHBOARD_ORIGIN', 'HOST_LAN_IP', 'UPDATE_TRACK');
+  const examineDashboard = touched('DASHBOARD_LAN_ENABLED', 'DASHBOARD_ORIGIN', 'HOST_LAN_IP');
   const verifier = examineDashboard ? readDashboardPassword(env.DATA_DIR || '/data') : undefined;
   if (examineDashboard) dashboardAccess(env, !!verifier);
   if (touched('DASHBOARD_ORIGIN','DASHBOARD_LAN_ENABLED')) {
@@ -117,8 +117,8 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
   }
   if (touched('DASHBOARD_PASSWORD', 'MCP_TOKEN') && env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD === env.MCP_TOKEN) throw new Error('Use separate dashboard and MCP credentials.');
   if (touched('GROK_MODE', 'XAI_API_KEY') && env.GROK_MODE?.toLowerCase() === 'live' && !env.XAI_API_KEY) throw new Error('Live mode requires XAI_API_KEY.');
-  if (touched('UPDATE_TRACK', 'DASHBOARD_ORIGIN') && !verifier && !dashboardAccess(env).password) {
-    throw new Error('Set a dashboard password before changing to a channel or address that requires one.');
+  if (touched('DASHBOARD_ORIGIN') && env.DASHBOARD_ORIGIN && !verifier && !dashboardAccess(env).password) {
+    throw new Error('Set a dashboard password before using an HTTPS address.');
   }
   const enabled = (key: string) => /^(1|true|yes|on)$/i.test(env[key] ?? '');
   for (const prefix of ['ANDROID_GW', 'HT813_GW', 'SIPERB']) {

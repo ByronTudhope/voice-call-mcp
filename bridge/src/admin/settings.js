@@ -36,9 +36,9 @@ export function notices(settings) {
   const incomplete = system.pending && (system.incomplete?.length || missing.length);
   return html`<details class="pending-review" ${incomplete?'open':''}><summary>${incomplete ? 'Finish setup before installing' : settings.apply ? 'Pending changes' : 'Waiting for calls to finish'} (${pending.length + Number(settings.system.pending)})</summary>
     ${settings.apply ? html`<p><strong>Installation</strong></p><ul>
-      ${pending.filter(field => field.deployment).map(field => html`<li>${names[field.key]}
+      ${pending.filter(field => field.deployment && (!field.undoFields || field.undoFields[0] === field.key)).map(field => html`<li>${(field.undoFields || [field.key]).map(key=>names[key]).join(' + ')}
         ${field.undo ? html`<button type="button" class="link" data-do="discardPendingSetting" data-id="${field.key}"
-          aria-label="Undo ${names[field.key]}">Undo</button>` : ''}</li>`)}
+          aria-label="Undo ${(field.undoFields || [field.key]).map(key=>names[key]).join(' and ')}">Undo</button>` : ''}</li>`)}
       ${system.pending ? html`<li>Phones &amp; connections</li>` : ''}
     </ul>` : ''}
     ${system.lastApply?.state === 'failed' ? html`<p>Installation failed. ${system.installedRevision ? 'The previous phone configuration is still active.' : 'No phones were activated.'} Review the changes and retry on the server.</p>` : ''}

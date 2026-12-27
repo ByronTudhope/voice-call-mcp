@@ -52,7 +52,7 @@ function apply(file: string, pending: string, { changes, expected }: ReturnType<
   const keys = Object.keys(changes);
   if (!keys.length && !revision) return 'No pending environment changes.';
   const current = readEnv(file);
-  validateFields(changes, { ...current, ...changes });
+  validateFields(changes, { ...current, ...changes, DATA_DIR: path.dirname(pending) });
   for (const key of keys) {
     if (current[key] !== changes[key] && fingerprint(current[key]) !== expected[key]) {
       throw new Error(`${key} differs from the running bridge. Reconcile the host file before applying changes.`);

@@ -40,8 +40,13 @@ const defaults: Record<string, string> = {
 const managedKeys = () => readDocument<string[]>('dashboard-keys') ?? [];
 const pendingDraft = () => deploymentDraft(database(), draftPath());
 const undoKey = randomBytes(32);
-const undoVersion = (key: string, draft: Draft, live?: string) => createHmac('sha256', undoKey)
-  .update(JSON.stringify([key,draft.changes[key],draft.expected[key],live])).digest('hex');
+const credentialPairs = [
+  ['CALL_WEBHOOK_URL','CALL_WEBHOOK_SECRET'], ['XAI_REALTIME_URL','XAI_API_KEY'], ['ARI_URL','ARI_PASSWORD'],
+];
+const undoFields = (key:string,draft:Draft) => credentialPairs.find(pair =>
+  pair.includes(key) && pair.every(field => Object.hasOwn(draft.changes,field))) ?? [key];
+const undoVersion = (key:string,draft:Draft,env:NodeJS.ProcessEnv) => createHmac('sha256',undoKey)
+  .update(JSON.stringify(undoFields(key,draft).map(k=>[k,draft.changes[k],draft.expected[k],env[k]]))).digest('hex');
 
 function effective(saved: Record<string, string>) {
   const env = { ...saved, ...process.env };
@@ -66,7 +71,7 @@ export function settingsView() {
     if (!value && fallback && !['PSTN_NATIONAL_PREFIX','HANDOFF_ALLOWED_MODES','OUTBOUND_GREET_WAIT_MS'].includes(key)) value = fallback;
     if (value && options?.includes('false')) value = /^(1|true|yes|on)$/i.test(value) ? 'true' : 'false';
     return { ...field, ...(field.secret ? {} : { value, fallback }), configured: !!raw, source, pending,
-      deployment: key in changes, ...(key in changes ? { undo: undoVersion(key,draft,env[key]) } : {}) };
+      deployment: key in changes, ...(key in changes ? { undo: undoVersion(key,draft,env), undoFields:undoFields(key,draft) } : {}) };
   });
   const system = publicEquipment({ ...env, ...changes });
   const apply = system.pending || Object.keys(changes).length > 0;
@@ -227,17 +232,13 @@ export function discardPendingSetting(key: string, version: string) {
     const saved = preferences();
     const active = effective(saved);
     if (!fields.some(field => field.key === key) || !Object.hasOwn(draft.changes,key) ||
-        undoVersion(key,draft,active[key]) !== version) {
-      throw new Error('This pending change has changed. Reopen Settings and try again.');
+        undoVersion(key,draft,active) !== version) {
+      throw new Error('Someone edited this setting. Reopen Settings and try again.');
     }
-    const credentialPairs = [
-      ['CALL_WEBHOOK_URL','CALL_WEBHOOK_SECRET'], ['XAI_REALTIME_URL','XAI_API_KEY'], ['ARI_URL','ARI_PASSWORD'],
-    ];
-    if (credentialPairs.some(pair => pair.includes(key) && pair.every(field => Object.hasOwn(draft.changes,field)))) {
-      throw new Error('Discard the pending address and its credential together.');
+    for (const field of undoFields(key,draft)) {
+      delete draft.changes[field];
+      delete draft.expected[field];
     }
-    delete draft.changes[key];
-    delete draft.expected[key];
     const env = { ...active, ...draft.changes };
     validateFields(draft.changes,env);
     validateDraft({},saved,draft.changes,false,true);
