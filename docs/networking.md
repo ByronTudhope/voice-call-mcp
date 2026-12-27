@@ -5,6 +5,31 @@ The [desktop setup](desktop.md) tunnels ARI and media through SSH and publishes 
 On a single Linux host the containers use host networking, so there is no Docker NAT between devices and Asterisk. Each service binds to a
 specific address rather than `0.0.0.0`.
 
+## Managed desktop networking
+
+A desktop VM can report a published UDP port even when its host forwarder only
+handles TCP. On a Mac with Colima's SSH forwarder we verified this using a
+loopback UDP probe. Changing the shared VM is unnecessary. The manager binds
+SIP and RTP on the selected private host address and carries datagrams over one
+attached engine stream. In the application container a connected UDP socket per
+phone flow relays to the PBX on the installation network. The manager owns the
+reply addresses. Asterisk advertises the address reachable by the phone and
+uses symmetric RTP. Keep the manager running while the PBX is in use.
+
+For a disposable test with two synthetic phones outside the VM, run these
+commands with Go, Node 24 and Docker. Reserve loopback UDP 5060 and 10000–10009.
+The test network is internal and no real account or line is used.
+
+```sh
+docker build -t voice-call-mcp:distribution ./bridge
+node bridge/test/desktop-media.ts
+```
+
+Both phones must register, take turns calling one another and receive the other
+phone's tone. The final check requires zero active channels. This checks the
+host-to-VM boundary. It does not test a physical phone, a remote provider or a
+router. Windows and native Linux device testing remain outstanding.
+
 ## Ports
 
 | Port | Bound to | Used by | Expose? |
