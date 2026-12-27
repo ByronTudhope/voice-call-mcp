@@ -437,6 +437,7 @@ jobs:
             packages+=("$repos")
           fi
           gh release create "$tag" --repo "$repository" --verify-tag --draft --generate-notes \
+            --notes "[Code signing policy](https://github.com/$repository/blob/$tag/docs/code-signing.md)" \
             --title "$tag" --latest=false "${flags[@]}" "${packages[@]}" \
             "$RUNNER_TEMP/metadata/voice-call-manifest.json" "$RUNNER_TEMP/metadata/voice-call-manifest.ed25519"
           gh release edit "$tag" --repo "$repository" --draft=false --latest="$latest"

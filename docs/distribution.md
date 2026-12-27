@@ -42,24 +42,51 @@ Omit `-packages` to verify the metadata alone. With `-packages`, the command che
 
 The **Docker image** workflow still supports manual bridge image builds, with a separate switch to push them to GHCR. Publishing a complete release requires selecting **Publish**, the channel and the plain bridge version without a leading `v`. The native manager version can be set independently. The workflow checks the selected commit's successful CI run, builds the platform packages and bridge image, signs and verifies the resulting metadata, and publishes the verified assets as one release. It creates a draft while uploading assets and publishes it after upload succeeds. [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
 
-Configure the publication environment with the following values.
+## First-time signing setup
 
-| Location | Name | Value |
+See the [code signing policy](code-signing.md). In GitHub, restrict each signing environment below to the two branches `main` and `development`. Require review by the repository owner, allow that reviewer to approve their own run and disable administrator bypass. The `unsigned-build` environment needs no credentials.
+
+### Release manifest and Linux
+
+Run `node scripts/setup-signing.mjs --check` on the maintainer’s Mac with Node 24, the authenticated GitHub CLI and GnuPG available either on the Mac or in its running Colima VM. This checks protection rules and exercises disposable key generation. It saves no credentials.
+
+For first use, run `node scripts/setup-signing.mjs --setup` from a trusted checkout. The tool refuses to replace an existing signing configuration.
+
+1. Confirm [iCloud Passwords & Keychain sync](https://support.apple.com/en-us/109016) on the Mac and a second trusted device. Type `CREATE` to generate the keys.
+2. In Apple Passwords, choose **File → Import Passwords from File** and import the CSV selected in Finder. Keep the file in place for the setup tool to remove. It contains unencrypted credentials.
+3. Check **Voice Call MCP - Linux signing** and **Voice Call MCP - Release manifest** on the second device. Match both usernames to the ones shown by the tool. Type `SYNCED` only after both appear. This is a manual check. The tool removes the CSV before upload, on cancellation or after a ten-minute timeout.
+4. Verify the public key and fingerprint printed by the tool against the notes in Passwords. Publish those public values with the first distribution.
+
+The Linux entry holds a base64 OpenPGP secret export, including the certification key. Only the two-year RSA signing subkey goes to GitHub. Renew it with the same primary key before expiry. The manifest entry holds the base64 Ed25519 seed. Keep both entries private. If setup is interrupted after import, use the saved originals to complete missing settings. Generating replacements would break trust for existing installations.
+
+### Windows
+
+The [SignPath Foundation program](https://signpath.org/terms) requires an existing Windows release. After the release public key is configured, run **Installers** on `development` with a development version in **windows_preview**. The job produces an unsigned x64 MSI for review. It does not publish. After maintainer approval, attach it to a clearly labeled development prerelease with a link to the [code signing policy](code-signing.md).
+
+[Apply to SignPath](https://signpath.org/apply) with the release URL. Once accepted, connect the [GitHub integration](https://docs.signpath.io/trusted-build-systems/github) to this repository. Import [the artifact configuration](../manager/packaging/windows/signpath.xml) and grant the submitter token access only to the project’s signing policy. Configure manual approval. The job submits a ZIP containing one MSI, requests signatures on both embedded executables and the MSI, then verifies all three signatures and timestamps. Only the verified MSI enters the release.
+
+### macOS
+
+Create [Developer ID Application and Installer identities](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) and a team [App Store Connect API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) for notarization. The runner uses a temporary keychain and removes it after packaging.
+
+### GitHub settings
+
+| Scope | Name | Value |
 | --- | --- | --- |
-| Repository variable | `VOICE_RELEASE_KEY` | Base64 Ed25519 public key embedded in the native manager builds |
-| Repository secret | `VOICE_RELEASE_SIGNING_KEY` | Matching base64 Ed25519 seed or private key, available only to the manifest signing step |
-| Repository variable | `LINUX_SIGNING_KEY` | Linux package signing key fingerprint |
-| Repository secret | `LINUX_SIGNING_PRIVATE_KEY` | Base64 GPG private key export for noninteractive Linux package signing, protected by GitHub Secrets |
-| Repository variables | `MACOS_APPLICATION_IDENTITY`, `MACOS_INSTALLER_IDENTITY` | Developer ID Application and Developer ID Installer identities |
-| Repository secrets | `MACOS_SIGNING_P12`, `MACOS_SIGNING_PASSWORD` | Base64 identity archive containing the two Developer ID private keys, and its password |
-| Repository variables | `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER` | App Store Connect team API key identifier and issuer ID |
-| Repository secret | `MACOS_NOTARY_KEY` | Base64 notarization API `.p8` key |
+| Repository variable | `VOICE_RELEASE_KEY` | Base64 Ed25519 public key embedded in manager builds |
+| `signing-manifest` secret | `VOICE_RELEASE_SIGNING_KEY` | Matching base64 Ed25519 seed |
+| Repository variable | `LINUX_SIGNING_KEY` | OpenPGP primary key fingerprint |
+| `signing-linux` secret | `LINUX_SIGNING_PRIVATE_KEY` | Base64 signing subkey export |
+| `signing-windows` variables | `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`, `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | SignPath project settings |
+| `signing-windows` secret | `SIGNPATH_API_TOKEN` | SignPath submitter token |
+| `signing-macos` variables | `MACOS_APPLICATION_IDENTITY`, `MACOS_INSTALLER_IDENTITY` | Developer ID signing identities |
+| `signing-macos` secrets | `MACOS_SIGNING_P12`, `MACOS_SIGNING_PASSWORD` | Base64 password-protected archive containing both private identities and its password |
+| `signing-macos` variables | `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER` | Team API key identifier and issuer ID |
+| `signing-macos` secret | `MACOS_NOTARY_KEY` | Base64 notarization API `.p8` key |
 | Optional repository variable | `SPARKLE_PUBLIC_ED_KEY` | Base64 Sparkle public key embedded in the macOS app |
-| Optional repository secret | `SPARKLE_PRIVATE_ED_KEY` | Base64 Sparkle Ed25519 seed or private key, separate from the release manifest signing key |
-| Repository secrets | `WINDOWS_SIGNING_PFX`, `WINDOWS_SIGNING_PASSWORD` | Base64 Windows code-signing identity archive and its password |
-| Optional repository variable | `WINDOWS_TIMESTAMP_URL` | HTTPS RFC 3161 timestamp service |
+| Optional `signing-macos` secret | `SPARKLE_PRIVATE_ED_KEY` | Base64 Sparkle seed or private key, separate from the release manifest key |
 
-The Linux package runner imports its key into a temporary GPG home. The macOS runner imports the Developer ID identities and stores notarization credentials in a temporary keychain. The Windows runner imports its signing identity into the current user's certificate store for packaging and removes it afterward. Platform signing credentials are only supplied to stable and beta package jobs. Development releases still require signed metadata.
+The Linux runner imports the signing subkey into a temporary GnuPG home. Stable and beta builds use separate platform environments. Development releases still require signed metadata.
 
 Stable and beta releases also include a `voice-call-linux-<channel>.tar.gz` archive with both architectures, signed APT release metadata, and signed RPM repository metadata. The archive contains the packages, indexes and public signing key ready for the operator's package repository. The workflow verifies the repository signatures before publishing the GitHub release.
 

@@ -2,6 +2,8 @@
 
 ## Download
 
+[Code signing policy](code-signing.md) · [Verify a download](distribution.md#verify-downloaded-files)
+
 Choose a release with native installers on [GitHub Releases](https://github.com/ByronTudhope/voice-call-mcp/releases). The source archives on older releases do not include the installer. The package name starts with `voice-call-manager`. Choose `arm64` for Apple silicon and other Arm computers, or `amd64` for Intel and AMD computers.
 
 | Computer | Download | Open |

@@ -51,7 +51,7 @@ flowchart LR
 3. In **Settings → Phone server/PBX**, choose **Create phone server** to run Asterisk alongside the app or **Connect existing phone server** to use your own.
 4. Add your devices under **Extensions** and **Gateways**, then review and apply the changes under **Phone server/PBX**.
 
-The [installation guide](docs/installation.md) covers downloads, restoring data, updates and removal. Live voice calls need an API key from your voice provider.
+The [installation guide](docs/installation.md) covers downloads, restoring data, updates and removal. Live voice calls need an API key from your voice provider. [Code signing policy](docs/code-signing.md)
 
 ## Dashboard
 

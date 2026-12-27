@@ -12,11 +12,11 @@ On Windows, the manager passes the verified MSI to Windows Installer. On Linux, 
 
 ## Installer checks
 
-The [Installers workflow](../.github/workflows/installers.yml) builds two unsigned development versions on disposable x64 runners. Each package is installed, upgraded and removed.
+The [Installers workflow](../.github/workflows/installers.yml) builds two development versions on disposable x64 runners. Each package is installed, upgraded and removed.
 
-- Ubuntu checks Docker detection, the running systemd user service, startup registration and retained data.
+- Ubuntu signs the upgrade, APT and RPM indexes and release manifest with disposable keys. It checks Docker detection, the running systemd user service, startup registration and retained data.
 - An isolated AlmaLinux container checks RPM transactions and runs the installed manager.
-- Windows checks the per-user MSI, Start menu shortcut, startup registration and retained data. Repair must restore a missing tray executable.
+- Windows checks product versions in both executables, the unsigned per-user MSI, Start menu shortcut, startup registration and retained data. Repair must restore a missing tray executable.
 
 These checks run on pull requests that change the manager or installer checks. Release signing and calls through Windows Podman require separate validation.
 
@@ -33,9 +33,9 @@ manager/packaging/build-linux.sh 0.0.0-dev.1 amd64 /path/to/output
 pwsh -File manager/packaging/build-windows.ps1 -Version 0.0.0-dev.1 -Arch amd64 -OutputDir C:\path\to\output
 ```
 
-Build on the respective OS with the Go version specified by `manager/go.mod`. macOS needs the Swift toolchain and Apple packaging tools. Windows needs WiX 4 or newer, the .NET Framework compiler and the Windows SDK for signing. Linux needs `dpkg-deb` and `rpmbuild`. The artifact filenames use `voice-call-manager_VERSION_OS_ARCH` and the native extension. Go architecture names are `arm64` and `amd64`.
+Build on the respective OS with the Go version specified by `manager/go.mod`. macOS needs the Swift toolchain and Apple packaging tools. Windows needs PowerShell 7, WiX 6, the .NET Framework compiler and Go. The build uses a pinned go-winres tool for Windows metadata. Local SignTool signing also needs the Windows SDK. Linux needs `dpkg-deb` and `rpmbuild`. The artifact filenames use `voice-call-manager_VERSION_OS_ARCH` and the native extension. Go architecture names are `arm64` and `amd64`.
 
-Local macOS builds use ad-hoc app signing. Release builds set `VOICE_REQUIRE_SIGNING=1` and pass the public verification key through `VOICE_RELEASE_KEY`. Apple release builds also supply `MACOS_APPLICATION_IDENTITY`, `MACOS_INSTALLER_IDENTITY` and `MACOS_NOTARY_PROFILE`. Windows release builds supply `WINDOWS_SIGNING_THUMBPRINT`. Linux release builds use `LINUX_SIGNING_KEY` in the configured GnuPG keyring. [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). [WiX build options](https://docs.firegiant.com/wix/tools/wixexe/).
+Local macOS builds use ad-hoc app signing. Release builds set `VOICE_REQUIRE_SIGNING=1` and pass the public verification key through `VOICE_RELEASE_KEY`. Apple release builds also supply `MACOS_APPLICATION_IDENTITY`, `MACOS_INSTALLER_IDENTITY` and `MACOS_NOTARY_PROFILE`. Windows releases stage the MSI for [SignPath](distribution.md#windows). Local SignTool builds can select a certificate using `WINDOWS_SIGNING_THUMBPRINT`. Linux release builds use `LINUX_SIGNING_KEY` in the configured GnuPG keyring. [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). [WiX build options](https://docs.firegiant.com/wix/tools/wixexe/).
 
 The optional macOS Sparkle build uses the pinned official `SPARKLE_FRAMEWORK_PATH`, a distinct `SPARKLE_PUBLIC_ED_KEY` and `SPARKLE_PRIVATE_ED_KEY`, and the release’s `VOICE_RELEASE_REPOSITORY` and `VOICE_RELEASE_TAG`. It emits a signed `.pkg.sparkle.xml` sidecar for the release manifest. The standard macOS PKG fallback works without these inputs.
 

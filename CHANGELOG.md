@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Protect signing jobs with maintainer approval. Verify Linux packages, repository indexes and update metadata. Check the Windows installer and both bundled programs before release.
+
 - Install Voice Call MCP with the native manager. Reuse an existing container engine and set the first dashboard password in the browser.
 - Create a separate Asterisk 22 phone server from Settings, check encrypted two-way audio and recover saved phone settings after a failed change. Existing phone servers stay under their owners’ control.
 - Check signed releases, schedule updates between calls and review storage in the dashboard. Keep data during removal or export it with a passphrase.
