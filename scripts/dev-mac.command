@@ -13,6 +13,7 @@ manager="$home/voice-call-manager"
 domain="gui/$(id -u)"
 label=com.voicecallmcp.manager.development
 action=${1:-open}
+replaced=false
 
 mkdir -p "$home"
 [[ ! -L $home && $(stat -f '%Lp' "$home") == 700 && -O $home ]] ||
@@ -73,9 +74,7 @@ if [[ $action == rebuild || ! -x $manager || ! -e $home/installation.json ]]; th
         "$work/voice-call-manager" install --channel development --release-dir "$work" --progress
     fi
     mv -f "$work/voice-call-manager" "$manager"
-    if launchctl print "$domain/$label" >/dev/null 2>&1; then
-        launchctl bootout "$domain/$label"
-    fi
+    replaced=true
 else
     "$manager" start
 fi
@@ -89,5 +88,26 @@ if ! launchctl print "$domain/$label" >/dev/null 2>&1; then
     plutil -insert ProgramArguments.0 -string "$manager" "$plist"
     plutil -insert EnvironmentVariables.VOICE_MANAGER_HOME -string "$home" "$plist"
     launchctl bootstrap "$domain" "$plist"
+elif $replaced; then
+    # bootout is asynchronous. Keep the job loaded and replace its process
+    # just as the signed installer does, so the SIP relay always comes back.
+    launchctl kickstart -k "$domain/$label"
+else
+    launchctl kickstart "$domain/$label"
+fi
+
+# The dashboard can be healthy before the manager opens the phone ports.
+address=$(plutil -extract Address raw -o - "$home/installation.json")
+if [[ -n $address ]]; then
+    deadline=$((SECONDS + 30))
+    until pid=$(launchctl print "$domain/$label" | awk '/^[[:space:]]*pid = / {print $3; exit}') &&
+        [[ -n $pid ]] && /usr/sbin/lsof -nP -a -p "$pid" -iUDP@"$address":5060 >/dev/null; do
+        if (( SECONDS >= deadline )); then
+            echo "Phone network offline. Check $address in Settings → Phone server/PBX." >&2
+            "$manager" open
+            exit 1
+        fi
+        sleep 0.5
+    done
 fi
 "$manager" open

@@ -35,14 +35,15 @@ export function phoneServerPanel(settings, status) {
   const managed = p.mode === 'managed';
   const existing = p.mode === 'external';
   const progress = p.operation?.state === 'running';
-  const running = !p.managerConnected ? 'Unknown' : statusLabels[p.managerState];
+  const state = p.connected ? 'Connected' : !managed ? 'Offline' : !p.managerConnected ? 'Phone network offline' :
+    p.managerState==='running' ? 'Offline' : statusLabels[p.managerState];
   const server = managed ? ['Managed Asterisk',p.version].filter(Boolean).join(' ') : existing ? 'Existing Asterisk' : 'No phone server configured';
   const canManage = (managed || p.recoveryPending) && p.managerConnected;
   const present = managed && p.managerState!=='absent';
   const showDevices = managed || existing || settings.system.extensions.length || settings.system.gateways.length;
   return html`
     <div class="panelhead wrap"><h2>Phone server/PBX</h2>
-      <span class="state"><i class="signal ${p.connected?'':'lost'}"></i>${p.connected?'Connected':managed && running!=='Running'?running:'Offline'}</span>
+      <span class="state"><i class="signal ${p.connected?'':'lost'}"></i>${state}</span>
     </div>
     <div class="pbx-summary padded stack">
       <div class="row wrap"><div><strong>${server}</strong>
@@ -56,9 +57,8 @@ export function phoneServerPanel(settings, status) {
       ${p.recoveryPending ? html`<p class="notice">Setup was interrupted. Use Repair to restore the last working settings.</p>` : ''}
       ${progress ? html`<p id="pbxProgress" role="status">${p.operation.step}</p>` : p.operation?.state==='failed' && !(p.operation.action==='Apply phone configuration' && settings.apply)
         ? html`<p id="pbxProgress" class="error" role="alert">${p.operation.error}</p>` : ''}
-      ${!p.managerConnected ? html`<p class="muted">Open Voice Call MCP on this computer to manage Asterisk.</p>` : ''}
-      ${!progress && (!present || existing) && !p.recoveryPending ? html`<div class="row wrap">
-        ${p.managerConnected ? button('Create phone server','openManagedPbx','','primary','add') : ''}
+      ${!progress && p.managerConnected && (!present || existing) && !p.recoveryPending ? html`<div class="row wrap">
+        ${button('Create phone server','openManagedPbx','','primary','add')}
         ${!existing && p.managerState==='absent' ? button('Connect existing phone server','openExternalPbx') :
           existing ? button('Change connection','openExternalPbx') : ''}
       </div>` : ''}

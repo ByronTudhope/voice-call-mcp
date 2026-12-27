@@ -122,7 +122,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       if (!origins.has(origin)) return send(403, { error: 'Unrecognised host.' });
       if (managed && req.url==='/api/manager') return await managerPoll(req,res,env,()=>({
         setupRequired:!password && !currentVerifier(),
-        phoneState:ari.connected?'connected':config.ariPassword?'disconnected':'absent',
+        phoneState:pbxStatus(ari).connected?'connected':config.ariPassword?'disconnected':'absent',
       }));
       const file = assets.get(req.url ?? '');
       if (req.method === 'GET' && file) {
@@ -231,8 +231,12 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       res.setHeader('X-Session-Remaining', String(until - now()));
       const hasSettings = result && typeof result === 'object' && Object.hasOwn(result, 'fields');
       const manager=managerStatus();
-      send(200, hasSettings ? { ...result, ...clientView(dir), manager, pbx:pbxStatus(ari) } :
-        input.action==='status' && managed ? { ...result, manager, pbx:pbxStatus(ari) } : result ?? {});
+      if (hasSettings) return send(200,{...result,...clientView(dir),manager,pbx:pbxStatus(ari)});
+      if (input.action==='status' && managed) {
+        const pbx = pbxStatus(ari);
+        return send(200,{...result,manager,pbx,connected:pbx.connected,...(!pbx.connected ? {stale:true} : {})});
+      }
+      send(200,result ?? {});
     } catch (error) {
       send(400, { error: error instanceof InvalidEdit ? error.message : 'Unable to process this request. Check the input and try again.' });
     }

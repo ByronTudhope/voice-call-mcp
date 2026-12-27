@@ -52,7 +52,7 @@ export function managerStatus(){
   return {...status,connected:Date.now()-seen<15000};
 }
 export async function requestManager(action:HostAction,args:Omit<Request,'action'|'id'>={}){
-  if (!managerStatus()?.connected) throw new Error('Open Voice Call MCP on this computer and try again.');
+  if (!managerStatus()?.connected) throw new Error('Installation manager offline.');
   if(pending) throw new Error('Wait for the current operation to finish.');
   const id=randomBytes(16).toString('hex');
   return new Promise<void>((resolve,reject)=>{

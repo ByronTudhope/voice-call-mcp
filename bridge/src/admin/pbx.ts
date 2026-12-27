@@ -57,13 +57,14 @@ const services: PbxServices = {
 export function pbxStatus(ari:Ari, svc:PbxServices = services) {
   const manager = managedInstaller() ? svc.manager() : undefined;
   const mode = isManagedPbx() ? 'managed' : detachedManagedPbx() ? 'detached' : config.ariPassword ? 'external' : 'none';
+  const relayReady = mode!=='managed' || (manager?.connected === true && manager.pbx.state==='running');
   const pending = managedInstaller() && (!!readManagedPbxTransition(config.dataDir) || pendingManagedPbxRemoval(config.dataDir));
   return {
     available:managedInstaller(), managerConnected:manager?.connected === true,
     managerState:manager?.pbx.state ?? 'absent', mode, recoveryPending:pending,
     address:process.env.HOST_LAN_IP || '', suggestedAddress:manager?.address || '', mediaPort:manager?.mediaPort,
     version:mode === 'managed' ? manager?.pbx.version || '' : '',
-    connected:ari.connected, revisionMismatch:ari.revisionMismatch, revision:phoneId(), renderRevision:renderId(),
+    connected:ari.connected && relayReady && !ari.revisionMismatch, revisionMismatch:ari.revisionMismatch, revision:phoneId(), renderRevision:renderId(),
     operation:progress, audioCheckedAt:lastAudioCheck?.render === renderId() ? lastAudioCheck.at : undefined,
   };
 }
@@ -75,7 +76,7 @@ function managedDir() {
 
 function managerPbx(svc:PbxServices) {
   const manager = svc.manager();
-  if (!manager?.connected) throw new PhoneSetupError('The installation manager is disconnected. Reopen it and retry.');
+  if (!manager?.connected) throw new PhoneSetupError('Installation manager offline.');
   return manager.pbx;
 }
 

@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Restart the Mac phone relay in place during checkout upgrades and wait for the SIP listener. The dashboard reports the managed phone network as offline if the relay is unavailable.
+
 - Show SIP connection details after adding an extension and when selecting it in Overview or phone settings. Group registered phones and gateways under their own headings.
 - Apply phone changes independently of host settings. Show the published MCP endpoint on managed installations.
 - Measure retained logs and keep available image sizes visible when an older container image is missing.

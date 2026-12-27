@@ -9,7 +9,7 @@ const progress = {
   storage:'Measuring storage…',clean:'Cleaning up…',preferences:'Saving preferences…',
 };
 function availability(m) {
-  if (!m?.connected) return 'Open Voice Call MCP to reconnect the manager.';
+  if (!m?.connected) return 'Installation manager offline.';
   if (m.busy) return progress[m.busy] || 'Phone server changes in progress…';
   return '';
 }
@@ -62,7 +62,7 @@ const bytes = n => {
   const index=Math.min(units.length-1,Math.floor(Math.log10(Math.max(n,1))/3));
   return (n/1000**index).toLocaleString(undefined,{maximumFractionDigits:1})+' '+units[index];
 };
-const disconnected = () => html`<section class="panel"><p class="padded">Open Voice Call MCP to reconnect the manager.</p></section>`;
+const disconnected = () => html`<section class="panel"><p class="padded">Installation manager offline.</p></section>`;
 
 const measured = (s,key) => s.unmeasured ? !s.unmeasured.includes(key) : s.measured;
 

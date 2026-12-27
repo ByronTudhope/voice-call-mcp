@@ -113,6 +113,7 @@ try {
   assert.equal(open,true);
   assert.equal(created.apply,false);
   assert.equal(pbxStatus(ari,svc).mode,'managed');
+  assert.equal(pbxStatus(ari,{...svc,manager:()=>undefined}).connected,false);
   const first = currentPbxGeneration(files)!;
   assert.deepEqual(fs.readdirSync(join(files,first)).sort(),[...managedPbxFiles].sort());
   for (const file of managedPbxFiles) assert.equal(fs.statSync(join(files,first,file)).mode & 0o777,0o600);
