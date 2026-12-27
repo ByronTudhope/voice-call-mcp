@@ -1,12 +1,14 @@
 import { z } from 'zod';
 import { database, readDocument } from '../store.ts';
 import { normalizeNumber } from '../numbers.ts';
+import { config } from '../config.ts';
 import { listContacts } from '../phone-book.ts';
 
 export const historyRequest = z.object({
   action: z.literal('history'), offset: z.int().nonnegative().default(0), search: z.string().max(200).default(''),
   recent: z.boolean().default(false),
   direction: z.enum(['', 'inbound', 'outbound']).default(''),
+  gateway: z.string().max(60).default(''),
   status: z.enum(['', 'active', 'queued', 'ringing', 'answered', 'completed', 'failed', 'busy', 'no_answer', 'rejected']).default(''),
   sort: z.enum(['createdAt', 'direction', 'status', 'name', 'duration']).default('createdAt'),
   ascending: z.boolean().default(false),
@@ -20,7 +22,8 @@ const knownPhones: Record<string, string> = {
 
 export function directoryIndex() {
   const contacts = new Map(listContacts().flatMap(c => c.numbers.map(n => [n.number, { name: c.name, id: c.id }] as const)));
-  const names = new Map(Object.entries({ ...knownPhones, ...aliases() }));
+  const names = new Map(Object.entries({ ...(config.system ? {} : knownPhones), ...aliases() }));
+  for (const ext of config.system?.extensions ?? []) names.set(ext.number,ext.name);
   return (number: string) => {
     const contact = contacts.get(normalizeNumber(number));
     return { name: contact?.name || names.get(number), contactId: contact?.id };
@@ -42,15 +45,17 @@ export function history(query = historyRequest.parse({ action: 'history' }), lim
   const rows = db.prepare(`WITH summary AS (
     SELECT id, created_at AS createdAt, record ->> 'direction' AS direction, record ->> 'status' AS status,
       coalesce(nullif(record ->> 'remoteParty',''), CASE WHEN record ->> 'direction' = 'outbound' THEN record ->> 'destination' END) AS number,
-      record ->> '$.callerInfo.name' AS originalName,
+      record ->> '$.callerInfo.name' AS originalName, record ->> 'gateway' AS gateway,
       max(0,unixepoch(record ->> 'endedAt') - unixepoch(record ->> 'answeredAt')) AS duration
     FROM calls WHERE created_at >= ?
   ), named AS (SELECT *, party_name(number, originalName) AS name FROM summary)
-  SELECT id, createdAt, direction, status, number, name, duration FROM named
+  SELECT id, createdAt, direction, status, number, name, duration, gateway FROM named
   WHERE (? = '' OR direction = ?) AND (? = '' OR status = ? OR (? = 'active' AND status IN ('queued','ringing','answered')))
+    AND (? = '' OR gateway = ?)
     AND (? = '' OR matches_party(name,number,id))
   ORDER BY ${order} ${query.ascending ? 'ASC' : 'DESC'}, id DESC LIMIT ? OFFSET ?`)
-    .all(since, query.direction, query.direction, query.status, query.status, query.status, search, limit + 1, query.offset);
+    .all(since, query.direction, query.direction, query.status, query.status, query.status,
+      query.gateway,query.gateway,search,limit + 1, query.offset);
   return {
     rows: rows.slice(0, limit).map(row => ({ ...row, contactId: identify(String(row.number)).contactId })),
     more: rows.length > limit,

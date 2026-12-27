@@ -1,10 +1,11 @@
 # Configuration
 
 The [dashboard](dashboard.md) uses `DASHBOARD_PORT` (default `8789`). Linux development and beta
-installs default to `admin` on loopback. Set `DASHBOARD_LAN_ENABLED=true` to use `HOST_LAN_IP` on
-a trusted LAN. Set `DASHBOARD_PASSWORD` (16+ characters) to override the default or enable stable,
-Docker Desktop or a private HTTPS `DASHBOARD_ORIGIN`. [Pending settings](dashboard-settings.md)
-explain which changes need a restart or PBX reload.
+installs default to `admin` on loopback. Set your own `DASHBOARD_PASSWORD` for stable, Docker Desktop
+or LAN access (12 characters minimum). A private HTTPS `DASHBOARD_ORIGIN` needs 16 characters.
+`DASHBOARD_LAN_ENABLED=true` binds to `HOST_LAN_IP` on a trusted Linux LAN on any channel.
+`DASHBOARD_DATE_FORMAT` follows the browser unless set to `en-GB`, `en-US`, `en-AU` or `en-CA`.
+See [when changes take effect](dashboard-settings.md).
 
 Create `.env` with `./scripts/init-env.sh`. The first bridge start imports the preferences in
 [`settingKeys`](../bridge/src/config.ts), including voice, names, greetings, timeouts and costs.
@@ -13,8 +14,10 @@ For other preferences, an explicit environment value (even empty) wins over the 
 value, followed by built-in defaults. Removing the override restores the imported value.
 Recreate the bridge after editing `.env` with `docker compose up -d bridge`.
 
-Secrets, endpoints, service paths, mode, dialling permissions, screening and opt-ins such as live listen
-and transcript webhooks stay in the environment. Asterisk reads its installed configuration independently.
+The host environment still supplies bootstrap credentials, service addresses, mode, global dialling
+permissions, screening and live listening. After [phone setup](dashboard-settings.md#phones-and-assistant-connections),
+SQLite supplies the installed accounts and policies, including SIP and notification credentials.
+Asterisk reads its installed configuration independently.
 For **render** settings, run `./scripts/render-config.sh`, install the rendered files and reload Asterisk.
 See [SQLite upgrade and recovery](setup.md#sqlite-upgrade-and-recovery).
 
@@ -54,7 +57,8 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 | `XAI_REALTIME_URL` | `wss://api.x.ai/v1/realtime` | |
 | `MOCK_GROK_URL` | `ws://127.0.0.1:8091/v1/realtime` | The mock-grok container (`--profile mock`) |
 | `GROK_MODEL` | `grok-voice-latest` | |
-| `GROK_VOICE` | `eve` | |
+| `VOICE_PROVIDER` | `xai` | Installed realtime adapter. The bundled adapter uses Grok Voice |
+| `GROK_VOICE` | `eve` | Select a [built-in voice or custom ID](https://docs.grok.com/developers/model-capabilities/audio/speech-to-speech#available-voices) under **Voice & languages** |
 | `GROK_LANGUAGE_HINT` | `en` | Transcription hint |
 | `INBOUND_VOICE_LANGUAGE` / `OUTBOUND_VOICE_LANGUAGE` | `en` | Preferred spoken language for each direction, e.g. `es` or `pt-BR` |
 | `VOICE_LANGUAGE_POLICY` | `all` | `all`, `allowlist` or `blocklist` |
@@ -93,9 +97,17 @@ It publishes MCP on host loopback using `MCP_LISTEN_PORT`, with the container li
 
 ### Inbound schedules
 
-No schedule is active by default. Only calls from the two gateways are affected. First
-[install the updated dialplan](asterisk.md) with `[scheduled-ring]` and reload it for phone routes.
-Set `OWNER_TIMEZONE` to the owner's time zone. For example, save these rules as `data/schedule.json`:
+No schedule is active by default. Set `OWNER_TIMEZONE`, then create hours in **Schedules**.
+Use **Call routing → Incoming** to link them to one or more gateways. Each gateway can also
+have one regular rule outside those hours. Without a matching rule it follows screening and
+voicemail settings. [Install the dialplan](asterisk.md) with `[scheduled-ring]` for phone routes.
+
+The stored plan has a `schedules` list of `{id,name,periods}` and a `rules` list. Each period
+holds the dates or days and times. Each rule has a `line` (gateway ID), `scheduleId` (empty
+for regular answering) and routing options. Older inline arrays remain valid. The dashboard
+assigns separate schedule IDs to old rules, even when their names are identical.
+
+The CLI also accepts inline rules for existing gateways. For example, save these as `data/schedule.json`.
 
 ```json
 [
@@ -219,7 +231,7 @@ leaves no message. A new voice during the message stops playback.
 | `HANDOFF_ALLOWED_MODES` | `warm,cold,monitored` when unset | Comma-separated modes the Call Operator may request. `off` or an empty value disables all transfers. See [handoff permissions](handoff.md#handoff-permissions) |
 | `HANDOFF_DEFAULT_MODE` | `off` | `off`, `warm`, `cold` or `monitored`, for outbound calls without a `handoff` argument. Falls back to `off` if the configured mode is outside the allowlist |
 | `HANDOFF_INBOUND_MODE` | `off` | Agent handoff mode for inbound calls. Full transfer disable takes precedence |
-| `HANDOFF_TARGET` | `1006` | Extension rung through `from-internal` |
+| `HANDOFF_TARGET` | (empty) | Choose a phone for transfers, listening and ringing before voicemail |
 | `HANDOFF_CONNECT_TONE` | `true` | Play a short tone only to the person receiving the handoff once connected |
 | `HANDOFF_WAIT_AUDIO` | `ringback` | Other party's audio until connected, including during the brief. Choose `ringback`, `music` or `silence` |
 | `HANDOFF_RING_SECONDS` | `30` | |
@@ -228,10 +240,20 @@ leaves no message. A new voice during the message stops playback.
 
 ### Gateways and real-world dialling
 
+In **Settings → Gateways**, create separate Android and landline accounts. The global
+`ENABLE_REAL_WORLD_DIALLING` permission and the chosen gateway's outgoing switch must both
+be on. A landline can work by itself. Incoming calls have an independent switch. Each gateway
+has its own rate list, country filters, blocked prefixes, call limits, return number and
+notification recipient. System blocks and the bridge time limit take precedence.
+
+The environment options below describe the original file layout. Installing phone settings
+replaces the individual line settings with a SQLite profile. Home country, national and
+international prefixes, global blocks and external calling permission still apply.
+
 | Variable | Default | Notes |
 |---|---|---|
 | `ANDROID_GW_ENABLED` | `false` | **render.** Renders the Android trunk. Also the first of the two switches for real-world calls through any gateway |
-| `ENABLE_REAL_WORLD_DIALLING` | `false` | **render.** Second switch. Both must be `true` |
+| `ENABLE_REAL_WORLD_DIALLING` | `false` | **render.** Master permission for external calls in either layout |
 | `ANDROID_GW_ENDPOINT` | `android-gw` | **render.** Endpoint real-world calls use: `android-gw` or `ht813-gw` |
 | `PSTN_NATIONAL_PREFIX` | `0` | **render** too. Outbound domestic prefix in pstn mode, may be empty |
 | `PSTN_INTERNATIONAL_PREFIX` | `00` | **render** too. Outbound international prefix, e.g. `011`. Input formats are unchanged |
@@ -244,7 +266,10 @@ leaves no message. A new voice during the message stops playback.
 
 ### MCP gateway policy
 
-These bridge-only settings apply to outbound `make_call` numbers. They leave extensions, incoming calls and
+For installed profiles use **Call routing → Outgoing**. Fixed and price-based selection both
+check gateway availability. The preferred outgoing gateway also serves eligible owner phones.
+
+For file-based installations these bridge-only settings apply to outbound `make_call` numbers. They leave extensions, incoming calls and
 direct owner dialling unchanged. Both global switches and confirmation are still required. Apply changes with
 `docker compose up -d bridge`. The PBX must already have the chosen endpoint.
 
@@ -276,7 +301,7 @@ MCP_LANDLINE_DIAL_FORMAT=pstn
 
 ### Automatic gateway selection
 
-`MCP_GATEWAY_MODE=fixed` is the default and preserves the existing route without an availability check.
+On file-based installations, `MCP_GATEWAY_MODE=fixed` is the default and preserves the existing route without an availability check.
 Set `MCP_GATEWAY_MODE=auto` to compare [carrier rates](#carrier-rates) on enabled lines. For example:
 
 ```dotenv

@@ -1,14 +1,15 @@
 # Voice Calls dashboard
 
-On Linux, `UPDATE_TRACK=development` and `UPDATE_TRACK=beta` start the [dashboard](http://127.0.0.1:8789/)
-with the default password `admin`. To open it from another device on a trusted LAN, set
-`DASHBOARD_LAN_ENABLED=true` in `.env`. Visit `http://<HOST_LAN_IP>:8789/` using the bridge's
-private IPv4 address. This moves the listener from loopback to that address. HTTP is unencrypted.
+The [dashboard](http://127.0.0.1:8789/) listens on this computer by default.
+On stable releases, set a separate `DASHBOARD_PASSWORD` to enable it. On Linux, development
+and beta accept `admin` only on loopback when no password has been set. Use at least 12
+characters for local access or 16 with a private HTTPS proxy. Never reuse `MCP_TOKEN`.
 
-Stable, Docker Desktop and HTTPS proxies require a separate `DASHBOARD_PASSWORD`. Set a unique
-password of at least 16 characters to enable access there or override the development default.
-Keep it separate from `MCP_TOKEN`. Set `DASHBOARD_PORT` to change the port. On Linux, apply changes
-when idle with `docker compose up -d --build bridge`.
+On a trusted private Linux network, set your password and enable **Settings → Dashboard →
+Allow access on the local network** on any release channel. This moves the listener to
+`http://<HOST_LAN_IP>:8789/`. Local HTTP is unencrypted. To configure it during installation,
+set `DASHBOARD_LAN_ENABLED=true` and a private IPv4 address in `HOST_LAN_IP`. Change the
+port with `DASHBOARD_PORT`. [Apply dashboard changes](dashboard-settings.md) when idle.
 
 On [Docker Desktop](desktop.md), add the dashboard overlay when starting or recreating the stack.
 
@@ -34,8 +35,8 @@ then accepts only that origin and sets a secure cookie. Forward WebSocket upgrad
 
 ## Everyday use
 
-- **Overview** shows recent calls, phones and what would happen to incoming calls now.
-  Select a phone to rename it. The name stays local to the dashboard. Secure WebSockets on
+- **Overview** shows recent calls, phone and gateway status, and how incoming calls will be handled now.
+  Select a phone to rename it or edit its extension. Secure WebSockets on
   HTTPS and server-sent events on local HTTP signal changes without carrying call details.
   The dashboard also checks every 30 seconds for
   time-based changes and registrations. An unavailable reading shows when the phone was last seen.
@@ -43,13 +44,16 @@ then accepts only that origin and sets a secure cookie. Forward WebSocket upgrad
   The installed version comes from the last [host check](updates.md). Local builds may have no
   comparable revision. Run another host check after replacing the image manually.
 - **Call history** filters as you type. Search by name, number or call ID, choose a period,
-  direction or status and select a column heading to sort. Select a call for more detail.
+  direction, gateway or status and select a column heading to sort. Select a call for more detail.
   Use **Add contact** to save an unfamiliar number. Both directions use current contact names.
-- **Expected calls** lets a number through screening for a limited time. Select **Expect a call**
-  and enter a distinctive phrase, what the assistant can do and what needs your approval.
-  The window starts immediately and defaults to 72 hours. The assistant needs a matching
-  number and spoken phrase before it can use the task details. The [usual callback rules](mcp.md#return-call-tasks)
-  still apply. Closing a request stops any active assistant call using it.
+- **Expected calls** admits a number or all current numbers on one contact through screening
+  for three days unless you choose another deadline. A matching phrase is optional for calls
+  you add here. Without one, the assistant uses the instructions after the matching caller speaks.
+  Use a phrase for sensitive requests. Caller ID alone does not prove identity.
+  Removed numbers stop matching. Edit and save the request to include newly added numbers.
+  Open the request to edit it or close it as handled or cancelled. Closing also ends any active
+  assistant call using the request. [Automated callbacks](mcp.md#return-call-tasks) still require
+  the original number and a phrase.
 - **Contacts** manages caller access per number. Contact only keeps screening in place.
   Trusted bypasses screening. Reserve Owner for your own personal numbers.
   Caller ID can be spoofed. Verify sensitive requests separately. Review proposed notes before saving.
@@ -61,12 +65,28 @@ prompt files into SQLite. Changes to those source files subsequently have no eff
 the imported records. Manage access in **Contacts** and prompts in **Instructions**.
 Review old entries before upgrading. Keep your installation files private.
 
-- **Call routing → Who answers** shows the regular answering policy and exceptions. Try a line,
-  caller type and time to see the result. The time picker uses your device’s time zone.
-  The result shows the schedule’s local time. Specific dates beat date ranges and weekly rules.
-- **Which line to use** lets you select a preferred outgoing line or compare prices on idle
-  lines. Connect an Android phone or a landline adapter under **Phone lines**.
-  Siperb is a phone for transfers. Check a destination without dialling it.
+- **Schedules** stores named hours. Add weekdays, specific dates or several periods for a split shift.
+  **Use in routing** links a schedule to a gateway. Edits affect every linked rule.
+- **Call routing → Incoming** lets you choose a gateway, set regular answering and add rules for
+  saved schedules. Ring a specific extension, choose what happens if nobody answers, or go straight
+  to the assistant or voicemail. Under **Edit screening**, use the shared setting or choose a phone
+  or busy signal for unknown callers on that gateway. Screening runs before the assistant or voicemail
+  answers. A rule that rings a phone still rings it first. Test a caller type against a schedule or a date in the configured
+  time zone. Individual dates take priority over date ranges, then weekly hours.
+- **Call routing → Outgoing** selects a gateway or compares prices on available gateways. Test a
+  number without placing a call. If external calling is off, the test assumes the configured
+  outgoing gateways are available. Each gateway has its own limits, prices and restrictions.
+- **Settings → Gateways** connects Android phones and landline adapters. Give each a name and a
+  separate sign-in. Turn incoming and outgoing calls on independently. External calls also need
+  the installation-wide permission.
+- **Settings → Extensions** manages local phones and provider accounts, including Siperb.
+  Add the server under **SIP providers** first. Choose a transfer phone in **Call transfers**.
+  With no phone selected, transfers are off.
+- **Settings → Assistants** groups notifications and assistant access. Each connection needs a
+  compatible webhook. Assign it in a gateway or use it for unassigned calls. Each call sends
+  events to at most one connection. Sharing transcripts is a separate choice per connection.
+- **Settings → Dashboard** follows your browser’s date and time preferences unless you choose
+  a region. Date entry controls follow the browser or operating system.
 - **Instructions** separates answering guidance, standing instructions, operator replies
   and the advanced conversation template. Keep private background out of global instructions.
 - **Settings** groups controls by task. Use search to find advanced settings.

@@ -2,7 +2,7 @@ import { AnswerDetector, answerTool, operatorMenuKey, type AnswerKind } from './
 import type { Runtime } from './call-types.ts';
 import { config, parseCallbackNumber } from './config.ts';
 import type { GatewayId } from './gateways.ts';
-import { GrokSession } from './grok.ts';
+import { voiceProvider, type VoiceSession } from './voice-provider.ts';
 import * as playback from './playback.ts';
 
 export interface OutboundVoicemailInput {
@@ -58,8 +58,8 @@ function voiceConfig() {
 export class OutboundAnswer {
   readonly detector = new AnswerDetector();
   private phase: 'listening' | 'ringing' | 'preparing' | 'speaking' | 'ended' | 'human' = 'listening';
-  private classifier?: GrokSession;
-  private speaker?: GrokSession;
+  private classifier?: VoiceSession;
+  private speaker?: VoiceSession;
   private priorSeconds = 0;
   private priorTextItems = 0;
   private deadline?: NodeJS.Timeout;
@@ -106,15 +106,9 @@ export class OutboundAnswer {
     this.considerAnswer();
   }
 
-  private async connect(voice: GrokSession): Promise<void> {
-    const live = config.mode === 'live';
-    const url = `${live ? config.liveUrl : config.mockUrl}?model=${encodeURIComponent(config.model)}`;
-    await voice.connect(url, live ? config.xaiKey : 'mock-key');
-  }
-
   async start(): Promise<void> {
     if (this.classifier || this.phase !== 'listening') return;
-    const voice = new GrokSession(this.rt.rec.id);
+    const voice = voiceProvider().create(this.rt.rec.id);
     this.classifier = voice;
     voice.on('event', event => {
       if (this.classifier === voice && (this.phase === 'listening' || this.phase === 'ringing')) this.classifyEvent(voice, event);
@@ -124,7 +118,7 @@ export class OutboundAnswer {
       if (this.phase === 'listening') this.finish('skipped', 'voice_error');
     });
     try {
-      await this.connect(voice);
+      await voiceProvider().connect(voice);
       if (this.classifier !== voice || this.phase !== 'listening') { voice.close(); return; }
       voice.send({ type: 'session.update', session: {
         ...voiceConfig(), turn_detection: { type: 'server_vad' },
@@ -138,7 +132,7 @@ export class OutboundAnswer {
     }
   }
 
-  private classifyEvent(voice: GrokSession, event: any): void {
+  private classifyEvent(voice: VoiceSession, event: any): void {
     const previous = this.detector.kind;
     let transcript: string | undefined;
     if (event.type === 'conversation.item.input_audio_transcription.completed' && typeof event.transcript === 'string') {
@@ -231,14 +225,14 @@ export class OutboundAnswer {
     this.deadline = setTimeout(() => {
       this.finish(this.phase === 'speaking' ? 'attempted' : 'skipped', 'playback_timeout');
     }, PLAY_MS);
-    const voice = new GrokSession(this.rt.rec.id);
+    const voice = voiceProvider().create(this.rt.rec.id);
     this.speaker = voice;
     voice.on('event', event => this.messageEvent(voice, event));
     voice.on('close', () => {
       if (this.speaker === voice) this.finish(this.phase === 'speaking' ? 'attempted' : 'skipped', 'voice_error');
     });
     try {
-      await this.connect(voice);
+      await voiceProvider().connect(voice);
       if (this.speaker !== voice || this.phase !== 'preparing' || this.rt.ended || this.rt.ending) { voice.close(); return; }
       if (!this.detector.recordingReady) { this.finish('skipped', 'no_recording_cue'); return; }
       if (!this.callbackEnabled()) { this.finish('skipped', 'callback_task_required'); return; }
@@ -257,7 +251,7 @@ export class OutboundAnswer {
     }
   }
 
-  private messageEvent(voice: GrokSession, event: any): void {
+  private messageEvent(voice: VoiceSession, event: any): void {
     if (this.speaker !== voice || this.phase !== 'speaking' || this.rt.ended || this.rt.ending) return;
     switch (event.type) {
       case 'response.output_audio.delta':

@@ -1,5 +1,7 @@
 import { $, html, icon, human, button, options, select, input, check, finder, link } from './view.js';
-import { sections, lineSections, names, hints, choices } from './labels.js';
+import { countryOptions, multi, extensionChoices, durationControl, lengthText } from './controls.js';
+import { equipmentPanel } from './equipment.js';
+import { sections, lineSections, names, hints, choices, groups } from './labels.js';
 
 const languageNames = new Intl.DisplayNames('en', { type: 'language', fallback: 'none' });
 const languages = [];
@@ -7,7 +9,7 @@ for (const first of 'abcdefghijklmnopqrstuvwxyz') {
   for (const last of 'abcdefghijklmnopqrstuvwxyz') {
     const code = first + last;
     const name = languageNames.of(code);
-    if (name) languages.push([code, name]);
+    if (name && new Intl.Locale(code).language === code && !languages.some(l=>l[1]===name)) languages.push([code,name]);
   }
 }
 languages.sort((a,b) => a[1].localeCompare(b[1]));
@@ -26,11 +28,23 @@ const fieldsFor = section => sections[section] || lineSections[section];
 export function notices(settings) {
   if (!settings.restart) return '';
   const pending = settings.fields.filter(f => f.pending);
-  const list = deployment => pending.filter(f => !!f.deployment === deployment).map(f => names[f.key]).join(' · ');
-  return html`<details class="notice"><summary>${settings.apply ? 'Saved · Installation needed' : 'Saved · Waiting for the phone system to be idle'} (${pending.length})</summary>
+  const list = deployment => [...pending.filter(f => !!f.deployment === deployment).map(f => names[f.key]),
+    ...(deployment && settings.system.pending ? ['Phones & connections'] : [])].join(' · ');
+  const {system,plan} = settings;
+  const missing = system.unlinked ?? [];
+  const incomplete = system.pending && (system.incomplete?.length || missing.length);
+  return html`<details class="notice" ${incomplete?'open':''}><summary>${incomplete ? 'Finish setup before installing' : settings.apply ? 'Saved · Installation needed' : 'Saved · Waiting for the phone system to be idle'} (${pending.length + Number(settings.system.pending)})</summary>
     ${settings.apply ? html`<p><strong>Installation</strong> · ${list(true)}</p>` : ''}
     ${settings.preferences ? html`<p><strong>Preferences</strong> · ${list(false)}</p>` : ''}
-    <ol>${settings.notices.map(text => html`<li>${text}</li>`)}</ol>
+    ${incomplete ? html`<div class="row wrap">
+      ${['providers','extensions','gateways','assistants'].flatMap(key=>system[key]
+        .filter(item=>system.incomplete.includes(item.id))
+        .map(item=>link('Set up '+item.name,'equipment',key+':'+item.id)))}
+      ${missing.includes('HANDOFF_TARGET') ? link('Choose a transfer phone','goSettings','transfer') : ''}
+      ${missing.includes('SCREENED_RING_EXTENSION') ? link('Choose where unknown callers go','goSettings','answering') : ''}
+      ${system.unassigned.map(i=>link('Review '+(plan.schedules.find(s=>s.id===plan.rules[i].scheduleId)?.name || 'regular answering rule'),'rule',i))}
+      </div>` :
+      html`<ol>${settings.notices.map(text => html`<li>${text}</li>`)}</ol>`}
     <div class="row wrap">${settings.preferences ? button('Apply preferences now','activate') : ''}
     ${settings.apply ? button('Discard installation changes','discardDeployment','','danger') : ''}</div></details>`;
 }
@@ -44,90 +58,110 @@ export function entry(key, value = '') {
       ${select('Language','language',languageOptions(item.language || 'en'),item.language || 'en')}
       ${input('When to use it (optional)','when',item.when)}
       <label>Opening line<textarea name="text" rows="3" required maxlength="1000">${item.text}</textarea></label></div>`;
-  } else if (key.endsWith('_RATES')) {
-    const [prefix, price] = value.split(':');
-    controls = html`<div class="fields">${input('Number prefix','prefix',prefix,'tel',true)}
-      <label>Price per minute<input name="price" type="number" value="${price}" required min="0" step="any"></label></div>`;
-  } else if (key === 'VOICE_LANGUAGES') {
-    controls = html`<select name="item" aria-label="Language">${options(languageOptions(value), value || 'en')}</select>`;
   } else {
-    controls = html`<input name="item" aria-label="${names[key]}" value="${value}" required placeholder="${key.includes('COUNTRIES') ? 'Calling code, e.g. 44' : key === 'DENIED_PREFIXES' ? '+1900' : 'Extension'}">`;
+    controls = html`<input name="item" aria-label="Blocked number prefix" value="${value}" required placeholder="+1900">`;
   }
   return html`<div class="entry">${controls}<button type="button" class="icon" aria-label="Remove entry" data-do="removeEntry">${icon('close')}</button></div>`;
 }
 
 function collection(key, value) {
   const items = key === 'VOICE_GREETINGS' ? JSON.parse(value || '[]') : split(value);
-  const label = key === 'VOICE_GREETINGS' ? 'Add greeting' : key.endsWith('_RATES') ? 'Add rate' :
-    key === 'VOICE_LANGUAGES' ? 'Add language' : key === 'ALLOWED_EXTENSIONS' ? 'Add extension' :
-    key === 'DENIED_PREFIXES' ? 'Add prefix' : 'Add calling code';
+  const label = key === 'VOICE_GREETINGS' ? 'Add greeting' : 'Add prefix';
   return html`<div class="collection"><div class="entries">${items.map(item => entry(key,item))}</div>
     ${button(label,'addEntry',key,'link','add')}</div>`;
 }
 
-function choicesFor(f, settings) {
-  const { key, value } = f;
-  if (key === 'OWNER_TIMEZONE') return include(Intl.supportedValuesOf('timeZone').map(t => [t,t.replaceAll('_',' ')]), 'UTC').concat(
-    value !== 'UTC' && !Intl.supportedValuesOf('timeZone').includes(value) ? [[value,value]] : []);
-  if (key === 'MCP_CARRIER_CURRENCY') return Intl.supportedValuesOf('currency').map(t => [t,t]);
+function choicesFor(f,settings) {
+  const {key,value} = f;
+  if (key === 'DASHBOARD_DATE_FORMAT') {
+    const date = new Date(2026,11,28,16,30);
+    return f.options.map(v=>[v,({browser:'Browser', 'en-GB':'UK','en-AU':'Australia','en-US':'US','en-CA':'Canada'})[v] +
+      ' · ' + date.toLocaleString(v === 'browser' ? globalThis.navigator?.languages : v,{dateStyle:'short',timeStyle:'short'})]);
+  }
+  if (key === 'HOME_COUNTRY_CODE') return [['','International numbers only'],...include(countryOptions(settings),value,'+'+value)];
+  if (key === 'OWNER_TIMEZONE') return include(include(Intl.supportedValuesOf('timeZone')
+    .map(t=>[t,t.replaceAll('_',' ')]),'UTC'),value);
+  if (key === 'GROK_VOICE') {
+    const presets = settings.voiceProviders.find(p=>p.id===get(settings,'VOICE_PROVIDER'))?.voices ?? ['eve'];
+    return [...presets.map(id=>[id,human(id)]),['', 'Custom voice…']];
+  }
+  if (key === 'VOICE_PROVIDER') return settings.voiceProviders.map(p=>[p.id,p.name]);
+  if (key === 'MCP_CARRIER_CURRENCY') return Intl.supportedValuesOf('currency').map(t=>[t,t]);
   if (key.endsWith('_VOICE_LANGUAGE') || key === 'GROK_LANGUAGE_HINT') return languageOptions(value);
   if (key === 'VOICEMAIL_MODE') return [['off','Assistant'],['always','Voicemail'],['unavailable','Ring me, then voicemail']];
-  if (!f.options) return;
-  const primary = get(settings, 'MCP_GATEWAY') || (get(settings,'ANDROID_GW_ENDPOINT') === 'ht813-gw' ? 'landline' : 'android');
-  const legacy = get(settings,'ANDROID_GW_ENDPOINT') === 'ht813-gw' ? 'landline' : 'android';
-  const line = key.includes('ANDROID') ? 'android' : 'landline';
-  const inherited = key === 'MCP_GATEWAY' ? 'Follow phone system (' + human(legacy) + ')' :
-    key === 'MCP_GATEWAY_FALLBACK' ? 'Do not call' :
-    key.endsWith('_ENABLED') ? 'Only when preferred (' + (primary === line ? 'on' : 'off') + ')' :
-    'Use ' + choices[legacy === line ? get(settings,'GW_DIAL_FORMAT') : line === 'android' ? 'e164' : 'pstn'];
-  return include(f.options.map(id => [id, id ? choices[id] || human(id) : inherited]), value);
+  if (['HANDOFF_TARGET','SCREENED_RING_EXTENSION'].includes(key)) {
+    return [['',key === 'HANDOFF_TARGET' ? 'No transfer phone' : 'Busy signal'],...extensionChoices(settings,value)];
+  }
+  return f.options?.map(id=>[id,choices[id] || human(id)]);
 }
 
-function field(f, settings) {
-  const { key, value, secret } = f;
+const minutes = ['HANDOFF_MONITOR_MAX_SECONDS','DEFAULT_CALL_SECONDS','MAX_CALL_SECONDS','OPERATOR_QUESTION_TIMEOUT_SECONDS'];
+function field(f,settings) {
+  const {key,value,secret} = f;
   const toggle = f.options?.length === 2 && f.options.includes('true');
   const label = names[key];
   const list = choicesFor(f,settings);
   let hint = hints[key];
   let control;
+  if (key === 'DASHBOARD_LAN_ENABLED' && (settings.desktop || get(settings,'DASHBOARD_ORIGIN'))) return '';
   if (toggle) {
     control = html`<input type="checkbox" role="switch" name="${key}" ${value === 'true' ? 'checked' : ''}>`;
+  } else if (key === 'GROK_VOICE') {
+    const custom = !list.some(([id])=>id === value.toLowerCase());
+    control = html`<select name="GROK_VOICE">${options(list,custom?'':value.toLowerCase())}</select>
+      <label id="customVoice">Custom voice ID<input name="customVoiceId" maxlength="150" value="${custom?value:''}" required></label>`;
+  } else if (key === 'VOICE_LANGUAGES') {
+    const policy = get(settings,'VOICE_LANGUAGE_POLICY');
+    const picked = policy === 'all' ? [] : split(value);
+    const entries = picked.reduce((l,code)=>include(l,code,defaultLanguage(code)),languages);
+    control = html`${multi(key,entries,picked,'Any language',label)}
+      <details class="small-option" ${policy === 'blocklist' ? 'open':''}><summary>Language restrictions</summary>
+        ${check('Block the selected languages','exclude',policy === 'blocklist')}</details>`;
+    hint = 'Leave empty to allow any language.';
   } else if (key === 'HANDOFF_ALLOWED_MODES') {
-    control = html`<div class="multi">${['warm','cold','monitored'].map(mode => check(choices[mode], key, split(value).includes(mode), mode))}</div>`;
+    control = multi(key,['warm','cold','monitored'].map(mode=>[mode,choices[mode]]),split(value),'Transfers off',label);
   } else if (key === 'UPDATE_MAINTENANCE_WINDOW') {
     const [start,end] = value.split('-');
     control = html`<div class="fields">${input('From','start',start,'time')}${input('Until','end',end,'time')}</div>`;
-  } else if (/(?:_RATES|_COUNTRIES)$|^(?:VOICE_GREETINGS|VOICE_LANGUAGES|DENIED_PREFIXES|ALLOWED_EXTENSIONS)$/.test(key)) {
-    if (key.endsWith('_RATES')) hint = 'In ' + get(settings,'MCP_CARRIER_CURRENCY') + '. The longest matching prefix wins.';
-    if (key.endsWith('_COUNTRIES')) hint = 'Leave empty for no added restriction.';
+  } else if (['VOICE_GREETINGS','DENIED_PREFIXES'].includes(key)) {
     control = collection(key, value);
+  } else if (key.endsWith('_MS')) {
+    const scale = key === 'SCREENED_CALL_DEBOUNCE_MS' ? 60000 : 1000;
+    control = html`<div class="with-unit"><input name="${key}" data-scale="${scale}" type="number" value="${Number(value)/scale}"
+      min="${key === 'CALL_WEBHOOK_TIMEOUT_MS' ? 0.001 : 0}" step="any" required><span>${scale===60000?'min':'seconds'}</span></div>`;
+  } else if (key.endsWith('_SECONDS')) {
+    control = durationControl(key,value,minutes.includes(key));
+  } else if (key === 'VOICE_PROVIDER' && list.length === 1) {
+    control = html`<strong class="provider-name">${icon('activity')}${list[0][1]}</strong>`;
   } else if (list) {
-    control = html`<select name="${key}">${options(list, value)}</select>`;
+    control = html`<select name="${key}">${options(list,value)}</select>`;
+    if (['HANDOFF_TARGET','SCREENED_RING_EXTENSION'].includes(key) && !settings.system.extensions.length) {
+      control = html`${control}${link('Set up an extension','section','extensions')}`;
+    }
   } else if (['VOICEMAIL_GREETING','DISCLOSURE_TEXT','INBOUND_DISCLOSURE_TEXT'].includes(key)) {
     control = html`<textarea name="${key}" rows="3" maxlength="1000">${value}</textarea>`;
   } else if (secret) {
     const placeholder = f.configured ? 'Saved · type to replace' : key === 'DASHBOARD_PASSWORD' ?
-      'Using the development password' : key.endsWith('_URL') && key !== 'CALL_WEBHOOK_URL' ? 'Built-in address' : 'Not set';
+      'Set a password' : key.endsWith('_URL') ? 'Built-in address' : 'Not set';
+    if (key === 'DASHBOARD_PASSWORD' && get(settings,'DASHBOARD_ORIGIN')) hint = 'Use 16 or more characters with an HTTPS proxy.';
     control = html`<input name="${key}" type="password" placeholder="${placeholder}" autocomplete="new-password">
-      ${f.configured && /^(CALL_WEBHOOK_URL|XAI_API_KEY|CALL_WEBHOOK_SECRET|SIPERB_PASSWORD)$/.test(key) ?
-        check('Remove saved value','clear_' + key,false) : ''}`;
+      ${f.configured && key === 'XAI_API_KEY' ? check('Remove saved key','clear_' + key,false) : ''}`;
   } else {
-    const numeric = /(_SECONDS|_MS|_PORT|_CHARS|^MAX_CONCURRENT_CALLS)$|^COST_/.test(key);
-    const placeholder = key === 'AI_CALLER_ID_NAME' ? get(settings,'AGENT_NAME') :
-      key === 'SCREENED_RING_EXTENSION' ? 'Busy signal' : key.endsWith('_CALLBACK_NUMBER') ? '+ and country code' :
-      key.endsWith('_ENDPOINT') ? (key.includes('LANDLINE') ? 'ht813-gw' : 'android-gw') : '';
-    const extension = key === 'HANDOFF_TARGET' || key === 'SCREENED_RING_EXTENSION';
-    control = html`<input name="${key}" type="${numeric ? 'number' : 'text'}" value="${value}" autocomplete="off"
-      ${extension ? html`list="phones" pattern="[0-9]{3,7}"` : ''}
-      step="${key.startsWith('COST_') ? 'any' : '1'}" placeholder="${placeholder}">
-      ${extension ? html`<small class="phone-name"></small>` : ''}`;
+    const numeric = /(_PORT|_CHARS|^MAX_CONCURRENT_CALLS)$|^COST_/.test(key);
+    const placeholder = key === 'AI_CALLER_ID_NAME' ? get(settings,'AGENT_NAME') : key === 'OWNER_NAME' ? 'Your name' : '';
+    const text = key === 'OWNER_NAME' && value === 'the owner' ? '' : value;
+    control = html`<input name="${key}" type="${numeric?'number':'text'}" value="${text}" autocomplete="off"
+      step="${key.startsWith('COST_')?'any':'1'}" placeholder="${placeholder}">`;
   }
-  const fallback = list?.find(([id]) => id === f.fallback)?.[1] ?? choices[f.fallback] ?? f.fallback;
-  const showDefault = !secret && (fallback || key === 'AI_CALLER_ID_NAME') && fallback.length < 56 && !['VOICE_GREETINGS','HANDOFF_ALLOWED_MODES','DENIED_PREFIXES','ALLOWED_EXTENSIONS'].includes(key);
-  return html`<div class="setting ${toggle ? 'toggle' : ''}" data-key="${key}">
-    <div><label id="label-${key}" for="field-${key}">${label}${f.pending ? html`<span class="pending">Pending</span>` : ''}</label>
-    ${hint ? html`<small id="hint-${key}">${hint}</small>` : ''}${showDefault ? html`<small class="default" ${value === f.fallback ? 'hidden' : ''}>Default · ${fallback || 'Assistant name'} ${button('Reset','resetField',key,'link')}</small>` : ''}</div>
-    <div class="control">${control}</div></div>`;
+  const fallback = key.endsWith('_SECONDS') ? lengthText(+f.fallback) : key.endsWith('_MS') ? lengthText(+f.fallback/1000) :
+    list?.find(([id])=>id===f.fallback)?.[1] ?? choices[f.fallback] ?? f.fallback;
+  const reset = !secret && !toggle && fallback && fallback.length < 65 && !['OWNER_NAME','AGENT_NAME','VOICE_GREETINGS',
+    'HANDOFF_TARGET','HANDOFF_ALLOWED_MODES','DENIED_PREFIXES','VOICE_LANGUAGES','VOICE_PROVIDER','AI_CALLER_ID_NAME'].includes(key);
+  return html`<div class="setting ${toggle?'toggle':''}" data-key="${key}">
+    <div><label id="label-${key}" for="field-${key}">${label}${f.pending ? html`<span class="pending">Pending</span>`:''}</label>
+      ${hint ? html`<small id="hint-${key}">${hint}</small>`:''}
+      ${reset ? html`<small class="default" ${value===f.fallback?'hidden':''}>${button('Reset to '+fallback,'resetField',key,'link')}</small>`:''}
+    </div><div class="control">${control}</div></div>`;
 }
 
 export function formChanges(form) {
@@ -137,20 +171,27 @@ export function formChanges(form) {
     const key = row.dataset.key;
     const control = form.elements.namedItem(key);
     let value = data.get(key);
-    if (row.querySelector('.collection')) {
+    if (key === 'GROK_VOICE') {
+      value ||= data.get('customVoiceId').trim();
+      if (!value) throw new Error('Enter a custom voice ID or choose a voice from the list.');
+    } else if (row.querySelector('.collection')) {
       const items = [...row.querySelectorAll('.entry')].map(item => {
         const fields = Object.fromEntries([...item.querySelectorAll('[name]')].map(el => [el.name,el.value.trim()]));
         if (key === 'VOICE_GREETINGS') {
+          fields.id = fields.id.replace(/\s+/g,'-');
           if (!/^[a-zA-Z0-9_-]{1,48}$/.test(fields.id)) throw new Error('Use up to 48 letters, numbers, dashes or underscores for the greeting name.');
           if (!fields.when) delete fields.when;
           return fields;
         }
-        if (key.endsWith('_RATES')) return fields.prefix + ':' + fields.price;
         return fields.item;
       });
       value = key === 'VOICE_GREETINGS' ? JSON.stringify(items) : items.join(',');
+    } else if (key === 'VOICE_LANGUAGES') {
+      value = data.getAll(key).join(',');
+      changes.VOICE_LANGUAGE_POLICY = !value ? 'all' : data.get('exclude') ? 'blocklist' : 'allowlist';
     } else if (key === 'HANDOFF_ALLOWED_MODES') value = data.getAll(key).join(',') || 'off';
     else if (key === 'UPDATE_MAINTENANCE_WINDOW') value = data.get('start') || data.get('end') ? data.get('start') + '-' + data.get('end') : '';
+    else if (control?.dataset.scale) value = String(Math.round(Number(value)*Number(control.dataset.scale)));
     else if (control.type === 'checkbox') value = String(control.checked);
     else if (control.type === 'password') {
       if (data.get('clear_' + key)) value = '';
@@ -164,21 +205,10 @@ export function formChanges(form) {
   return changes;
 }
 
-export function prepareFields(search = '', phones = {}) {
-  if ($('.phone-name')) {
-    $('#settings').insertAdjacentHTML('beforeend',html`<datalist id="phones">
-      ${Object.entries(phones).filter(([id]) => /^\d{3,7}$/.test(id)).map(([id,name]) => html`<option value="${id}">${name}</option>`)}
-    </datalist>`);
-    for (const label of document.querySelectorAll('.phone-name')) {
-      const input = label.previousElementSibling;
-      const update = () => { label.textContent = Object.hasOwn(phones,input.value) ? phones[input.value] : ''; };
-      input.addEventListener('input',update);
-      update();
-    }
-  }
+export function prepareFields(search = '') {
   for (const row of document.querySelectorAll('.setting')) {
     const key = row.dataset.key;
-    const el = key !== 'HANDOFF_ALLOWED_MODES' && row.querySelector('[name="' + key + '"]');
+    const el = row.querySelector('[name="' + key + '"]');
     if (el) el.id = 'field-' + key;
     else {
       row.setAttribute('role','group');
@@ -198,12 +228,30 @@ export function dependencies() {
     const row = field(key);
     if (row) row.hidden = !visible && !row.hasAttribute('data-edited') && !row.classList.contains('matched');
   };
-  show('VOICE_LANGUAGES',value('VOICE_LANGUAGE_POLICY') !== 'all');
+  const customVoice = $('#customVoice');
+  if (customVoice) customVoice.querySelector('input').disabled = customVoice.hidden = !!value('GROK_VOICE');
+  const transfer = value('HANDOFF_TARGET');
+  const allowed = field('HANDOFF_ALLOWED_MODES')?.querySelector('select');
+  if (allowed) {
+    const active = !!transfer && !!allowed.selectedOptions.length;
+    show('HANDOFF_ALLOWED_MODES',!!transfer);
+    show('HANDOFF_INBOUND_MODE',active);
+    show('HANDOFF_DEFAULT_MODE',active);
+    const listen = field('LIVE_LISTEN_ENABLED').querySelector('input').checked;
+    show('LIVE_LISTEN_ENABLED',!!transfer || listen);
+    show('LIVE_LISTEN_TAKEOVER_KEY',listen && active);
+    for (const name of ['HANDOFF_CONNECT_TONE','HANDOFF_WAIT_AUDIO','HANDOFF_RING_SECONDS','HANDOFF_BRIEF_MAX_SECONDS','HANDOFF_MONITOR_MAX_SECONDS']) {
+      show(name,active || (listen && name==='HANDOFF_RING_SECONDS'));
+    }
+    const advanced = document.querySelector('#settings details.advanced');
+    if (advanced) advanced.hidden = !advanced.querySelector('.setting:not([hidden])');
+  }
+  show('INBOUND_DISCLOSURE_TEXT',field('DISCLOSURE_GREETING')?.querySelector('input').checked);
+  show('DISCLOSURE_TEXT',field('DISCLOSURE_GREETING')?.querySelector('input').checked);
   show('VOICEMAIL_GREETING',value('VOICEMAIL_MODE') !== 'off');
   show('VOICEMAIL_RING_SECONDS',value('VOICEMAIL_MODE') === 'unavailable');
   show('VOICEMAIL_MAX_SECONDS',value('VOICEMAIL_MODE') !== 'off');
   show('SCREENED_RING_EXTENSION',field('INBOUND_SCREENING')?.querySelector('input').checked);
-  show('MCP_GATEWAY_FALLBACK',value('MCP_GATEWAY_MODE') === 'auto');
   show('UPDATE_MAINTENANCE_WINDOW',field('UPDATE_AUTO_INSTALL')?.querySelector('input').checked);
 }
 
@@ -219,49 +267,35 @@ export function settingsForm(settings, section, search = '') {
   </form>`;
 }
 
-export function linesList(settings, showOutgoing = true) {
-  const lines = [['android','ANDROID_GW_ENABLED'],['landline','HT813_GW_ENABLED'],['siperb','SIPERB_ENABLED']];
-  const connected = lines.filter(([,key]) => get(settings,key) === 'true');
-  const available = lines.filter(([,key]) => get(settings,key) !== 'true');
-  const item = ([id,key]) => html`<div class="line"><div class="row">${icon(lineSections[id][1])}
-    <div><strong>${lineSections[id][0]}</strong><small>${id === 'android' ? 'Mobile gateway' : id === 'landline' ? 'HT813 adapter' : 'Phone app for transfers'}</small></div></div>
-    ${button(get(settings,key) === 'true' ? 'Edit' : 'Set up','section',id)}</div>`;
-  return html`<section class="panel"><div class="panelhead"><h2>Phone lines</h2>${showOutgoing ? link('Outgoing calls','section','outgoing') : ''}</div>
-    ${connected.map(item)}
-    ${available.length ? html`<details class="advanced" ${connected.length ? '' : 'open'}><summary>Add a line</summary>${available.map(item)}</details>` : ''}
-    </section>`;
-}
-
-function match(key, query) {
+function match(key,query) {
   return [names[key],key,hints[key]].join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }
-
-export function sectionMenu(current, query = '') {
-  const more = ['provider','notifications','clients','phones'];
-  const item = ([id,[label,glyph,main,advanced]]) => {
-    const matches = (main + ' ' + advanced).split(' ').filter(k => k && match(k,query));
-    if (!query && lineSections[id]) return [];
-    if (query && !matches.length && !label.toLowerCase().includes(query.toLowerCase())) return [];
-    return html`<button type="button" data-do="section" data-id="${id}" class="nav ${id === current ? 'current' : ''}" aria-pressed="${id === current}">
-      ${icon(glyph)}<span>${label}${query && matches.length ? html`<small>${names[matches[0]]}</small>` : ''}</span></button>`;
+const parents = {outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
+export function sectionMenu(current,query = '') {
+  const selected = parents[current] || current;
+  const item = id=>{
+    const [label,glyph,main,advanced] = fieldsFor(id);
+    const synonyms = {gateways:'android landline gateway rates costs calling limits',extensions:'phones siperb extension',
+      assistants:'notifications webhook openclaw dots hermes',providers:'siperb',voice:'language'};
+    const matches = (main + ' ' + advanced).split(' ').filter(k=>k && match(k,query));
+    if (query && !matches.length && ![label,synonyms[id]].join(' ').toLowerCase().includes(query.toLowerCase())) return [];
+    return html`<button type="button" data-do="section" data-id="${id}" class="nav ${id === selected?'current':''}" aria-pressed="${id === selected}">
+      ${icon(glyph)}<span>${label}${query && matches.length?html`<small>${names[matches[0]]}</small>`:''}</span></button>`;
   };
   if (query) {
-    const results = Object.entries({...sections,...lineSections}).flatMap(item);
+    const results = Object.keys({...sections,...lineSections}).flatMap(item);
     return html`${results.length ? results : html`<p class="empty">No matching settings</p>`}`;
   }
-  const common = Object.entries(sections).filter(([id]) => !more.includes(id));
-  const advanced = Object.entries(sections).filter(([id]) => more.includes(id));
-  const mobile = entries => options(entries.map(([id,[label]]) => [id,label]),lineSections[current] ? 'lines' : current);
-  return html`<select id="sectionPicker" aria-label="Settings section">${mobile(common)}
-    <optgroup label="Advanced">${mobile(advanced)}</optgroup></select>
-    <div class="section-links">${common.map(item)}
-      <details ${more.includes(current) ? 'open' : ''}><summary>Advanced settings</summary>${advanced.map(item)}</details>
+  return html`<select id="sectionPicker" aria-label="Settings section">${options(Object.keys(sections).map(id=>[id,sections[id][0]]),selected)}</select>
+    <div class="section-links">${groups.map(([title,ids])=>html`<small>${title}</small>${ids.map(item)}`)}
+      <details ${selected === 'phones'?'open':''}><summary>Advanced</summary>${item('phones')}</details>
     </div>`;
 }
 
-export function settingsPage(settings, current, search = '') {
+export function settingsPage(settings,current,search = '') {
+  const parent = parents[current];
+  const panel = ['gateways','extensions','providers','assistants'].includes(current) ? equipmentPanel(settings,current) : settingsForm(settings,current,search);
   return html`${notices(settings)}<div class="settings-layout">
     <div class="settings-menu">${finder('fieldSearch','Find a setting',search)}<div id="sections">${sectionMenu(current,search)}</div></div>
-    <div class="stack">${lineSections[current] ? link('← All phone lines','section','lines') : ''}
-    ${current === 'lines' ? linesList(settings) : settingsForm(settings,current,search)}</div></div>`;
+    <div class="stack">${parent ? link('← '+sections[parent][0],'section',parent):''}${panel}</div></div>`;
 }

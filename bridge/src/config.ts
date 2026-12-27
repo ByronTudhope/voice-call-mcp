@@ -1,4 +1,6 @@
+import { isVoiceProvider } from './voice-catalog.ts';
 import { readSchedule } from './schedules.ts';
+import { installedSystem, managedGateways, type PhoneSystem } from './phone-system.ts';
 import { readGateways } from './gateways.ts';
 import { languagePolicy } from './languages.ts';
 import { readGreetings } from './greetings.ts';
@@ -6,7 +8,7 @@ import { readGreetings } from './greetings.ts';
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
 export const settingKeys = new Set([
-  'VOICEMAIL_MODE', 'HANDOFF_TARGET', 'LIVE_LISTEN_TAKEOVER_KEY',
+  'VOICE_PROVIDER', 'DASHBOARD_DATE_FORMAT', 'VOICEMAIL_MODE', 'HANDOFF_TARGET', 'LIVE_LISTEN_TAKEOVER_KEY',
   'MCP_ANDROID_CALLBACK_NUMBER', 'MCP_LANDLINE_CALLBACK_NUMBER',
   'MCP_ANDROID_RATES', 'MCP_LANDLINE_RATES', 'MCP_CARRIER_CURRENCY',
   'INBOUND_SCHEDULE', 'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
@@ -47,7 +49,10 @@ function lineCallbackNumber(env: NodeJS.ProcessEnv, key: string): string | undef
   return number;
 }
 
-export const parseConfig = (env: NodeJS.ProcessEnv) => ({
+export const parseConfig = (env: NodeJS.ProcessEnv, system:PhoneSystem | undefined = installedSystem(env), draft = false) => ({
+  system,
+  dateFormat: str(env.DASHBOARD_DATE_FORMAT, 'browser'),
+  voiceProvider:str(env.VOICE_PROVIDER,'xai'),
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',
   xaiKey: env.XAI_API_KEY ?? '',
   liveUrl: str(env.XAI_REALTIME_URL, 'wss://api.x.ai/v1/realtime'),
@@ -77,28 +82,28 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   dataDir: str(env.DATA_DIR, '/data'),
 
   ownerName: str(env.OWNER_NAME, 'the owner'),
-  allowedExtensions: str(env.ALLOWED_EXTENSIONS, '1001').split(',').map((s) => s.trim()).filter(Boolean),
+  allowedExtensions: system ? system.extensions.filter(e=>e.callable).map(e=>e.number) : str(env.ALLOWED_EXTENSIONS, '1001').split(',').map((s) => s.trim()).filter(Boolean),
   deniedPrefixes: str(env.DENIED_PREFIXES, '+1900,+1976,+449,+4470,+971900,+881,+882,+883,+979').split(',').map((x) => x.trim()).filter(Boolean),
   siperbEnabled: bool(env.SIPERB_ENABLED),
   androidGwEnabled: bool(env.ANDROID_GW_ENABLED),
   realWorldDialling: bool(env.ENABLE_REAL_WORLD_DIALLING),
-  gateways: readGateways(env),
-  outboundCallbackNumbers: {
+  gateways: system ? managedGateways(system,env.MCP_CARRIER_CURRENCY || 'USD') : readGateways(env),
+  outboundCallbackNumbers: system ? Object.fromEntries(system.gateways.map(g=>[g.id,g.callback || undefined])) : {
     android: lineCallbackNumber(env, 'MCP_ANDROID_CALLBACK_NUMBER'),
     landline: lineCallbackNumber(env, 'MCP_LANDLINE_CALLBACK_NUMBER'),
-  },
+  } as Record<string,string | undefined>,
   // Home country calling code (digits, e.g. 44). Used to normalise national-format numbers (0...) and for pstn dialling.
   homeCountryCode: str(env.HOME_COUNTRY_CODE, '').replace(/\D/g, ''),
   pstnNationalPrefix: env.PSTN_NATIONAL_PREFIX ?? '0',
   pstnInternationalPrefix: str(env.PSTN_INTERNATIONAL_PREFIX, '00'),
   gwDialFormat: str(env.GW_DIAL_FORMAT, 'e164'),                 // e164 | pstn (landline trunk wants national/00 dialling)
   // Honour the old landline setting on upgrades. One policy covers both gateways.
-  inboundSchedule: readSchedule(env.INBOUND_SCHEDULE),
+  inboundSchedule: readSchedule(env.INBOUND_SCHEDULE,system,draft),
   inboundScreening: bool(env.INBOUND_SCREENING || env.INBOUND_LANDLINE_SCREENING, true),
   // Both gateways share a fallback extension. Empty means 486 Busy.
   screenedRingExtension: (() => { const s = str(env.SCREENED_RING_EXTENSION, '').trim(); return /^\d{3,7}$/.test(s) ? s : ''; })(),
   callerIdName: str(env.AI_CALLER_ID_NAME, str(env.AGENT_NAME, 'Ava')),
-  callerIdNum: str(env.AI_CALLER_ID_NUM, '1002'),
+  callerIdNum: system?.serviceNumber || str(env.AI_CALLER_ID_NUM, '1002'),
   agentName: str(env.AGENT_NAME, 'Ava'),
   // Forced spoken AI-disclosure line at the start of calls. OFF by default (set DISCLOSURE_GREETING=on to restore it).
   disclosureGreeting: bool(env.DISCLOSURE_GREETING, false),
@@ -138,7 +143,7 @@ export const parseConfig = (env: NodeJS.ProcessEnv) => ({
   handoffAllowedModes: TRANSFER_MODES.filter(mode => requestedHandoffModes(env)?.includes(mode) ?? true),
   handoffDefaultMode: handoffMode(env.HANDOFF_DEFAULT_MODE),   // outbound make_call when no handoff param is given
   handoffInboundMode: handoffMode(env.HANDOFF_INBOUND_MODE),   // inbound calls answered by the agent
-  handoffTarget: (() => { const s = str(env.HANDOFF_TARGET, '1006').trim(); return /^\d{3,7}$/.test(s) ? s : '1006'; })(), // from-internal extension
+  handoffTarget: env.HANDOFF_TARGET?.trim() || '',
   handoffConnectTone: bool(env.HANDOFF_CONNECT_TONE, true),
   handoffWaitAudio: str(env.HANDOFF_WAIT_AUDIO, 'ringback').trim().toLowerCase(),
   handoffRingSeconds: Math.max(5, int(env.HANDOFF_RING_SECONDS, 30)),
@@ -166,13 +171,13 @@ export function applySettings(saved: Record<string, string>, managed: string[] =
   Object.assign(config, next);
 }
 
-/** Real-world (cellular) dialling needs BOTH flags. Both default to false. */
-export const realWorldEnabled = () => config.androidGwEnabled && config.realWorldDialling
+export const realWorldEnabled = () => (config.gateways.managed || config.androidGwEnabled) && config.realWorldDialling
   && config.gateways.lines.some(line => line.enabled && (config.gateways.mode === 'auto' || line.id === config.gateways.fixed));
 
-export const transfersEnabled = () => config.handoffAllowedModes.length > 0;
+export const transfersEnabled = () => !!config.handoffTarget && config.handoffAllowedModes.length > 0;
 
 export function assertHandoffModeAllowed(mode: HandoffMode): void {
+  if (mode !== 'off' && !config.handoffTarget) throw new Error('Choose a transfer phone before enabling transfers.');
   if (mode !== 'off' && !config.handoffAllowedModes.includes(mode)) {
     throw new Error(`Handoff mode "${mode}" is not allowed by HANDOFF_ALLOWED_MODES.`);
   }
@@ -180,11 +185,12 @@ export function assertHandoffModeAllowed(mode: HandoffMode): void {
 
 export function outboundHandoffDefault(): HandoffMode {
   const mode = config.handoffDefaultMode;
-  return mode !== 'off' && config.handoffAllowedModes.includes(mode) ? mode : 'off';
+  return mode !== 'off' && transfersEnabled() && config.handoffAllowedModes.includes(mode) ? mode : 'off';
 }
 
-export function validateConfig(values = env, current = config): void {
+export function validateConfig(values = env, current = config, draft = false): void {
   const env = values, config = current;
+  if (!isVoiceProvider(config.voiceProvider)) throw new Error('Choose an installed voice provider.');
   if (requestedHandoffModes(env)?.some(mode => !TRANSFER_MODES.some(valid => valid === mode))) {
     throw new Error('Invalid HANDOFF_ALLOWED_MODES: use warm, cold, monitored, or off by itself');
   }
@@ -193,17 +199,22 @@ export function validateConfig(values = env, current = config): void {
     if (env[key] && !/^(1|0|true|false|yes|no|on|off)$/i.test(env[key])) throw new Error('Invalid ' + key);
   }
   if (!/^[0-9*#]$/.test(config.takeoverKey)) throw new Error('Invalid LIVE_LISTEN_TAKEOVER_KEY');
-  if (config.liveListen && (['1002', '600'].includes(config.handoffTarget) ||
-      (env.HANDOFF_TARGET && !/^\d{3,7}$/.test(env.HANDOFF_TARGET.trim())))) {
-    throw new Error('Use an owner phone extension for HANDOFF_TARGET when live listen is enabled');
+  const service = config.system?.serviceNumber ?? '1002';
+  if (!draft && config.handoffTarget && (!/^[1-9]\d{2,6}$/.test(config.handoffTarget) || [service,'600'].includes(config.handoffTarget))) {
+    throw new Error('Choose a phone extension for HANDOFF_TARGET.');
   }
+  const phones = [config.handoffTarget,config.screenedRingExtension].filter(Boolean);
+  if (!draft && phones.some(n=>n === service || n === '600' || (config.system && !config.system.extensions.some(e=>e.number === n)))) {
+    throw new Error('Select a configured phone for screening and transfers.');
+  }
+  if (config.liveListen && !config.handoffTarget) throw new Error('Choose a transfer phone before listening in.');
+  if (!['browser','en-GB','en-US','en-CA','en-AU'].includes(config.dateFormat)) throw new Error('Invalid date format.');
   if (env.GROK_MODE && !/^(mock|live)$/i.test(env.GROK_MODE)) throw new Error('Invalid GROK_MODE');
   if (!['e164', 'pstn'].includes(config.gwDialFormat)) throw new Error('Invalid GW_DIAL_FORMAT');
   if (!['ringback', 'music', 'silence'].includes(config.handoffWaitAudio)) throw new Error('Invalid HANDOFF_WAIT_AUDIO');
   if (!['off', 'always', 'unavailable'].includes(config.voicemailMode)) throw new Error('Invalid VOICEMAIL_MODE');
   if (!config.voicemailGreeting || config.voicemailGreeting.length > 1000) throw new Error('Invalid VOICEMAIL_GREETING');
-  if (config.voicemailMode === 'unavailable' && (!/^\d{3,7}$/.test(str(env.HANDOFF_TARGET, '1006').trim()) ||
-      ['1002', '600'].includes(config.handoffTarget))) throw new Error('Voicemail requires a phone extension for HANDOFF_TARGET');
+  if (config.voicemailMode === 'unavailable' && !config.handoffTarget) throw new Error('Choose a transfer phone for voicemail.');
   try { new Intl.DateTimeFormat('en', { timeZone: config.timezone }); }
   catch { throw new Error('Invalid OWNER_TIMEZONE'); }
   if (!/^\d{0,5}$/.test(config.pstnNationalPrefix) || !/^\d{1,5}$/.test(config.pstnInternationalPrefix)) {

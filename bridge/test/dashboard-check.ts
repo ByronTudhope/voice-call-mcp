@@ -46,7 +46,11 @@ const manager = new CallManager(ari);
 let now = Date.now();
 assert.equal(startDashboard(manager, ari, {}), undefined);
 const lan = { DASHBOARD_LAN_ENABLED: 'true', HOST_LAN_IP: '192.168.1.8', UPDATE_TRACK: 'beta' };
-assert.deepEqual(dashboardAccess(lan), { host: lan.HOST_LAN_IP, password: 'admin' });
+assert.deepEqual(dashboardAccess(lan), { host:'127.0.0.1', password:'admin' });
+assert.equal(dashboardAccess({...lan, UPDATE_TRACK:'stable', DASHBOARD_PASSWORD:'local-demo-12'}).host, lan.HOST_LAN_IP);
+assert.equal(dashboardAccess({...lan, DASHBOARD_DESKTOP:'true', DASHBOARD_PASSWORD:password}).host, '127.0.0.1');
+assert.throws(() => startDashboard(manager, ari, { DASHBOARD_PASSWORD:'short' }));
+assert.throws(() => startDashboard(manager, ari, { DASHBOARD_PASSWORD:'local-demo-12', DASHBOARD_ORIGIN:'https://private.example' }));
 assert.equal(dashboardAccess({ ...lan, DASHBOARD_PASSWORD: password }).password, password);
 assert.throws(() => dashboardAccess({ ...lan, HOST_LAN_IP: '0.0.0.0' }));
 assert.equal(startDashboard(manager, ari, { ...lan, UPDATE_TRACK: 'stable' }), undefined);
@@ -109,7 +113,7 @@ try {
   writeFileSync(join(process.env.DATA_DIR!, 'update-status.json'), JSON.stringify(update));
   const state = await (await post('status')).json();
   assert.deepEqual(state.update, update);
-  assert.deepEqual(state.devices, [{ id: '1005', state: 'online', channels: 1 }]);
+  assert.deepEqual(state.devices, [{ id:'1005', number:'1005', provider:'', state:'online', channels:1 }]);
   assert.equal(state.deviceNames['1005'], 'Owner phone');
   assert.equal((await post('renameDevice', { id: '1005', name: 'Desk' })).status, 200);
   const renamed = await (await post('status')).json();
@@ -165,7 +169,7 @@ try {
     const id = 'call_20261220120000_' + i.toString(16).padStart(6,'0');
     const createdAt = new Date(Date.now() - (i === 29 ? 90000000 : i * 60000)).toISOString();
     const row = { id, createdAt, direction: i % 2 ? 'inbound' : 'outbound', remoteParty: i % 2 ? '1005' : '1003',
-      transcript: [], status:i % 2 ? 'rejected' : 'completed' };
+      transcript: [], gateway:i % 3 ? 'landline':'android', status:i % 2 ? 'rejected' : 'completed' };
     db.prepare('INSERT INTO calls VALUES (?,?,?,NULL)').run(id, createdAt, JSON.stringify(row));
   }
   const result = await (await post('history',{ search:'sample', direction:'outbound', sort:'createdAt', ascending:true })).json();
@@ -175,6 +179,9 @@ try {
   assert(result.rows[0].createdAt < result.rows[1].createdAt);
   assert.equal((await (await post('history',{ status:'rejected', recent:true })).json()).rows.length,14);
   assert.equal((await (await post('history',{offset:25})).json()).rows.length,5);
+  const gatewayCalls = await (await post('history',{gateway:'android',direction:'inbound'})).json();
+  assert.equal(gatewayCalls.rows.length,5);
+  assert(gatewayCalls.rows.every((row:{gateway:string})=>row.gateway==='android'));
   assert.equal((await (await post('status')).json()).hourly.reduce((a:number,b:number) => a+b),29);
   assert.equal((await post('history',{sort:'unexpected'})).status,400);
   assert.equal((await post('deleteContact', { id: saved.id })).status, 200);
@@ -192,6 +199,44 @@ try {
   assert.equal((await post('closeTask',{id:expected.id,status:'completed'})).status,200);
   assert(!hasActiveCallback(plan.number));
   assert(!('pack' in await (await post('task',{id:expected.id})).json()));
+  const multi = await (await post('saveContact',{ contact:{ name:'Test studio', kind:'business',
+    numbers:[{number:'2101'}, {number:'2102'}] } })).json();
+  const adHoc = { contactId:multi.id, objective:'Arrange delivery', request:{
+    permitted_actions:['Confirm an afternoon'], constraints:'No fees', expires_in_hours:2,
+  }};
+  const group = await (await post('expectCall',adHoc)).json();
+  assert(group.id);
+  const getGroup = async () => (await (await post('tasks')).json()).find((row:{id:string}) => row.id === group.id);
+  const created = await getGroup();
+  assert.deepEqual(created.numbers,['2101','2102']);
+  assert(hasActiveCallback('2101') && hasActiveCallback('2102'));
+  assert.equal((await post('expectCall',{...plan, number:'2102'})).status,400);
+  const edit = { ...adHoc, id:group.id, revision:created.revision, objective:'Reschedule delivery',
+    request:{ ...adHoc.request, expires_in_hours:undefined } };
+  assert.equal((await post('expectCall',edit)).status,200);
+  assert.equal((await getGroup()).expires_at,created.expires_at);
+  assert.equal((await post('expectCall',edit)).status,400);
+  assert.equal((await post('saveContact',{contact:{ ...multi, numbers:[{number:'2101'}, {number:'2103'}] }})).status,200);
+  assert(!hasActiveCallback('2102') && !hasActiveCallback('2103'));
+  const removed = await (await post('expectCall',{...plan,number:'2102'})).json();
+  assert(removed.id && hasActiveCallback('2102'));
+  assert.equal((await post('closeTask',{id:removed.id,status:'cancelled'})).status,200);
+  assert(!hasActiveCallback('2102'));
+  const savedEdit = { ...edit, revision:(await getGroup()).revision };
+  assert.equal((await post('expectCall',savedEdit)).status,200);
+  assert(hasActiveCallback('2103'));
+  const fromOther = { ...incoming, id:'second-test', createdAt:new Date().toISOString(),
+    callerInfo:{number:'2103'}, transcript:[] } as unknown as CallRecord;
+  assert.equal(claimCallback(fromOther),undefined);
+  fromOther.transcript = incoming.transcript;
+  const claim = claimCallback(fromOther);
+  assert.equal(claim?.pack.objective,edit.objective);
+  assert.equal(claim?.id,group.id);
+  assert(!hasActiveCallback('2101'));
+  assert.equal(claimCallback({...fromOther, id:'third-test', callerInfo:{...fromOther.callerInfo!, number:'2101'}}),undefined);
+  assert.equal((await post('expectCall',{...edit,revision:(await getGroup()).revision})).status,400);
+  assert.equal((await post('closeTask',{id:group.id,status:'cancelled'})).status,200);
+  assert.equal((await post('expectCall',{...edit,revision:(await getGroup()).revision})).status,400);
   const schedule = [{ line: 'android', name: 'Holiday', date: '2027-03-10', route: 'voicemail', callbackPriority: true }];
   const preview = await (await post('schedule', { line: 'android', at: '2027-03-10T12:00:00Z',
     changes: { INBOUND_SCHEDULE: JSON.stringify(schedule) } })).json();

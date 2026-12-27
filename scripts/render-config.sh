@@ -10,12 +10,13 @@ cd "$(dirname "$0")/.."
 ENV_FILE="${ENV_FILE:-.env}"
 [ -f "$ENV_FILE" ] || { echo "No .env - run ./scripts/init-env.sh first" >&2; exit 1; }
 case "$ENV_FILE" in /*) ;; *) ENV_FILE="./$ENV_FILE";; esac
+unset PHONE_SYSTEM_REVISION
 # Only import keys used by Asterisk. Never evaluate .env as shell code.
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%$'\r'}"
   key="${line%%=*}"
   case "$key" in
-    HOST_LAN_IP|ARI_USER|ARI_PASSWORD|MEDIA_WS_PASSWORD|SIP_[0-9][0-9][0-9][0-9]_PASSWORD|\
+    PHONE_SYSTEM_REVISION|HOST_LAN_IP|ARI_USER|ARI_PASSWORD|MEDIA_WS_PASSWORD|SIP_[0-9][0-9][0-9][0-9]_PASSWORD|\
     ANDROID_GW_ENABLED|ANDROID_GW_ENDPOINT|ANDROID_GW_USERNAME|ANDROID_GW_PASSWORD|\
     HT813_GW_ENABLED|HT813_GW_USERNAME|HT813_GW_PASSWORD|SIPERB_ENABLED|SIPERB_HOST|\
     SIPERB_SBC_IP|SIPERB_USERNAME|SIPERB_PASSWORD|ENABLE_REAL_WORLD_DIALLING|\
@@ -55,9 +56,22 @@ DENIED_PREFIXES_RE="$(printf '%s' "${DENIED_PREFIXES:-+1900,+1976,+449,+4470,+97
 export DENIED_PREFIXES_RE
 
 # Refuse to render with empty required values.
-for key in HOST_LAN_IP ARI_PASSWORD MEDIA_WS_PASSWORD SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD; do
+required=(HOST_LAN_IP ARI_PASSWORD MEDIA_WS_PASSWORD)
+if [ -z "${PHONE_SYSTEM_REVISION:-}" ]; then
+  required+=(SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD)
+fi
+for key in "${required[@]}"; do
   [ -n "${!key:-}" ] || { echo "render: $key is empty in $ENV_FILE - run ./scripts/init-env.sh or set it" >&2; exit 1; }
 done
+if [ -n "${PHONE_SYSTEM_REVISION:-}" ]; then
+  mkdir -p "$OUT"
+  chmod 700 "$OUT"
+  node scripts/render-phones.ts "$(dirname "$ENV_FILE")/data" "$OUT"
+  # Replace stale legacy includes even though managed pjsip.conf doesn't use them.
+  ANDROID_GW_ENABLED=false
+  HT813_GW_ENABLED=false
+  SIPERB_ENABLED=false
+fi
 [ "$ANDROID_GW_ENABLED" != true ] || [ -n "${ANDROID_GW_PASSWORD:-}" ] || { echo "render: ANDROID_GW_PASSWORD is empty (ANDROID_GW_ENABLED=true)" >&2; exit 1; }
 [ "$HT813_GW_ENABLED" != true ] || [ -n "${HT813_GW_PASSWORD:-}" ] || { echo "render: HT813_GW_PASSWORD is empty (HT813_GW_ENABLED=true)" >&2; exit 1; }
 if [ "$SIPERB_ENABLED" = true ]; then
@@ -71,6 +85,9 @@ chmod 700 "$OUT"
 for t in asterisk/templates/*.tmpl; do
   name="$(basename "$t" .tmpl)"
   out="$OUT/$name"
+  if [ -n "${PHONE_SYSTEM_REVISION:-}" ] && { [ "$name" = "pjsip.conf" ] || [ "$name" = "extensions.conf" ]; }; then
+    continue
+  fi
   if [ "$name" = "pjsip_android_gw.conf" ] && [ "$ANDROID_GW_ENABLED" != "true" ]; then
     printf '; Android gateway disabled (ANDROID_GW_ENABLED != true)\n' > "$out"
   elif [ "$name" = "pjsip_siperb.conf" ] && [ "$SIPERB_ENABLED" != "true" ]; then

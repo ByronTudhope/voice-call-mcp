@@ -13,6 +13,7 @@ const sink = http.createServer((req, res) => { let b = ''; req.on('data', (c) =>
 await new Promise<void>((r) => sink.listen(0, '127.0.0.1', () => r()));
 process.env.CALL_WEBHOOK_URL = `http://127.0.0.1:${(sink.address() as any).port}/hook`;
 process.env.DATA_DIR = testDataDir();
+process.env.HANDOFF_TARGET = '1006';
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.HANDOFF_DEFAULT_MODE = 'warm';
 delete process.env.HANDOFF_ALLOWED_MODES;

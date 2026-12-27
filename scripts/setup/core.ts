@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { parseConfig, settingKeys, validateConfig } from '../../bridge/src/config.ts';
+import { installedSystem } from '../../bridge/src/phone-system.ts';
 import { validateFields } from '../../bridge/src/admin/fields.ts';
 import { readEnv, updateEnv } from '../env-file.ts';
 
@@ -19,7 +20,7 @@ export const fields: Field[] = [
   { key: 'ARI_PASSWORD', label: 'PBX ARI password', platform: 'Docker Desktop', secret: true },
   { key: 'MEDIA_WS_PASSWORD', label: 'PBX media password', platform: 'Docker Desktop', secret: true },
   { key: 'MCP_LISTEN_PORT', label: 'Local MCP port' },
-  { key: 'DASHBOARD_PASSWORD', label: 'Dashboard password (optional, 16+ characters)', secret: true },
+  { key: 'DASHBOARD_PASSWORD', label: 'Dashboard password (optional, 12+ characters locally)', secret: true },
   { key: 'OWNER_NAME', label: 'Owner name' },
   { key: 'OWNER_TIMEZONE', label: 'Time zone (e.g. Europe/London)' },
   { key: 'HOME_COUNTRY_CODE', label: 'Country calling code (optional)' },
@@ -27,7 +28,7 @@ export const fields: Field[] = [
   { key: 'INBOUND_VOICE_LANGUAGE', label: 'Incoming language (e.g. en)' },
   { key: 'OUTBOUND_VOICE_LANGUAGE', label: 'Outgoing language (e.g. fr)' },
   { key: 'VOICEMAIL_MODE', label: 'Voicemail', choices: ['off', 'always', 'unavailable'] },
-  { key: 'HANDOFF_TARGET', label: 'Owner phone extension' },
+  { key: 'HANDOFF_TARGET', label: 'Transfer extension (optional)' },
 ];
 
 const run = promisify(execFile);
@@ -59,7 +60,6 @@ function validate(env: Values) {
     throw new Error('Use a distinct MCP port between 1024 and 65535.');
   }
   if (env.HOME_COUNTRY_CODE && !/^[1-9]\d{0,2}$/.test(env.HOME_COUNTRY_CODE)) throw new Error('Enter 1–3 digits for the country code.');
-  if (!/^\d{3,7}$/.test(env.HANDOFF_TARGET) || ['600', '1002'].includes(env.HANDOFF_TARGET)) throw new Error('Use an internal phone extension.');
   if (env.MCP_TOKEN && env.MCP_TOKEN.length < 32) throw new Error('Existing MCP token is too short. Rotate it privately.');
   validateConfig(env, parseConfig(env));
 }
@@ -106,9 +106,10 @@ export class Setup {
         : 'Run ./scripts/render-config.sh and install the files using docs/asterisk.md. Keep ARI on loopback.',
       'Start only after reviewing .env and installing the PBX. Do not restart during calls.',
       compose + (env.GROK_MODE === 'live' ? '' : '--profile mock ') + 'up -d --build',
-      'Register extension 1001 on the Linux LAN address using SIP_1001_PASSWORD from the Linux PBX. Check registration below.',
+      env.PHONE_SYSTEM_REVISION ? 'Register your phones using Settings → Extensions in the dashboard. Check phone status on Overview.' :
+        'Register extension 1001 on the Linux LAN address using SIP_1001_PASSWORD from the Linux PBX. Check registration below.',
       'Connect your MCP client using Streamable HTTP, URL http://127.0.0.1:' + env.MCP_LISTEN_PORT + '/mcp and the private MCP_TOKEN as a bearer token. Run get_system_status. See docs/mcp.md.',
-      ...(env.DASHBOARD_PASSWORD ? ['Sign in to the dashboard at ' + (env.DASHBOARD_ORIGIN || 'http://127.0.0.1:' + (env.DASHBOARD_PORT || 8789)) + '.'] : []),
+      ...(env.DASHBOARD_PASSWORD ? ['Sign in to the dashboard at ' + (env.DASHBOARD_ORIGIN || 'http://' + (enabled(env.DASHBOARD_LAN_ENABLED) && !desktop(env) ? env.HOST_LAN_IP : '127.0.0.1') + (env.DASHBOARD_PORT || 8789)) + '.'] : []),
     ];
   }
 
@@ -117,9 +118,11 @@ export class Setup {
     const values: Values = {};
     for (const { key, secret } of fields) if (!secret) values[key] = env[key] ?? '';
     values.platform = desktop(env, exists) ? 'Docker Desktop' : 'Linux';
+    const system = installedSystem({...env,DATA_DIR:path.join(this.root,'data')});
     const revision = exists ? String(fs.statSync(this.file, { bigint: true }).mtimeNs) : 'new';
     return { fields, values, revision, guide: this.guide(env), exists, tested: fs.existsSync(this.marker), live: env.GROK_MODE === 'live',
-      dialling: enabled(env.ENABLE_REAL_WORLD_DIALLING), gateway: enabled(env.ANDROID_GW_ENABLED) };
+      dialling: enabled(env.ENABLE_REAL_WORLD_DIALLING),
+      gateway: system ? system.gateways.some(g=>g.outgoing) : enabled(env.ANDROID_GW_ENABLED) };
   }
 
   save(input: Values, revision: string) {
@@ -131,7 +134,7 @@ export class Setup {
       const value = input[key];
       if (secret && !value && (original[key] || key === 'DASHBOARD_PASSWORD')) continue;
       if (typeof value !== 'string' || value.length > 120 || /[\x00-\x1f]/.test(value) ||
-          (!value.trim() && key !== 'HOME_COUNTRY_CODE') || (choices && !choices.includes(value))) throw new Error('Check ' + label + '.');
+          (!value.trim() && !['HOME_COUNTRY_CODE','HANDOFF_TARGET'].includes(key)) || (choices && !choices.includes(value))) throw new Error('Check ' + label + '.');
       if (platform && secret && !/^[A-Za-z0-9_.-]{16,120}$/.test(value)) throw new Error('Use the generated Linux PBX passwords.');
       if (key !== 'platform' && value !== env[key]) {
         if (managed.has(key)) throw new Error('Change ' + label + ' in the dashboard. It takes precedence over setup.');
@@ -140,7 +143,7 @@ export class Setup {
     }
     if (input.platform === 'Linux' && env.PBX_SSH_HOST) changes.PBX_SSH_HOST = '';
     validateFields(changes, { ...env, ...changes });
-    validate({ ...env, ...changes });
+    validate({ ...env, ...changes,DATA_DIR:path.join(this.root,'data') });
     if (!exists && fs.existsSync(path.join(this.root, 'data', 'voice.sqlite'))) {
       throw new Error('A database exists without .env. Restore the installation credentials before resuming.');
     }
@@ -183,7 +186,8 @@ export class Setup {
     });
     const status = JSON.parse(stdout);
     return ['MCP authentication passed.', status.ari ? 'ARI connected.' : 'ARI disconnected. Check ARI credentials and the tunnel.',
-      status.phone ? 'Extension 1001 registered.' : 'Check softphone 1001 credentials, SIP transport and registration.'].join('\n');
+      env.PHONE_SYSTEM_REVISION ? 'Check the status of each registered phone in the dashboard.' :
+        status.phone ? 'Extension 1001 registered.' : 'Check softphone 1001 credentials, SIP transport and registration.'].join('\n');
   }
 
   async mock() {

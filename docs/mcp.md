@@ -65,6 +65,10 @@ rate and total. Free rates return zero. Older calls without a saved rate snapsho
 
 ### Return-call tasks
 
+**Expected calls** in the dashboard can also be created manually for a number or a contact.
+Those requests can omit the matching phrase. A callback created by `make_call` always needs its
+original number and a matching phrase, including after an administrator edits it.
+
 Use `callback` only with explicit approval. For example, include this object in `make_call` for a restaurant
 that may call back about a dinner booking.
 

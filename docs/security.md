@@ -9,7 +9,9 @@ Voice Call MCP can make phone calls that cost money and can speak on your behalf
   only MCP is published, on `127.0.0.1`. Keep the SSH key private and verify the PBX host key.
 - [ ] MCP is reachable only over a private network (Tailscale Serve or a VPN), never Tailscale Funnel or a public proxy.
 - [ ] No router port forwards for SIP (5060, 5070). Forward the RTP range only if you need audio for remote Siperb calls.
-- [ ] Real-world dialling stays off until you need it (`ANDROID_GW_ENABLED`, `ENABLE_REAL_WORLD_DIALLING`).
+- [ ] Keep `ENABLE_REAL_WORLD_DIALLING` and individual outgoing gateways off until needed.
+- [ ] Protect `data/phone-system.sqlite` and `data/dashboard-pending.sqlite` like `.env`.
+  Verify each assistant’s destination before sharing call events or transcripts.
 - [ ] `DENIED_PREFIXES` covers premium-rate ranges for your country.
 - [ ] `MAX_CALL_SECONDS` and `MAX_CONCURRENT_CALLS` are set to limits you're comfortable paying for.
 - [ ] Review [caller access](configuration.md#trusted-callers) in Contacts. Grant Owner only to personal numbers.

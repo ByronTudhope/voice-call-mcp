@@ -6,12 +6,16 @@ import { readFileSync } from 'node:fs';
 import type { CallManager } from '../calls.ts';
 import type { Ari } from '../ari.ts';
 import { adminApi, InvalidEdit } from './api.ts';
-import { dashboardAccess, privateAddress } from './fields.ts';
+import { dashboardAccess, privateAddress, passwordMinimum } from './fields.ts';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/settings.js', ['settings.js', 'text/javascript']],
   ['/labels.js', ['labels.js', 'text/javascript']],
+  ['/equipment.js', ['equipment.js','text/javascript']],
+  ['/calendar.js', ['calendar.js','text/javascript']],
+  ['/controls.js', ['controls.js','text/javascript']],
+  ['/picker.js', ['picker.js', 'text/javascript']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/view.js', ['view.js', 'text/javascript']],
   ['/routing.js', ['routing.js', 'text/javascript']],
@@ -27,8 +31,8 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   if (!password) return;
   const port = Number(env.DASHBOARD_PORT || 8789);
   const proxy = env.DASHBOARD_ORIGIN;
-  if ((env.DASHBOARD_PASSWORD && password.trim().length < 16) || password === env.MCP_TOKEN) {
-    throw new Error('Use a separate DASHBOARD_PASSWORD of at least 16 characters.');
+  if ((env.DASHBOARD_PASSWORD && password.trim().length < passwordMinimum(env)) || password === env.MCP_TOKEN) {
+    throw new Error('Use a separate DASHBOARD_PASSWORD of at least ' + passwordMinimum(env) + ' characters.');
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid DASHBOARD_PORT');
   if (proxy && (!proxy.startsWith('https://') || URL.parse(proxy)?.origin !== proxy)) {

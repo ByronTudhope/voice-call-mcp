@@ -1,4 +1,4 @@
-import { $, finder, html, icon, button, link, input, textArea, select, check, modal, info, pill, empty, stamp, values, human } from './view.js';
+import { $, finder, html, icon, button, link, input, textArea, select, check, modal, info, pill, empty, stamp, time, localDateTime, values, human } from './view.js';
 
 const dialable = number => /^[+0-9 ().-]+$/.test(number || '') && /\d{2}/.test(number);
 const duration = seconds => seconds == null ? '—' : Math.floor(seconds/60) + ':' + String(seconds % 60).padStart(2,'0');
@@ -6,8 +6,9 @@ export const avatar = (name, direction) => html`<span class="avatar tone${(name?
   name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join('').toUpperCase() : icon('calls')}
   ${direction ? html`<span class="direction ${direction}">${icon(direction)}</span>` : ''}</span>`;
 
-export function callTable(rows, query) {
-  if (!rows.length) return empty(query?.search || query?.status || query?.direction || query?.recent ? 'No calls match these filters.' : 'No calls yet.');
+const lineName = (id, name) => name || (id === 'android' ? 'Android' : id === 'landline' ? 'Landline' : id ? 'Former gateway' : '');
+export function callTable(rows, query, gateways = []) {
+  if (!rows.length) return empty(query?.search || query?.status || query?.direction || query?.gateway || query?.recent ? 'No calls match these filters.' : 'No calls yet.');
   const headings = [['name','Contact'],['direction','Direction'],['createdAt','Time'],['duration','Length'],['status','Status']];
   return html`<div class="scroll"><table class="${query ? 'history' : 'recent'}">
     ${query ? html`<thead><tr>${headings.map(([key,label]) => html`<th class="${key}" aria-sort="${query.sort !== key ? 'none' : query.ascending ? 'ascending' : 'descending'}">
@@ -15,9 +16,10 @@ export function callTable(rows, query) {
     <tbody>${rows.map(row => html`<tr>
       <td class="name"><div class="row">${avatar(row.name,row.direction)}<div>${link(row.name || row.number || 'Withheld','call',row.id)}
         <small>${!query ? human(row.direction) : ''}${row.name && row.number ? (query ? '' : ' · ') + row.number : ''}</small></div></div></td>
-      ${query ? html`<td class="direction">${human(row.direction)}</td>` : ''}
+      ${query ? html`<td class="direction">${human(row.direction)}${row.gateway ?
+        html`<small>${lineName(row.gateway,gateways.find(g=>g.id===row.gateway)?.name)}</small>` : ''}</td>` : ''}
       <td class="createdAt">${!query && new Date(row.createdAt).toDateString() === new Date().toDateString() ?
-        new Date(row.createdAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) : stamp(row.createdAt)}</td>
+        time(row.createdAt) : stamp(row.createdAt)}</td>
       ${query ? html`<td class="duration">${duration(row.duration)}</td>` : ''}
       <td class="status">${pill(row.status)}</td>
       <td class="links">${!row.contactId && dialable(row.number) ? html`<button class="icon" title="Add contact" aria-label="Add contact" data-do="newContact" data-id="${row.number}">${icon('personAdd')}</button>` :
@@ -25,7 +27,7 @@ export function callTable(rows, query) {
     </tr>`)}</tbody></table></div>`;
 }
 
-export function callDetails({ call, carrier, questions, party }) {
+export function callDetails({ call, gatewayName, carrier, questions, party }) {
   const number = call.remoteParty || (call.direction === 'outbound' ? call.destination : '');
   modal(party.name || number || 'Call details', html`
     ${party.name ? html`<p class="muted">${number}</p>` : ''}
@@ -34,8 +36,9 @@ export function callDetails({ call, carrier, questions, party }) {
       ${dialable(number) ? link('Expect a call','expect',number) : ''}</div>
     <div class="row">${pill(call.status)} ${human(call.direction)} · ${stamp(call.createdAt)}</div>
     ${info('Objective', call.objective)}${info('Summary', call.summary)}
-    ${info('Outcome', call.outcome || call.endReason)}
-    ${info('Outgoing line', [call.gateway, call.gatewayReason && human(call.gatewayReason)].filter(Boolean).join(' · '))}
+    ${info('Outcome', human(call.outcome || call.endReason))}
+    ${info(call.direction === 'inbound' ? 'Incoming gateway' : 'Outgoing gateway', [lineName(call.gateway,gatewayName),
+      ({fixed:'Preferred gateway',lowest_rate:'Lowest price',primary_tie:'Preferred at this price',unpriced_fallback:'No price available'})[call.gatewayReason]].filter(Boolean).join(' · '))}
     ${info('Outbound voicemail', call.outboundVoicemail && [call.outboundVoicemail.state, call.outboundVoicemail.reason].filter(Boolean).map(human).join(' · '))}
     ${info('Transfer when someone answers', human(call.humanHandoffMode))}
     ${info('Transfer', call.handoff && [human(call.handoff.mode), human(call.handoff.state), call.handoff.failedReason].filter(Boolean).join(' · '))}
@@ -56,30 +59,83 @@ export function callDetails({ call, carrier, questions, party }) {
     </details>`);
 }
 
-export function expectForm(number = '', contacts = []) {
-  modal('Expect a call',html`<form id="expect" class="stack compact">
-    <p class="muted">This number can pass screening until the time runs out. The caller must say the matching phrase before the assistant can use these details.</p>
-    <div class="fields"><label>Number or extension<input name="number" value="${number}" list="known-numbers"
-      placeholder="Find a contact or enter a number" maxlength="40" required autocomplete="off"></label>
-      <datalist id="known-numbers">${contacts.flatMap(c => c.numbers.map(n =>
-        html`<option value="${n.number}">${[c.name,n.label].filter(Boolean).join(' · ')}</option>`))}</datalist>
-      <label>Expires in (hours)<input name="hours" type="number" value="72" required min="1" max="8760"></label></div>
-    <label>Phrase the caller will say<input name="purpose" required maxlength="200" placeholder="e.g. delivery time"></label>
-    <small>Use a few distinctive words without private information.</small>
-    <label>What should the assistant do?<textarea name="objective" required maxlength="500" rows="2" placeholder="Confirm a time for delivery"></textarea></label>
-    <label>What can it agree to?<textarea name="allowed" required rows="2" placeholder="Accept a weekday afternoon slot"></textarea></label>
-    <label>When should it ask you first?<textarea name="constraints" required rows="2">Ask before agreeing to anything else.</textarea></label>
-    <details><summary>Additional information</summary>${textArea('Facts the assistant may share','context','')}</details>
-    <div class="buttons">${button('Cancel','close')}<button class="primary">Add expected call</button></div>
+export function expectForm(number = '', contacts = [], task, detail = {}) {
+  const {pack = {},purpose} = detail;
+  const automatic = task && !task.manual;
+  const directory = contacts.slice().sort((a,b) => a.name.localeCompare(b.name));
+  const initial = task?.contact_id || (!task && !number && directory.length ? 'choose' : '');
+  const deadline = task?.expires_at;
+  modal(task ? 'Edit expected call' : 'Expect a call',html`<form id="expect" class="stack" data-id="${task?.id}" data-revision="${task?.revision}">
+    <div class="stack compact">
+      ${automatic ? '' : select('Caller','contactId',[
+        ...(initial === 'choose' ? [['choose','Choose a contact or enter a number']] : []),
+        ['','Enter a number or extension'],
+        ...directory.map(c => [c.id, c.name || c.numbers[0].number,c.numbers.map(n=>n.number).join(' · ')]),
+      ],initial)}
+      <div id="callerNumbers">${directory.map(c => html`<small data-contact="${c.id}">${c.numbers.map(n => n.number).join(' · ')}</small>`)}</div>
+      <label id="expectNumber">Number or extension<input type="tel" name="number" value="${number}"
+        placeholder="Include the country code" maxlength="40" ${automatic ? 'readonly' : ''} autocomplete="off"></label>
+      <div class="fields">
+        ${select('Accept calls for','hours',[
+          ...(deadline ? [['keep','Until ' + stamp(deadline,true)]] : []),
+          ['1','1 hour'],['4','4 hours'],['24','1 day'],['72','3 days'],['168','1 week'],['custom','Choose an end time'],
+        ],deadline ? 'keep' : '72')}
+        <label>Matching phrase${automatic ? '' : ' (optional)'}<input name="purpose" value="${purpose}" ${automatic ? 'required' : ''} maxlength="200" placeholder="e.g. delivery time"></label>
+      </div>
+      <label id="expectDeadline">Accept calls until<input name="deadline" type="datetime-local" value="${localDateTime(deadline || Date.now()+72*3600000)}"></label>
+      <small id="expectNote"></small>
+    </div>
+    <div class="stack compact">
+      <label>What should the assistant do?<textarea name="objective" required maxlength="500" rows="2" placeholder="Confirm a time for delivery">${pack.objective}</textarea></label>
+      <label>What can it agree to?<textarea name="allowed" required rows="2" placeholder="Accept a weekday afternoon slot">${pack.permitted_actions?.join('\n')}</textarea></label>
+      <label>When should it ask you first?<textarea name="constraints" required rows="2">${pack.constraints || 'Ask before agreeing to anything else.'}</textarea></label>
+      <details ${pack.context ? 'open' : ''}><summary>Additional information</summary>${textArea('Facts the assistant may share','context',pack.context)}</details>
+    </div>
+    <div class="buttons">${button('Cancel',task ? 'task' : 'close',task?.id)}<button class="primary">${task ? 'Save changes' : 'Add expected call'}</button></div>
   </form>`);
+  $('#expect').progress = pack.progress;
+  expectationFields();
+  const form = $('#expect');
+  form.elements.contactId?.querySelector('[value=choose]')?.setAttribute('disabled','');
+  (form.elements.contactId || form.elements.objective).focus();
+}
+
+export function expectationFields() {
+  const { contactId, number, hours, deadline, purpose } = $('#expect').elements;
+  const contact = contactId?.value;
+  number.disabled = $('#expectNumber').hidden = !!contact;
+  number.required = !contact;
+  $('#callerNumbers').hidden = !contact || contact === 'choose';
+  for (const row of document.querySelectorAll('[data-contact]')) row.hidden = row.dataset.contact !== contact;
+  deadline.disabled = $('#expectDeadline').hidden = hours.value !== 'custom';
+  deadline.required = !deadline.disabled;
+  $('#expectNote').textContent = purpose.value.trim() || purpose.required ?
+    'The caller must say the phrase before the assistant can use these instructions.' :
+    'Without a phrase, the assistant uses these instructions after anyone calling from ' +
+    (contact && contact !== 'choose' ? 'a listed number' : 'this number') + ' speaks.';
+}
+
+export function expectationData(form) {
+  const data = values(form);
+  if (data.contactId === 'choose') throw new Error('Choose a contact or enter a number.');
+  const expiresAt = data.hours === 'custom' ? new Date(data.deadline).getTime() : undefined;
+  if (data.hours === 'custom' && !(expiresAt > Date.now())) throw new Error('Choose a future end time.');
+  return {
+    id:form.dataset.id || undefined, revision:Number(form.dataset.revision), expiresAt,
+    contactId:data.contactId || undefined, number:data.number, objective:data.objective, request:{
+      purpose:data.purpose.trim(), permitted_actions:data.allowed.split('\n').map(s=>s.trim()).filter(Boolean),
+      constraints:data.constraints, context:data.context, progress:form.progress,
+      expires_in_hours:Number(data.hours) || undefined,
+    },
+  };
 }
 
 export function tasks(list) {
   const active = list.filter(t => ['pending','open'].includes(t.status));
   const past = list.filter(t => !active.includes(t));
   const item = t => html`<div class="line"><div class="row">${avatar(t.name)}
-      <div>${link(t.name || t.number,'task',t.id)}
-      <small>${t.name ? t.number + ' · ' : ''}${t.expires_at ? (t.status === 'open' ? 'Until ' : 'Deadline ') + stamp(t.expires_at) : 'Waiting for the outgoing call to finish'}</small></div></div>
+      <div>${link(t.name || t.number || 'Contact removed','task',t.id)}
+      <small>${t.numbers?.length > 1 ? t.numbers.length + ' numbers · ' : t.name ? t.number + ' · ' : ''}${t.expires_at ? (t.status === 'open' ? 'Until ' : 'Deadline ') + stamp(t.expires_at) : 'Waiting for the outgoing call to finish'}</small></div></div>
       <div class="row">${t.status !== 'open' ? pill(t.status) : t.claimed_by ? pill('in use') : ''}${button('View','task',t.id)}</div></div>`;
   return html`<div class="panel"><div class="panelhead"><h2>Waiting for a call</h2><strong>${active.length}</strong></div>
     ${active.length ? active.map(item) : empty('No expected calls. Add a number to let it through screening for a limited time.')}</div>
@@ -87,15 +143,22 @@ export function tasks(list) {
 }
 
 export function taskDetails(task, { pack, purpose, links }) {
-  modal(task.name || 'Expected call', html`<div class="row">${pill(task.status)} ${task.number}</div>
-    ${info('Deadline', task.expires_at ? new Date(task.expires_at).toLocaleString() : 'After the outgoing call')}
+  modal(task.name || 'Expected call', html`<div class="row">${pill(task.claimed_by && task.status === 'open' ? 'in use' : task.status)} ${task.numbers.join(' · ') || 'No current numbers'}</div>
+    ${info('Deadline', task.expires_at ? stamp(task.expires_at,true) : 'After the outgoing call')}
     ${info('Matching phrase', purpose)}${info('Objective', pack?.objective)}
     ${info('Permitted actions', pack?.permitted_actions.join('\n'))}${info('Limits',pack?.constraints)}
     ${info('Context',pack?.context)}${info('Progress',pack?.progress)}
-    ${!task.contactId ? link('Add contact','newContact',task.number) : link('Edit contact','contact',task.contactId)}
+    ${task.contactId ? link('Edit contact','contact',task.contactId) : task.number ? link('Add contact','newContact',task.number) : ''}
     ${links.length ? html`<h3>Related calls</h3>${links.map(({id},i) => html`<div>${link('Call ' + (i+1),'call',id)}</div>`)}` : ''}
-    ${pack ? html`<div class="buttons">${button('Stop expecting call','cancelTask',task.id,'danger')}
-      ${button('Mark complete','completeTask',task.id,'primary')}</div>` : ''}`);
+    ${pack ? html`<div class="buttons">${button('Close request','endTask',task.id)}
+      ${task.status === 'open' && !task.claimed_by ? button('Edit expected call','editTask',task.id,'primary','edit') : ''}</div>` : ''}`);
+}
+
+export function endTask(task) {
+  modal('Close request',html`<p>${task.claimed_by ? 'This also ends the call in progress.' : 'This caller will return to your regular screening rules.'}</p>
+    <div class="stack compact">${button('Handled · The task is complete','completeTask',task.id,'primary')}
+    ${button('Cancelled · The call is no longer needed','cancelTask',task.id)}
+    ${button('Keep expecting the call','task',task.id,'link')}</div>`);
 }
 
 export function directory({ contacts, suggestions }) {

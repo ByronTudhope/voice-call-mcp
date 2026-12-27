@@ -455,7 +455,7 @@ export class Handoffs {
       ...(r.callbackTaskId ? { callback_task_id: r.callbackTaskId } : {}),
       time: formatOwnerTime(new Date(info.failedAt ?? Date.now())), timezone: config.timezone, started_at: r.createdAt,
       instruction: `${config.agentName} tried to put a call through to ${config.ownerName} and they didn't answer. Relay it to them in one or two lines: who it was, the message and any callback number. Don't call back unless they ask.`,
-    });
+    },r.gateway);
     this.host.emitEvent({ type: 'handoff', call_id: r.id, handoff_status: 'unanswered_message', handoff_mode: info.mode,
       reason: info.failedReason, message: info.message ?? null, summary: r.summary, callback_task_id: r.callbackTaskId });
     log('calls', `${r.id} handoff_unanswered sent (${info.message ? 'message taken' : 'no message'})`);

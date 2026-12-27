@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { voiceCatalog } from '../voice-catalog.ts';
 import { isIP } from 'node:net';
 
 const groups = {
-  Dashboard: 'DASHBOARD_PASSWORD DASHBOARD_PORT DASHBOARD_LAN_ENABLED DASHBOARD_ORIGIN',
+  Dashboard: 'DASHBOARD_DATE_FORMAT DASHBOARD_PASSWORD DASHBOARD_PORT DASHBOARD_LAN_ENABLED DASHBOARD_ORIGIN',
   Installation: 'COMPOSE_PROJECT_NAME AST_CONTAINER PBX_SSH_HOST PBX_SSH_USER UPDATE_TRACK UPDATE_AUTO_INSTALL UPDATE_MAINTENANCE_WINDOW',
   Asterisk: 'HOST_LAN_IP ARI_URL ARI_USER ARI_PASSWORD MEDIA_WS_PASSWORD MEDIA_LISTEN_HOST MEDIA_PORT SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD',
-  Voice: 'GROK_MODE XAI_API_KEY GROK_MODEL GROK_VOICE GROK_LANGUAGE_HINT GROK_TOOL_FORMAT XAI_REALTIME_URL MOCK_GROK_URL E2E_ISOLATED BARGE_IN_SEND_CANCEL OUTBOUND_GREET_WAIT_MS',
+  Voice: 'VOICE_PROVIDER GROK_MODE XAI_API_KEY GROK_MODEL GROK_VOICE GROK_LANGUAGE_HINT GROK_TOOL_FORMAT XAI_REALTIME_URL MOCK_GROK_URL E2E_ISOLATED BARGE_IN_SEND_CANCEL OUTBOUND_GREET_WAIT_MS',
   Languages: 'INBOUND_VOICE_LANGUAGE OUTBOUND_VOICE_LANGUAGE VOICE_LANGUAGE_POLICY VOICE_LANGUAGES VOICE_GREETINGS',
   Identity: 'OWNER_NAME AGENT_NAME OWNER_TIMEZONE HOME_COUNTRY_CODE AI_CALLER_ID_NAME AI_CALLER_ID_NUM DISCLOSURE_GREETING DISCLOSURE_TEXT INBOUND_DISCLOSURE_TEXT',
   Calls: 'ALLOWED_EXTENSIONS DENIED_PREFIXES MAX_CONCURRENT_CALLS DEFAULT_CALL_SECONDS MAX_CALL_SECONDS RING_TIMEOUT_SECONDS INBOUND_ANSWER_DELAY_MS COST_PER_MINUTE_USD COST_PER_TEXT_ITEM_USD',
@@ -22,6 +23,7 @@ const groups = {
 };
 
 const options: Record<string, string[]> = {
+  VOICE_PROVIDER:Object.keys(voiceCatalog), DASHBOARD_DATE_FORMAT: ['browser','en-GB','en-US','en-CA','en-AU'],
   UPDATE_TRACK: ['stable', 'beta', 'development'], GROK_MODE: ['mock', 'live'], GROK_TOOL_FORMAT: ['flat', 'nested'],
   VOICE_LANGUAGE_POLICY: ['all', 'allowlist', 'blocklist'], VOICEMAIL_MODE: ['off', 'always', 'unavailable'],
   HANDOFF_DEFAULT_MODE: ['off', 'warm', 'cold', 'monitored'], HANDOFF_INBOUND_MODE: ['off', 'warm', 'cold', 'monitored'],
@@ -56,14 +58,16 @@ export function privateAddress(ip: string) {
   return isIP(ip) === 4 && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 }
 
+export const passwordMinimum = (env:NodeJS.ProcessEnv) => env.DASHBOARD_ORIGIN ? 16 : 12;
+
 export function dashboardAccess(env: NodeJS.ProcessEnv) {
   const preview = env.UPDATE_TRACK === 'development' || env.UPDATE_TRACK === 'beta';
-  const local = preview && !env.DASHBOARD_ORIGIN && env.DASHBOARD_DESKTOP !== 'true';
+  const local = !env.DASHBOARD_ORIGIN && env.DASHBOARD_DESKTOP !== 'true';
   const lan = local && /^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED ?? '');
   const host = lan ? env.HOST_LAN_IP : '127.0.0.1';
   if (!host || (lan && !privateAddress(host))) throw new Error('Use a private HOST_LAN_IP for the dashboard.');
-  const password = env.DASHBOARD_PASSWORD || (local ? 'admin' : undefined);
-  return { host, password };
+  const password = env.DASHBOARD_PASSWORD || (local && preview ? 'admin' : undefined);
+  return { host: env.DASHBOARD_PASSWORD ? host : '127.0.0.1', password };
 }
 
 export function validateFields(changes: Record<string, string>, env: NodeJS.ProcessEnv, preview = false): void {
@@ -75,9 +79,9 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
     if (typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) throw invalid;
     if (switches.test(key) && /^(1|0|true|false|yes|no|on|off)$/i.test(value)) continue;
     if (field.options && !field.options.includes(value)) throw invalid;
-    if (key === 'DASHBOARD_PASSWORD' && value.trim().length < 16) throw new Error('Use at least 16 characters for the dashboard password.');
+    if (key === 'DASHBOARD_PASSWORD' && value.trim().length < passwordMinimum(env)) throw new Error('Use at least ' + passwordMinimum(env) + ' characters for the dashboard password.');
     if (key === 'MCP_TOKEN' && value.trim().length < 32) throw new Error('Use at least 32 characters for the assistant access token.');
-    if (!value && /^(ARI_PASSWORD|MEDIA_WS_PASSWORD|SIP_\d+_PASSWORD|HOST_LAN_IP|HANDOFF_TARGET)$/.test(key)) throw invalid;
+    if (!value && /^(ARI_PASSWORD|MEDIA_WS_PASSWORD|SIP_\d+_PASSWORD|HOST_LAN_IP)$/.test(key)) throw invalid;
     if (!value) continue;
     if (field.pbx && !/^[a-zA-Z0-9_@+.,:%=/-]+$/.test(value)) throw invalid;
     if (formats[key] && !formats[key].test(value)) throw invalid;
@@ -99,6 +103,13 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
   if (preview) return;
   const touched = (...keys: string[]) => keys.some(key => Object.hasOwn(changes, key));
   if (touched('DASHBOARD_LAN_ENABLED', 'DASHBOARD_ORIGIN', 'HOST_LAN_IP', 'UPDATE_TRACK')) dashboardAccess(env);
+  if (touched('DASHBOARD_ORIGIN','DASHBOARD_LAN_ENABLED') && env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD.trim().length < passwordMinimum(env)) {
+    throw new Error('Set a password of at least ' + passwordMinimum(env) + ' characters for this connection.');
+  }
+  if (touched('DASHBOARD_LAN_ENABLED') && /^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED || '')) {
+    if (!env.DASHBOARD_PASSWORD) throw new Error('Set a dashboard password before allowing network access.');
+    if (env.DASHBOARD_DESKTOP === 'true' || env.DASHBOARD_ORIGIN) throw new Error('Use the configured desktop or HTTPS address for this installation.');
+  }
   if (touched('DASHBOARD_PASSWORD', 'MCP_TOKEN') && env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD === env.MCP_TOKEN) throw new Error('Use separate dashboard and MCP credentials.');
   if (touched('GROK_MODE', 'XAI_API_KEY') && env.GROK_MODE?.toLowerCase() === 'live' && !env.XAI_API_KEY) throw new Error('Live mode requires XAI_API_KEY.');
   if (touched('UPDATE_TRACK', 'DASHBOARD_ORIGIN') && !dashboardAccess(env).password) {
@@ -117,6 +128,9 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
   if (touched('MCP_LISTEN_PORT', 'MEDIA_PORT', 'DASHBOARD_PORT') && new Set(ports).size !== ports.length) throw new Error('Choose distinct dashboard, media and MCP ports.');
 }
 
+// Keep preferences referencing a staged gateway or extension with that
+// installation. The host commits them to voice.sqlite, never the environment.
+export const routingPreferences = new Set(['INBOUND_SCHEDULE','HANDOFF_TARGET','VOICEMAIL_MODE']);
 export const draftFile = 'dashboard-pending.sqlite';
 export const oldDraft = (file: string) => file.replace(/\.sqlite$/, '.json');
 export type Draft = { changes: Record<string, string>; expected: Record<string, string> };

@@ -17,6 +17,7 @@ export function html(parts, ...args) {
 }
 
 const paths = {
+  chevrons:'M7 9l5-5 5 5M7 15l5 5 5-5', schedules:'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16M8 15h3m3 0h2',
   lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
   link: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
   bell: 'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20a2 2 0 0 0 4 0',
@@ -43,8 +44,20 @@ const paths = {
 };
 export const icon = name => html`<svg aria-hidden="true" class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
 export const human = text => ({ inbound:'Incoming', outbound:'Outgoing', no_answer:'No answer', open:'Expected', pending:'Waiting', stale:'Unavailable', answered:'In progress', rejected:'Declined', warm:'With introduction', cold:'Direct', monitored:'With monitoring' })[text] || String(text ?? '').replaceAll('_', ' ').replaceAll('-', ' ').replace(/^./, x => x.toUpperCase());
-export const stamp = value => value ? new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-export const time = value => value ? new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never';
+let locale = globalThis.navigator?.languages;
+export function dateStyle(format) {
+  locale = format && format !== 'browser' ? format : globalThis.navigator?.languages;
+}
+export const stamp = (value, full = false) => value ? new Date(value).toLocaleString(locale, {
+  year:full ? 'numeric' : undefined, month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
+}) : '—';
+export const time = value => value ? new Date(value).toLocaleTimeString(locale, {hour:'2-digit',minute:'2-digit'}) : 'Never';
+export const localDateTime = value => {
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+};
+export const displayDate = (value, options = {}) => new Date(value).toLocaleDateString(locale,options);
+
 export const empty = text => html`<p class="empty">${text}</p>`;
 export const button = (label, action, id = '', kind = '', glyph = '') =>
   html`<button type="button" class="${kind}" data-do="${action}" data-id="${id}">${glyph ? icon(glyph) : ''}${label}</button>`;
@@ -56,8 +69,8 @@ export const pill = state => {
   return html`<span class="badge ${tone}">${human(state || 'unknown')}</span>`;
 };
 export const options = (entries, value) => entries.map(entry => {
-  const [id, name] = Array.isArray(entry) ? entry : [entry, human(entry)];
-  return html`<option value="${id}" ${id === value ? 'selected' : ''}>${name}</option>`;
+  const [id, name, detail] = Array.isArray(entry) ? entry : [entry, human(entry)];
+  return html`<option value="${id}" ${detail ? html`data-detail="${detail}"` : ''} ${id === value ? 'selected' : ''}>${name}</option>`;
 });
 export const input = (label, name, value = '', type = 'text', required = false) =>
   html`<label>${label}<input type="${type}" name="${name}" value="${value}" ${required ? 'required' : ''}></label>`;

@@ -1,25 +1,30 @@
-import { $, html, values, human, icon, stamp, time, button, link, empty, pill, textArea, tabs, input, modal, finder, options } from './view.js';
-import { callTable, callDetails, directory, contactForm, contactInput, contactKind, numberRow, suggestion, tasks, taskDetails, expectForm } from './directory.js';
-import { routing, routeName, routeResult, ruleEditor, ruleVisibility, readRule } from './routing.js';
+import { installPickers } from './picker.js';
+import { $, dateStyle, displayDate, html, values, human, icon, stamp, time, button, link, empty, pill, textArea, tabs, input, modal, finder, options } from './view.js';
+import { callTable, callDetails, directory, contactForm, contactInput, contactKind, numberRow, suggestion, tasks, taskDetails, expectForm, expectationData, expectationFields, endTask } from './directory.js';
+import { calendarPage, calendarEditor, periodFields, periodRow, readCalendar } from './calendar.js';
+import { equipmentEditor, equipmentFields, equipmentData, insertPrefix } from './equipment.js';
+import { routing, phoneNames, routeName, routeResult, ruleEditor, ruleVisibility, readRule } from './routing.js';
 import { settingsPage, sectionMenu, formChanges, prepareFields, dependencies, entry } from './settings.js';
 import { friendlyError, lineSections } from './labels.js';
 
+installPickers();
 const pages = {
   overview: 'Overview', calls: 'Call history', tasks: 'Expected calls', contacts: 'Contacts',
-  routing: 'Call routing', prompts: 'Instructions', settings: 'Settings',
+  routing: 'Call routing', schedules: 'Schedules', prompts: 'Instructions', settings: 'Settings',
 };
 const subtitles = {
-  tasks:'Let a specific number through screening for a limited time.',
+  schedules:'Set hours once and use them across your gateways.',
+  tasks:'Let a contact or number through screening for a limited time.',
   prompts:'Tell your assistant how to handle conversations.',
 };
 const prompts = { inbound:'Answering calls', default:'Standing instructions', rules:'Operator replies', base:'Advanced' };
 const content = $('#content'), actions = $('#actions'), details = $('#details');
-let page = 'overview', routeTab = 'inbound', promptTab = 'inbound', section = 'identity', lineSection = 'outgoing';
-let settings, rules, book, promptData, lastStatus, noticeTimer, sessionTimer, socket, retry, filterTimer;
+let page = 'overview', routeTab = 'inbound', promptTab = 'inbound', section = 'identity', selectedLine = '', continueRule;
+let settings, book, promptData, lastStatus, noticeTimer, sessionTimer, socket, retry, filterTimer;
 let signed = false, revision = 0, dirty = false, fieldSearch = '', filterSeq = 0, previewSeq = 0;
 let requests = new AbortController();
 let streaming = false;
-const initialQuery = () => ({ offset:0, recent:false, search:'', direction:'', status:'', sort:'createdAt', ascending:false });
+const initialQuery = () => ({ offset:0, recent:false, search:'', direction:'', gateway:'', status:'', sort:'createdAt', ascending:false });
 let query = initialQuery();
 
 for (const box of document.querySelectorAll('[data-brand]')) box.append($('#brand').content.cloneNode(true));
@@ -38,7 +43,7 @@ function signOut() {
   revision++;
   details.close();
   details.replaceChildren();
-  settings = rules = book = promptData = lastStatus = undefined;
+  settings = continueRule = book = promptData = lastStatus = undefined;
   clearTimeout(retry);
   clearTimeout(filterTimer);
   socket?.close();
@@ -135,11 +140,11 @@ function renderLive(container, body) {
     el.dataset.do === focus.dataset.do && el.dataset.id === focus.dataset.id)?.focus({ preventScroll:true });
 }
 
-function phoneLabel(id,name) {
-  const extension = /^\d+$/.test(id);
-  const secondary = extension ? 'Ext. ' + id : id === 'siperb' ? 'Siperb' : id;
+function phoneLabel(device,name) {
+  const {id,number,provider} = device;
+  const secondary = [number && 'Ext. ' + number, provider].filter(Boolean).join(' · ') || id;
   return html`<span><span class="device-name">${name}${icon('edit')}</span>
-    ${name === id || name === 'Extension ' + id ? html`<small>Set a name</small>` : html`<small>${secondary}</small>`}</span>`;
+    <small>${secondary}</small></span>`;
 }
 
 function overview(s) {
@@ -156,16 +161,24 @@ function overview(s) {
     <div class="split overview"><div class="stack">
       <section class="panel"><div class="panelhead"><h2>Recent calls</h2>${link('View all','page','calls')}</div>${callTable(s.recent)}</section>
       <section class="panel"><div class="panelhead"><h2>Answering now</h2>${link('Edit routing','page','routing')}</div>
-        ${s.routes.map(route => ({ ...route, phones:s.deviceNames })).map(r => html`<div class="line"><div><strong>${human(r.line)}</strong><small>${r.rule?.name || 'Regular hours'}</small></div>
-          <div class="answer">${routeName(r)}${r.screening && routeName(r,'unknown') !== routeName(r) ? html`<small>Unknown callers · ${routeName(r,'unknown')}</small>` : ''}</div></div>`)}
+        ${!s.routes.length ? empty('No incoming gateways enabled.') : s.routes.map(route => ({ ...route, phones:{...s.deviceNames,...s.phoneNames} })).map(r => html`<div class="line"><div>${link(r.name || human(r.line),'gatewayRouting',r.line)}<small>${r.rule?.name || 'Regular hours'}</small></div>
+          <div class="answer">${routeName(r)}${r.screening && routeName(r,'unknown') !== routeName(r) ? html`<small>Unknown callers · ${routeName(r,'unknown')}</small>` : ''}
+            ${routeName(r,'expected') !== routeName(r) ? html`<small>Expected calls · ${routeName(r,'expected')}</small>` : ''}</div></div>`)}
       </section></div>
       <div class="stack"><section class="panel"><div class="panelhead"><h2>Phones</h2>
         <small>${s.stale ? 'Unavailable' : online + ' of ' + s.devices.length + ' online'}</small></div>
         ${s.stale ? html`<p class="notice">${s.refreshed ? 'Last seen at ' + time(s.refreshed) : 'Waiting for the phone system.'}</p>` : ''}
-        ${s.devices.length ? s.devices.map(d => html`<button class="line device" data-do="rename" data-id="${d.id}" title="Rename phone">
-          <span class="row"><span class="phone-icon">${icon('device')}</span>${phoneLabel(d.id,s.deviceNames[d.id])}</span>
+        ${s.devices.length ? s.devices.map(d => html`<button class="line device" data-do="${d.extensionId?'phoneEdit':'rename'}" data-id="${d.extensionId||d.id}" title="Edit phone">
+          <span class="row"><span class="phone-icon">${icon('device')}</span>${phoneLabel(d,s.deviceNames[d.id])}</span>
           <span class="state"><i class="signal ${s.stale || d.state !== 'online' ? 'lost' : ''}"></i>${s.stale ? 'Unknown' : d.channels ? 'In use' : human(d.state)}</span></button>`) : empty('No phones connected yet.')}
-        <div class="foot">${link('Manage phone lines','lines')}</div></section>
+        <div class="foot">${link('Manage extensions','goSettings','extensions')}</div></section>
+        ${s.gateways?.length ? html`<section class="panel"><div class="panelhead"><h2>Gateways</h2>${link('Manage','goSettings','gateways')}</div>
+          ${s.gateways.map(g=>html`<div class="line device">
+            <div>${link(g.name,'gatewayRouting',g.id)}<small>${g.incoming && g.outgoing ? 'Incoming & outgoing' :
+              g.incoming ? 'Incoming only' : g.outgoing ? 'Outgoing only' : 'Off'}</small></div>
+            ${g.incoming || g.outgoing ? html`<span class="state"><i class="signal ${s.stale || g.state!=='online' ? 'lost' : ''}"></i>
+              ${s.stale ? 'Unknown' : g.channels ? 'In use' : g.state ? human(g.state) : 'Not registered'}</span>`:''}</div>`)}
+        </section>`:''}
         ${updatePanel(s)}</div></div>`;
   renderLive(content, body);
 }
@@ -184,6 +197,8 @@ async function refresh() {
   refreshing = true;
   try {
     lastStatus = await api('status');
+    dateStyle(lastStatus.dateFormat);
+    if (page === 'overview') $('#subtitle').textContent = displayDate(new Date(),{weekday:'long',month:'long',day:'numeric'});
     connection();
     if (page === 'overview') overview(lastStatus);
     else if (page === 'calls' && $('#results')) await loadCalls();
@@ -272,6 +287,8 @@ function searchCalls() {
     <div class="row wrap"><select name="period" aria-label="Call date">${options([['','All dates'],['recent','Last 24 hours']],query.recent ? 'recent':'')}</select>
     <select name="direction" aria-label="Call direction">${options([['','All directions'],'inbound','outbound'],query.direction)}</select>
     <select name="status" aria-label="Call status">${options([['','All statuses'],['active','All active'],'completed','no_answer','busy','failed','rejected','answered','ringing','queued'],query.status)}</select>
+    ${lastStatus?.gateways?.length ? html`<select name="gateway" aria-label="Gateway">${options([['','All gateways'],
+      ...lastStatus.gateways.map(g=>[g.id,g.name])],query.gateway)}</select>` : ''}
     </div></div><div id="results"></div></section>`;
   return loadCalls();
 }
@@ -280,9 +297,9 @@ async function loadCalls() {
   const seq = ++filterSeq;
   const data = await api('history',query);
   if (seq !== filterSeq || page !== 'calls') return;
-  const body = html`${callTable(data.rows,query)}
+  const body = html`${callTable(data.rows,query,lastStatus?.gateways)}
     <div class="bar"><small role="status">${data.rows.length ? 'Showing ' + (query.offset+1) + '–' + (query.offset+data.rows.length) : '0 calls'}</small>
-    ${query.recent || query.search || query.direction || query.status ? link('Clear filters','clear') : ''}
+    ${query.recent || query.search || query.direction || query.gateway || query.status ? link('Clear filters','clear') : ''}
     <div class="row">${query.offset ? button('Previous','previous') : ''}${data.more ? button('Next','next') : ''}</div></div>`;
   renderLive($('#results'),body);
 }
@@ -313,12 +330,13 @@ async function navigate(next, force = false, filters = {}) {
   window.scrollTo(0,0);
   if (page === 'overview' || page === 'tasks') actions.innerHTML = button('Expect a call','expect','','primary','add');
   if (page === 'overview') {
-    $('#subtitle').textContent = new Date().toLocaleDateString([], { weekday:'long',month:'long',day:'numeric' });
+    $('#subtitle').textContent = displayDate(new Date(), { weekday:'long',month:'long',day:'numeric' });
     if (lastStatus) overview(lastStatus);
     return refresh();
   }
   if (page === 'calls') return searchCalls();
-  const data = await api(page === 'routing' ? 'settings' : page);
+  if (page === 'schedules') actions.innerHTML = button('New schedule','schedule','','primary','add');
+  const data = await api(['routing','schedules'].includes(page) ? 'settings' : page);
   if (current !== revision) return;
   if (page === 'tasks') renderLive(content, tasks(data));
   else if (page === 'contacts') {
@@ -336,9 +354,10 @@ async function navigate(next, force = false, filters = {}) {
 
 async function showSettings() {
   dirty = false;
-  rules = JSON.parse(settings.fields.find(f => f.key === 'INBOUND_SCHEDULE').value || '[]');
-  content.innerHTML = page === 'settings' ? settingsPage(settings,section,fieldSearch) : routing(settings,routeTab,rules,lineSection,lastStatus?.deviceNames);
-  prepareFields(page === 'settings' ? fieldSearch : '', lastStatus?.deviceNames);
+  dateStyle(settings.fields.find(f=>f.key==='DASHBOARD_DATE_FORMAT').value);
+  content.innerHTML = page === 'settings' ? settingsPage(settings,section,fieldSearch) :
+    page === 'schedules' ? calendarPage(settings) : routing(settings,routeTab,selectedLine);
+  prepareFields(page === 'settings' ? fieldSearch : '');
   if ($('#previewSchedule')) await preview();
 }
 
@@ -352,27 +371,53 @@ async function apply(changes) {
     return notify('No changes to save.');
   }
   const current = revision;
-  const result = await api('saveSettings',{ changes });
+  const previousSchedule = 'INBOUND_SCHEDULE' in changes ? settings.fields.find(f=>f.key==='INBOUND_SCHEDULE').value : undefined;
+  const result = await api('saveSettings',{ changes, previousSchedule });
   if (current !== revision) return;
   settings = result;
   details.close();
   await showSettings();
-  notify(settings.restart ? 'Saved. Review the activation steps above.' : 'Saved.');
+  const pending = settings.fields.filter(field=>field.pending && Object.hasOwn(changes,field.key));
+  notify(pending.some(f=>f.deployment) ? 'Saved for installation.' : pending.length ? 'Saved. Apply when the phone system is idle.' : 'Saved.');
 }
 
 async function preview() {
   const form = $('#previewSchedule');
-  if (!form || !form.checkValidity()) return;
+  if (!form) return;
+  const line = form.dataset.line;
+  const {caller,scheduleId} = values(form);
+  const at = form.elements.at.value;
+  form.elements.at.disabled = form.elements.at.closest('label').hidden = !!scheduleId;
   const seq = ++previewSeq;
-  const {line,at,caller} = values(form);
-  const p = await api('schedule',{ line, at:new Date(at).toISOString(), changes:{} });
+  if (!form.checkValidity()) { $('#preview').replaceChildren(); return; }
+  const p = await api('schedule',{line,local:scheduleId?undefined:at,changes:{}});
   if (seq !== previewSeq || !form.isConnected) return;
-  p.phones = lastStatus?.deviceNames;
+  if (scheduleId) {
+    const rule = settings.plan.rules.find(r=>r.line===line && r.scheduleId===scheduleId);
+    p.rule = {...rule,name:settings.plan.schedules.find(s=>s.id===scheduleId).name};
+    p.ordinary = rule.route;
+    p.callback = rule.callbackPriority ? 'agent' : rule.route;
+    p.local = '';
+  }
+  p.phones = {...lastStatus?.deviceNames,...phoneNames(settings)};
   $('#preview').innerHTML = routeResult(p,caller);
-  const ordinary = { ...p, ordinary:'default', callback:'default', rule:null };
-  $('#ordinary').innerHTML = html`<div class="line"><span>${p.screening ? 'Trusted & expected callers' : 'All callers'}</span><strong>${routeName(ordinary)}</strong></div>
-    ${p.screening ? html`<div class="line"><span>Unknown callers</span><strong>${routeName(ordinary,'unknown')}</strong></div>` : ''}`;
 }
+
+async function saveEquipment(change) {
+  const current = revision;
+  const result = await api('saveEquipment',change);
+  if (current !== revision) return;
+  settings = result;
+  details.close();
+  if (page === 'overview') {
+    section = 'extensions';
+    return navigate('settings',true);
+  }
+  await showSettings();
+  notify('Saved for installation.');
+}
+
+const savePlan = change=>apply({INBOUND_SCHEDULE:JSON.stringify({...settings.plan,...change})});
 
 async function changed(message) {
   details.close();
@@ -391,10 +436,17 @@ function edited(row) {
 async function action(name,id,target) {
   switch (name) {
     case 'page': return navigate(id);
+    case 'gatewayRouting':
+      selectedLine = id;
+      routeTab = lastStatus?.gateways?.find(g=>g.id===id)?.incoming ? 'inbound' : 'outbound';
+      return navigate('routing');
     case 'metric':
       if (id === '2') return navigate('tasks');
       return navigate('calls',false,id === '1' ? { status:'active' } : { recent:true });
     case 'close': return details.close();
+    case 'phoneEdit':
+      settings = await api('settings');
+      return equipmentEditor(settings,'extensions:'+id);
     case 'rename':
       return modal('Name this phone',html`<form class="stack" id="rename" data-id="${id}">
         <p class="muted">${lastStatus.deviceNames[id]} · ${id}</p>
@@ -413,18 +465,15 @@ async function action(name,id,target) {
       } finally { target.innerHTML = html`${icon('refresh')} Check for updates`; }
       return;
     }
+    case 'goSettings':
     case 'updates':
-    case 'lines':
     case 'answering':
       if (!discard()) return;
-      section = name;
+      section = name === 'goSettings' ? id : name;
       return navigate('settings',true);
     case 'section':
-    case 'lineSection':
       if (!discard()) return;
-      if (page === 'routing' && lineSections[id]) lineSection = id;
-      else if (page === 'settings') section = id;
-      else return;
+      section = id;
       await showSettings();
       if (matchMedia('(max-width: 760px)').matches) $('.settings-layout > .stack, .split')?.scrollIntoView({block:'start'});
       else window.scrollTo(0,0);
@@ -433,7 +482,7 @@ async function action(name,id,target) {
     case 'activate': {
       if (!discard()) return;
       const removing = name === 'discardDeployment';
-      if (removing && !confirm('Discard all pending installation changes, including any replacement passwords? Saved preferences will stay.')) return;
+      if (removing && !confirm('Discard all pending installation changes, including any replacement passwords? Routing changes saved with this installation will also be discarded.')) return;
       const current = revision;
       const result = await api(removing ? 'discardDeployment' : 'activatePreferences');
       if (revision !== current) return;
@@ -446,7 +495,7 @@ async function action(name,id,target) {
       const control = $('#settings').elements.namedItem(id);
       const value = settings.fields.find(f => f.key === id).fallback;
       if (control.type === 'checkbox') control.checked = value === 'true';
-      else control.value = value;
+      else control.value = control.dataset.scale ? Number(value)/Number(control.dataset.scale) : value;
       control.dispatchEvent(new Event('input',{bubbles:true}));
       return;
     }
@@ -470,18 +519,25 @@ async function action(name,id,target) {
       return loadCalls();
     case 'expect': {
       const current = revision;
-      const contacts = id ? [] : (await api('contacts')).contacts;
+      const contacts = (await api('contacts')).contacts;
       if (current === revision) expectForm(id,contacts);
       return;
     }
+    case 'editTask':
+    case 'endTask':
     case 'task': {
       const task = (await api('tasks')).find(t => t.id === id);
       if (!task) throw new Error('This request is no longer available.');
-      return taskDetails(task,await api('task',{id}));
+      if (name === 'endTask') return endTask(task);
+      const detail = await api('task',{id});
+      if (name === 'editTask') {
+        if (!detail.pack || task.claimed_by) throw new Error('Only open requests can be edited.');
+        return expectForm(task.number,(await api('contacts')).contacts,task,detail);
+      }
+      return taskDetails(task,detail);
     }
     case 'cancelTask':
     case 'completeTask':
-      if (!confirm('Close this request and stop any active assistant call using it?')) return;
       await api('closeTask',{ id, status: name === 'completeTask' ? 'completed' : 'cancelled' });
       return changed('Request closed.');
     case 'newContact': return contactForm(id ? { numbers:[{ number:id }] } : {});
@@ -521,9 +577,48 @@ async function action(name,id,target) {
       if (name === 'promptTab') promptTab = id;
       else routeTab = id;
       return navigate(page,true);
-    case 'rule': return ruleEditor(id === '' ? {} : rules[Number(id)], id, settings.fields.find(f => f.key === 'OWNER_TIMEZONE').value,lastStatus?.deviceNames);
+    case 'equipment': return equipmentEditor(settings,id);
+    case 'addPrefix': return insertPrefix(id);
+    case 'removePrefix': return target.closest('.entry').remove();
+    case 'deleteEquipment': {
+      const [collection,key] = id.split(':');
+      const name = settings.system[collection].find(r=>r.id===key)?.name;
+      if (confirm('Delete '+name+'? This removes the saved connection.')) {
+        return saveEquipment({revision:settings.system.revision,collection,id:key,remove:true});
+      }
+      return;
+    }
+    case 'incomingLine':
+      selectedLine = id;
+      return showSettings();
+    case 'schedule':
+      continueRule = undefined;
+      return calendarEditor(settings,id);
+    case 'scheduleForRule':
+      continueRule = {index:$('#rule').dataset.index, draft:readRule($('#rule'),true)};
+      return calendarEditor(settings,'',true);
+    case 'resumeRule': return ruleEditor(settings,continueRule.index,continueRule.draft);
+    case 'assignSchedule': {
+      const gateway = settings.system.gateways.find(g=>g.incoming && !settings.plan.rules.some(r=>r.line===g.id && r.scheduleId===id));
+      return ruleEditor(settings,'',{line:gateway.id,scheduleId:id});
+    }
+    case 'addHours':
+      $('#periods').insertAdjacentHTML('beforeend',periodRow());
+      periodFields();
+      return $('#periods fieldset:last-child').scrollIntoView({block:'center'});
+    case 'removeHours':
+      if (document.querySelectorAll('.hours').length>1) target.closest('.hours').remove();
+      return;
+    case 'removeSchedule':
+      if (confirm('Delete this schedule?')) return savePlan({schedules:settings.plan.schedules.filter(s=>s.id!==id)});
+      return;
+    case 'rule': {
+      if (!id.includes(':')) return ruleEditor(settings,id);
+      const [mode,line] = id.split(':');
+      return ruleEditor(settings,'',{line,scheduleId:mode==='regular'?'':undefined});
+    }
     case 'removeRule':
-      if (confirm('Remove this answering rule?')) return apply({ INBOUND_SCHEDULE: JSON.stringify(rules.filter((_,i) => i !== Number(id))) });
+      if (confirm('Remove this rule from the gateway?')) return savePlan({rules:settings.plan.rules.filter((_,i)=>i!==Number(id))});
       return;
   }
 }
@@ -551,10 +646,8 @@ async function submit(form) {
       return changed('Contact saved.');
     }
     case 'expect':
-      await api('expectCall',{number:data.number, objective:data.objective, request:{
-        purpose:data.purpose, permitted_actions:[data.allowed], constraints:data.constraints, context:data.context, expires_in_hours:Number(data.hours),
-      }});
-      return changed('Expected call added.');
+      await api('expectCall',expectationData(form));
+      return changed(id ? 'Expected call updated.' : 'Expected call added.');
     case 'suggestion':
       await api('suggestion',{id,decision:'approve',edits:data});
       return changed('Contact updated.');
@@ -564,20 +657,41 @@ async function submit(form) {
       return notify('Instructions saved.');
     case 'settings': return apply(formChanges(form));
     case 'rates': {
-      const changes = formChanges($('#settings'));
-      for (const f of settings.fields) if (f.secret) delete changes[f.key];
+      const changes = {};
+      const lineName = id=>settings.system.gateways.find(g=>g.id===id)?.name || 'Gateway';
       const result = await api('rates',{ destination:data.destination.replace(/[ ().-]/g,''), changes });
-      const reason = { fixed:'Preferred line',lowest_rate:'Lowest price',primary_tie:'Same price · preferred line',unpriced_fallback:'No price · backup line' };
-      if (form.isConnected) $('#preview').innerHTML = html`<strong>${result.selected ? human(result.selected) + ' · ' + reason[result.reason] : result.reason}</strong>
-        ${result.prices.map(p => html`<div>${human(p.id)} · ${p.rate ? result.currency + ' ' + p.rate.perMinute + ' per minute' : 'No matching price'}</div>`)}`;
+      const reason = { fixed:'Preferred gateway',lowest_rate:'Lowest price',primary_tie:'Preferred at this price',unpriced_fallback:'Backup gateway' };
+      if (form.isConnected && data.destination === form.elements.destination.value) $('#preview').innerHTML = html`<div class="route-result">${icon('routing')}
+        <div><strong>${result.selected ? 'Would use '+lineName(result.selected) : result.reason}</strong>
+        ${result.selected ? html`<small>${reason[result.reason]}${result.preview ? ' · Assuming all gateways are available':''}</small>` : ''}</div></div>
+        ${result.prices.map(p => html`<div class="price"><strong>${lineName(p.id)}</strong><span>${!p.allowed ? 'Number blocked' :
+          p.rate ? result.currency + ' ' + p.rate.perMinute + ' per minute' : 'No matching price'}</span></div>`)}`;
       return;
     }
     case 'previewSchedule': return preview();
+    case 'equipment': return saveEquipment(equipmentData(form,settings.system));
+    case 'calendar': {
+      const schedule = readCalendar(form);
+      const schedules = settings.plan.schedules.slice();
+      const index = schedules.findIndex(s=>s.id===schedule.id);
+      schedules[index===-1?schedules.length:index] = schedule;
+      const resume = continueRule;
+      const current = revision;
+      await savePlan({schedules});
+      if (resume && current===revision) ruleEditor(settings,resume.index,{...resume.draft,scheduleId:schedule.id});
+      continueRule = undefined;
+      return;
+    }
     case 'rule': {
-      const next = rules.slice();
+      const rules = settings.plan.rules.slice();
       const i = form.dataset.index;
-      next[i === '' ? next.length : Number(i)] = readRule(form);
-      return apply({ INBOUND_SCHEDULE:JSON.stringify(next) });
+      const rule = readRule(form);
+      if (rule.route === 'inherit') {
+        if (i === '') return details.close();
+        rules.splice(Number(i),1);
+      } else rules[i === '' ? rules.length : Number(i)] = rule;
+      selectedLine = rule.line;
+      return savePlan({rules});
     }
   }
 }
@@ -588,6 +702,7 @@ document.addEventListener('input', ({target}) => {
     query.recent = !!$('#search [name=period]').value;
     query.status = $('#search [name=status]').value;
     query.direction = $('#search [name=direction]').value;
+    query.gateway = $('#search [name=gateway]')?.value || '';
     query.offset = 0;
     filterSeq++;
     clearTimeout(filterTimer);
@@ -605,12 +720,15 @@ document.addEventListener('input', ({target}) => {
     $('#noMatches').hidden = !!matches || !rows.length;
   } else if (target.id === 'sectionPicker') {
     const next = target.value;
-    target.value = lineSections[section] ? 'lines' : section;
+    target.value = section;
     void action('section', next).catch(report);
   } else if (target.id === 'fieldSearch') {
     fieldSearch = target.value;
     $('#sections').innerHTML = sectionMenu(section,fieldSearch);
-  } else if (target.closest('#rule')) ruleVisibility();
+  } else if (target.closest('#rule')) ruleVisibility(settings);
+  else if (target.closest('#calendar')) periodFields();
+  else if (target.closest('#equipment')) equipmentFields(target);
+  else if (target.closest('#expect')) expectationFields();
   else if (target.closest('#contact') && target.name === 'kind') contactKind();
   else if (target.closest('#previewSchedule')) preview().catch(report);
   else if (target.closest('#settings,#prompt')) {
@@ -618,7 +736,8 @@ document.addEventListener('input', ({target}) => {
     edited(row);
     const fallback = row?.querySelector('.default');
     if (fallback) {
-      const value = target.type === 'checkbox' ? String(target.checked) : target.value;
+      const value = target.type === 'checkbox' ? String(target.checked) :
+        target.dataset.scale ? String(Math.round(Number(target.value)*Number(target.dataset.scale))) : target.value;
       fallback.hidden = settings.fields.find(f => f.key === row.dataset.key).fallback === value;
     }
     dependencies();

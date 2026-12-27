@@ -8,11 +8,13 @@ import { maintenanceLocked } from '../maintenance.ts';
 import { database, saveDocument } from '../store.ts';
 import { readOperatorRules } from '../operator.ts';
 import { listContacts, listSuggestions, saveContact, removeDashboardContact, editDashboardContact, access, reviewSuggestion } from '../phone-book.ts';
-import { callbackSchema, expectCall, listCallbacks } from '../callbacks.ts';
-import { previewSchedule } from '../schedules.ts';
-import { availableGateways, chooseGateway, eligibleGateways } from '../gateways.ts';
+import { expectationSchema, expectCall, listCallbacks } from '../callbacks.ts';
+import { legacySystem } from '../phone-system.ts';
+import { previewLocal, previewSchedule } from '../schedules.ts';
+import { availableGateways, chooseGateway, permitsNumber, screeningFor } from '../gateways.ts';
 import { carrierEstimate, lookupRate } from '../rates.ts';
-import { activatePreferences, discardDeployment, previewConfig, saveSettings, settingsView } from './settings.ts';
+import { equipmentEdit } from './equipment.ts';
+import { saveEquipment, activatePreferences, discardDeployment, previewConfig, saveSettings, settingsView } from './settings.ts';
 
 export class InvalidEdit extends Error {}
 const string = z.string();
@@ -21,24 +23,28 @@ const changes = z.record(string, string);
 const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal(['status', 'contacts', 'settings', 'prompts', 'tasks', 'checkUpdates', 'activatePreferences', 'discardDeployment']) }),
   historyRequest,
+  equipmentEdit,
   z.object({ action: z.literal('renameDevice'), id, name: string.trim().max(60) }),
-  z.object({ action: z.literal('expectCall'), number: string.trim().max(40), objective: string.trim().min(1).max(500), request: callbackSchema }),
+  z.object({ action: z.literal('expectCall'), number: string.trim().max(40).optional(), contactId: id.optional(),
+    id: id.optional(), revision: z.int().nonnegative().optional(), expiresAt: z.int().positive().optional(),
+    objective: string.trim().min(1).max(500), request: expectationSchema }),
   z.object({ action: z.literal('editContact'), contact: z.unknown(), roles: z.array(access).max(50), confirmed: z.boolean() }),
   z.object({ action: z.literal(['call', 'task', 'deleteContact']), id }),
   z.object({ action: z.literal('saveContact'), contact: z.unknown() }),
   z.object({ action: z.literal('suggestion'), id, decision: z.enum(['approve', 'dismiss']), edits: z.unknown() }),
   z.object({ action: z.literal('closeTask'), id, status: z.enum(['completed', 'cancelled']) }),
   z.object({ action: z.literal('savePrompt'), key: z.enum(['base', 'rules', 'default', 'inbound']), text: string, instructions: string.optional() }),
-  z.object({ action: z.literal('saveSettings'), changes }),
-  z.object({ action: z.literal('schedule'), changes, line: z.enum(['android', 'landline']), at: z.iso.datetime({ offset: true }) }),
+  z.object({ action: z.literal('saveSettings'), changes, previousSchedule:string.optional() }),
+  z.object({ action: z.literal('schedule'), changes, line:id, at:z.iso.datetime({offset:true}).optional(), local:string.max(16).optional() }),
   z.object({ action: z.literal('rates'), changes, destination: string.trim().max(20) }),
 ]);
 
-function routeView(current: typeof config, line: 'android' | 'landline', date: Date) {
+function routeView(current: typeof config, line:string, date:Date|string) {
   return {
-    ...previewSchedule(current.inboundSchedule, line, date, current.timezone),
+    ...(typeof date === 'string' ? previewLocal(current.inboundSchedule,line,date,current.timezone) :
+      previewSchedule(current.inboundSchedule, line, date, current.timezone)),
     voicemail: current.voicemailMode, target: current.handoffTarget, seconds: current.voicemailRingSeconds,
-    screening: current.inboundScreening, screenedTarget: current.screenedRingExtension, agent: current.agentName,
+    ...screeningFor(current,current.gateways.lines.find(g=>g.id===line)), agent: current.agentName,
   };
 }
 
@@ -65,7 +71,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
 
   return async (input: unknown) => {
     const data = request.parse(input);
-    if (maintenanceLocked() && ['activatePreferences', 'discardDeployment', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings'].includes(data.action)) {
+    if (maintenanceLocked() && ['activatePreferences', 'discardDeployment', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings', 'saveEquipment'].includes(data.action)) {
       throw new InvalidEdit('An update is in progress. Try saving again when it finishes.');
     }
     switch (data.action) {
@@ -101,15 +107,29 @@ export function adminApi(calls: CallManager, ari: Ari) {
         const open = database().prepare("SELECT count(*) AS n FROM callback_tasks WHERE status='open' AND expires_at > ?").get(Date.now());
         const identify = directoryIndex();
         const names = aliases();
-        const deviceNames = Object.fromEntries(devices.map(({ id }) => [id,
-          (Object.hasOwn(names, id) && names[id]) || identify(id).name || (/^\d+$/.test(id) ? 'Extension ' + id : id)]));
+        const system = config.system ?? legacySystem(process.env,names);
+        const phones = devices.filter(d=>!system.gateways.some(g=>g.endpoint === d.id)).map(device => {
+          const extension = system.extensions.find(e=> (e.providerId ? e.id : e.number) === device.id ||
+            (!config.system && e.providerId === 'siperb' && device.id === 'siperb'));
+          const number = extension?.number ?? (/^\d+$/.test(device.id) ? device.id : device.id === 'siperb' ? '1006' : undefined);
+          return { ...device, number, extensionId:config.system && extension?.id,
+            provider:system.providers.find(p=>p.id === extension?.providerId)?.name ?? (device.id === 'siperb' ? 'Siperb' : '') };
+        });
+        const deviceNames = Object.fromEntries(phones.map(({id,number})=>[id,
+          system.extensions.find(e=>e.number === number)?.name || (Object.hasOwn(names,id) && names[id]) ||
+          identify(id).name || (number ? 'Extension ' + number : id)]));
+        // Keep the extension visible when two phones have similar names.
+        const phoneNames = Object.fromEntries(system.extensions.map(e=>[e.number,e.name+' ('+e.number+')']));
+        const gateways = system.gateways.map(({id,name,endpoint,incoming,outgoing})=>{
+          const device = devices.find(d=>d.id === endpoint);
+          return {id,name,incoming,outgoing,state:device?.state,channels:device?.channels};
+        });
         return {
-          devices, deviceNames, aliases: names, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
+          devices:phones, deviceNames, phoneNames, gateways, aliases: names, dateFormat:config.dateFormat, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
           maintenance: maintenanceLocked(), update: lastUpdateCheck(),
           active: calls.activeCount(), counts, hourly, callbacks: open?.n, timezone: config.timezone,
           recent: history(undefined, 7).rows,
-          routes: (['android', 'landline'] as const).map(line =>
-            routeView(config, line, new Date())),
+          routes: system.gateways.filter(g=>g.incoming).map(g=>({ ...routeView(config,g.id,new Date()), name:g.name })),
         };
       }
       case 'history': return history(data);
@@ -118,18 +138,26 @@ export function adminApi(calls: CallManager, ari: Ari) {
         if (!call) throw new InvalidEdit('Call no longer available.');
         const questions = database().prepare('SELECT record FROM questions WHERE call_id = ? ORDER BY rowid').all(call.id);
         const party = directoryIndex()(call.remoteParty || (call.direction === 'outbound' ? call.destination : ''));
-        return { call, party: { ...party, name: party.name || call.callerInfo?.name }, carrier: carrierEstimate(call),
+        const gateway = (config.system ?? legacySystem(process.env,aliases())).gateways.find(g=>g.id===call.gateway);
+        return { call, gatewayName:gateway?.name, party: { ...party, name: party.name || call.callerInfo?.name }, carrier: carrierEstimate(call),
           questions: questions.map(row => JSON.parse(String(row.record))) };
       }
       case 'contacts': return phoneBook();
       case 'saveContact': return edit(() => saveContact(data.contact));
       case 'editContact': return edit(() => editDashboardContact(data.contact, data.roles, data.confirmed));
       case 'deleteContact': return edit(() => removeDashboardContact(data.id));
-      case 'expectCall': return edit(() => expectCall(data.number, data.objective, data.request));
+      case 'expectCall': return edit(() => expectCall(data, data.objective, data.request));
       case 'suggestion': return edit(() => reviewSuggestion(data.id, data.decision, data.edits));
       case 'tasks': {
         const identify = directoryIndex();
-        return listCallbacks().map(t => ({ ...t, ...identify(String(t.number)) }));
+        const contacts = new Map(listContacts().map(c => [c.id, c]));
+        return listCallbacks(true).map(t => {
+          const c = contacts.get(String(t.contact_id));
+          const numbers: string[] = JSON.parse(String(t.numbers ?? 'null')) ?? [String(t.number)];
+          const active = t.contact_id ? numbers.filter(number => c?.numbers.some(n => n.number === number)) : numbers;
+          return { ...t, ...(!t.contact_id ? identify(String(t.number)) : { contactId:c?.id, name:c?.name }),
+            numbers: active, number: active[0] ?? '' };
+        });
       }
       case 'task': {
         const task = database().prepare(`SELECT purpose, pack FROM callback_tasks
@@ -154,10 +182,11 @@ export function adminApi(calls: CallManager, ari: Ari) {
           return promptView(calls);
         });
       case 'settings': return settingsView();
+      case 'saveEquipment': return edit(() => saveEquipment(data));
       case 'discardDeployment': return edit(discardDeployment);
       case 'saveSettings':
       case 'activatePreferences': {
-        const view = edit(() => data.action === 'saveSettings' ? saveSettings(data.changes) : settingsView());
+        const view = edit(() => data.action === 'saveSettings' ? saveSettings(data.changes,data.previousSchedule) : settingsView());
         if (!view.preferences || !calls.idleForUpdate() || !ari.connected) return view;
         // A scheduled call may be ringing in the dialplan, outside CallManager.
         const channels = await ari.req('GET', '/channels').catch(() => null);
@@ -166,26 +195,36 @@ export function adminApi(calls: CallManager, ari: Ari) {
       }
       case 'schedule': {
         const draft = edit(() => previewConfig(data.changes));
-        return routeView(draft, data.line, new Date(data.at));
+        if (!draft.gateways.lines.some(g=>g.id === data.line)) throw new InvalidEdit('Choose an existing gateway.');
+        return edit(() => routeView(draft, data.line, data.local || (data.at ? new Date(data.at) : new Date())));
       }
       case 'rates': {
         const draft = edit(() => previewConfig(data.changes));
         if (!/^\+[1-9]\d{7,14}$/.test(data.destination)) throw new InvalidEdit('Include the country code, starting with +.');
         if (draft.deniedPrefixes.some(prefix => data.destination.startsWith(prefix))) throw new InvalidEdit('This number starts with a blocked prefix.');
-        const enabled = draft.androidGwEnabled && draft.realWorldDialling;
-        // Prices can be explored with external calls disabled. Never originate a call.
-        const lines = enabled ? eligibleGateways(data.destination, draft) : draft.gateways.lines.filter(line => line.enabled &&
-          !line.block.some(code => data.destination.startsWith(code)) &&
-          (!line.allow.length || line.allow.some(code => data.destination.startsWith(code))));
-        const prices = lines.map(line => ({ id: line.id, rate: lookupRate(line, data.destination) }));
-        const currency = draft.gateways.currency;
-        if (!enabled) return { prices, currency, reason: 'External calls are off. These are estimated prices only.' };
+        const enabled = (draft.gateways.managed || draft.androidGwEnabled) && draft.realWorldDialling;
+        const { lines, currency, mode, fixed } = draft.gateways;
+        const outgoing = lines.filter(line=>line.enabled);
+        const permitted = outgoing.filter(line=>permitsNumber(line,data.destination));
+        const prices = outgoing.map(line=>({id:line.id,allowed:permitted.includes(line),rate:lookupRate(line,data.destination)}));
+        const candidates = mode === 'fixed' ? permitted.filter(line=>line.id === fixed) : permitted;
+        if (!candidates.length) {
+          const reason = !outgoing.length ? 'No gateways have outgoing calls enabled.' :
+            mode === 'fixed' && !outgoing.some(g=>g.id===fixed) ? 'Choose a preferred outgoing gateway.' :
+            mode === 'fixed' ? 'The preferred gateway blocks this number.' : 'No outgoing gateway permits this number.';
+          return {prices,currency,reason};
+        }
+        // Without a live installation, test the policy assuming the configured
+        // lines are idle. Never change permissions or originate a call.
+        const preview = !enabled || candidates.some(g=>!config.gateways.lines.some(l=>l.enabled && l.endpoint===g.endpoint));
         try {
-          const available = await availableGateways(data.destination, draft, ari);
+          const available = preview ? candidates : await availableGateways(data.destination, draft, ari);
+          if (!available.length) return { prices,currency,reason:'The selected gateways are busy or offline.' };
           const { line, reason } = chooseGateway(data.destination, draft.gateways, available);
-          return { prices, currency, selected: line.id, reason };
+          return { prices, currency, selected: line.id, reason, preview };
         } catch {
-          return { prices, currency, reason: 'No eligible route is available. Check the line state, rates and fallback.' };
+          return { prices, currency, reason: preview ? 'Add a matching price or choose a backup gateway.' :
+            'No available gateway matches. Check registrations, prices and your backup gateway.' };
         }
       }
     }

@@ -18,7 +18,7 @@ export function trunkCallerAllowed(from: string): boolean {
 export class Screening {
   private ari: Ari;
   private records: CallStore;
-  private screenedRings = new Map<string, { from: string; source: Gateway }>();
+  private screenedRings = new Map<string, { from: string; source: Gateway; gateway?:string; dest:string }>();
   /** A call to one gateway must not suppress a notification for the other. */
   private screenedDebounce = new Map<string, { callId: string; firstAt: number; count: number }>();
 
@@ -27,32 +27,33 @@ export class Screening {
     this.records = records;
   }
 
-  /** Unknown gateway caller: if SCREENED_RING_EXTENSION is set, leave Stasis without answering and let
+  /** If the gateway has a screening phone, leave Stasis without answering and let
    *  [screened-ring] dial that extension. Otherwise reject with 486, never answering.
    *  The missed_call_screened webhook is fired only when the extension does not answer (see onScreenedMissed)
    *  or immediately in the 486 path. */
-  async rejectScreenedCall(ch: any, from: string, source: Gateway, alreadyRang = false): Promise<void> {
-    const dest = alreadyRang ? '' : config.screenedRingExtension;
+  async rejectScreenedCall(ch: any, from: string, source: Gateway, alreadyRang = false, gateway?:string,
+    screenedTarget = config.screenedRingExtension): Promise<void> {
+    const dest = alreadyRang ? '' : screenedTarget;
     if (dest) {
       log('calls', `${source} call from ${maskNumber(from) || 'withheld number'} screened: ringing extension ${dest}, not answering`);
       try {
         // Dial rings for 30s. Expire answered calls and lost notifications
         // without inferring a missed call from silence.
-        this.screenedRings.set(ch.id, { from, source });
+        this.screenedRings.set(ch.id, { from, source, gateway, dest });
         setTimeout(() => this.screenedRings.delete(ch.id), 60000).unref();
         await this.ari.continueInDialplan(ch.id, 'screened-ring', 's', 1);
       } catch (e: any) {
         if (!this.screenedRings.delete(ch.id)) return;
         log('calls', `failed to hand screened call to ${dest}: ${e.message}; falling back to reject`);
         await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
-        try { this.recordScreenedCall(from, dest, source); }
+        try { this.recordScreenedCall(from, dest, source, gateway); }
         catch (e2: any) { log('calls', `failed to record screened call: ${e2.message}`); }
       }
       return;
     }
     log('calls', `${source} call from ${maskNumber(from) || 'withheld number'} screened out (not in trusted callers): rejected, not answered`);
     await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
-    try { this.recordScreenedCall(from, ch.dialplan?.exten ?? config.callerIdNum, source); }
+    try { this.recordScreenedCall(from, ch.dialplan?.exten ?? config.callerIdNum, source, gateway); }
     catch (e: any) { log('calls', `failed to record screened call: ${e.message}`); }
   }
 
@@ -61,20 +62,20 @@ export class Screening {
     const pending = this.screenedRings.get(original);
     if (pending) {
       this.screenedRings.delete(original);
-      const { from, source } = pending;
-      log('calls', `screened ${source} call from ${maskNumber(from)}: extension ${config.screenedRingExtension} did not answer`);
-      try { this.recordScreenedCall(from, config.screenedRingExtension, source); }
+      const { from, source, gateway, dest } = pending;
+      log('calls', `screened ${source} call from ${maskNumber(from)}: extension ${dest} did not answer`);
+      try { this.recordScreenedCall(from, dest, source, gateway); }
       catch (e: any) { log('calls', `failed to record screened call: ${e.message}`); }
     }
     await this.ari.hangup(ch.id).catch(() => undefined);
   }
 
   /** Persist a rejected inbound record (masked number only) and maybe fire the missed-call webhook (full number). */
-  recordScreenedCall(from: string, destination = config.callerIdNum, source: Gateway = 'landline'): { rec: CallRecord; debounced: boolean } {
+  recordScreenedCall(from: string, destination = config.callerIdNum, source: Gateway = 'landline', gateway?:string): { rec: CallRecord; debounced: boolean } {
     const now = Date.now();
     const normalized = normalizeNumber(from);
     const caller = /^\+[1-9]\d{6,14}$/.test(normalized) ? normalized : 'withheld number';
-    const key = source + ':' + caller;
+    const key = (gateway ?? source) + ':' + caller;
     const windowMs = config.screenedCallDebounceMs;
     for (const [k, v] of this.screenedDebounce) if (now - v.firstAt >= windowMs) this.screenedDebounce.delete(k);
     const prev = this.screenedDebounce.get(key);
@@ -93,7 +94,7 @@ export class Screening {
     const createdAt = new Date().toISOString();
     const display = caller === 'withheld number' ? caller : maskNumber(from);
     const rec: CallRecord = {
-      id, direction: 'inbound', destination, remoteParty: display,
+      id, direction: 'inbound', gateway, destination, remoteParty: display,
       objective: `Screened inbound ${source} call: unknown or withheld caller, not answered.`,
       instructions: '', conversationContext: '', contextPack: '', contact: '', calleeIsOwner: false,
       callerInfo: { known: false, isOwner: false, number: display },
@@ -108,7 +109,7 @@ export class Screening {
       type: 'missed_call_screened', source, call_id: id, direction: 'inbound', status: 'rejected',
       caller, time: formatOwnerTime(new Date(createdAt)), timezone: config.timezone,
       reason: 'screened_unknown_caller', count: 1, started_at: createdAt,
-    });
+    },gateway);
     return { rec, debounced: false };
   }
 }

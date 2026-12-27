@@ -101,15 +101,28 @@ function webhookLabel(payload: WebhookPayload): string {
   return 'type' in payload ? `${payload.type} webhook` : 'call-start webhook';
 }
 
+// Resolve exactly one recipient for this gateway. Never fall back to a
+// different URL or reuse the global secret for a managed assistant.
+export function webhookFor(gateway?:string) {
+  const system = config.system;
+  if (!system) return { url:config.callWebhookUrl, secret:config.callWebhookSecret,
+    auth:process.env.CALL_WEBHOOK_AUTH || 'hmac', transcript:config.callEndedWebhook };
+  const line = system.gateways.find(g=>g.id === gateway);
+  if (gateway && !line?.notifications) return;
+  const id = line?.assistantId || system.policy.assistantId;
+  return system.assistants.find(a=>a.id === id);
+}
+
 /** Fire-and-forget POST. Never awaited by callers, short timeout, failures logged without URL or secret. */
-function fireWebhook(payload: WebhookPayload): void {
-  const url = config.callWebhookUrl;
-  if (!url) return;
+function fireWebhook(payload: WebhookPayload, gateway?:string): void {
+  const recipient = webhookFor(gateway);
+  if (!recipient?.url) return;
+  const { url, secret, auth } = recipient;
   const body = JSON.stringify(payload);
   const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (config.callWebhookSecret) {
-    if ((process.env.CALL_WEBHOOK_AUTH ?? 'hmac') === 'bearer') headers['authorization'] = 'Bearer ' + config.callWebhookSecret;
-    else headers['x-hub-signature-256'] = 'sha256=' + crypto.createHmac('sha256', config.callWebhookSecret).update(body).digest('hex');
+  if (secret) {
+    if (auth === 'bearer') headers['authorization'] = 'Bearer ' + secret;
+    else headers['x-hub-signature-256'] = 'sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex');
   }
   const t0 = Date.now();
   const label = webhookLabel(payload);
@@ -118,23 +131,23 @@ function fireWebhook(payload: WebhookPayload): void {
     .catch((e: any) => log('webhook', `${payload.call_id} ${label} failed after ${Date.now() - t0}ms: ${e.name === 'TimeoutError' ? 'timeout' : (e.cause?.code ?? e.name ?? 'error')}`));
 }
 
-export function fireCallWebhook(payload: CallContextPayload): void {
-  fireWebhook(payload);
+export function fireCallWebhook(payload: CallContextPayload, gateway?:string): void {
+  fireWebhook(payload,gateway);
 }
 
-export function fireMissedCallWebhook(payload: MissedCallScreenedPayload): void {
-  fireWebhook(payload);
+export function fireMissedCallWebhook(payload: MissedCallScreenedPayload, gateway?:string): void {
+  fireWebhook(payload,gateway);
 }
 
-export function fireHandoffUnansweredWebhook(payload: HandoffUnansweredPayload): void {
-  fireWebhook(payload);
+export function fireHandoffUnansweredWebhook(payload: HandoffUnansweredPayload, gateway?:string): void {
+  fireWebhook(payload,gateway);
 }
 
-export function fireVoicemailWebhook(payload: VoicemailPayload): void {
-  fireWebhook(payload);
+export function fireVoicemailWebhook(payload: VoicemailPayload, gateway?:string): void {
+  fireWebhook(payload,gateway);
 }
 
-export function fireCallEndedWebhook(payload: CallEndedPayload): void {
-  if (!config.callEndedWebhook) return;
-  fireWebhook(payload);
+export function fireCallEndedWebhook(payload: CallEndedPayload, gateway?:string): void {
+  if (!webhookFor(gateway)?.transcript) return;
+  fireWebhook(payload,gateway);
 }

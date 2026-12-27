@@ -9,6 +9,7 @@ import type { MediaConn } from '../src/media.ts';
 import { testDataDir } from './test-data.ts';
 
 process.env.DATA_DIR = testDataDir();
+process.env.HANDOFF_TARGET = '1006';
 process.env.GROK_MODE = 'mock';
 process.env.CALL_WEBHOOK_URL = '';
 process.env.LIVE_LISTEN_ENABLED = 'true';

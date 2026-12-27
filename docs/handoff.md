@@ -16,6 +16,10 @@ and inbound calls use `HANDOFF_INBOUND_MODE` (both default to `off`). Handoffs a
 
 ## Handoff permissions
 
+Select **Settings → Call transfers → Ring this phone** before enabling transfers, live listening
+or ringing before voicemail. With no phone selected, transfers are unavailable. Existing explicit
+`HANDOFF_TARGET` values are preserved. If you relied on the old fallback, choose an extension before upgrading.
+
 Set `HANDOFF_ALLOWED_MODES` in `.env` to control which modes the Call Operator may request. Leave it unset to allow
 all three modes, or use a comma-separated list such as `warm,monitored`. An explicit mode outside the list is refused.
 If you omit `make_call`'s mode and its default is outside the list, the call goes ahead with handoff mode `off`.
@@ -97,7 +101,7 @@ sequenceDiagram
   end
 ```
 
-- `HANDOFF_TARGET` (default `1006`, the Siperb app) is dialled through `from-internal`, so dialplan limits such as the
+- `HANDOFF_TARGET` is dialled through `from-internal`, so dialplan limits such as the
   Siperb call cap apply.
 - When you hear a short tone, you’re connected and can speak. Only your phone gets the tone, after any
   private briefing. To turn it off for all transfer modes, set `HANDOFF_CONNECT_TONE=false` in `.env` and

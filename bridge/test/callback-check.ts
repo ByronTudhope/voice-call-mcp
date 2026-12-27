@@ -30,7 +30,7 @@ const ari = Object.assign(new EventEmitter(), {
   hangup: async (id: string) => { hangups.push(id); },
 });
 const calls: any = new CallManager(ari as any);
-assert.equal(database().prepare('PRAGMA user_version').get()?.user_version, 2);
+assert.equal(database().prepare('PRAGMA user_version').get()?.user_version, 3);
 calls.setInboundContext({ context: 'unrelated inbound context' });
 calls.onAnswered = async (rt: any) => {
   rt.rec.status = 'answered';

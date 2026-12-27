@@ -14,7 +14,7 @@ import { Screening } from './screening.ts';
 import { CallStore } from './call-store.ts';
 import { maintenanceLocked } from './maintenance.ts';
 import { carrierEstimate } from './rates.ts';
-import { availableGateways, chooseGateway, type GatewayId } from './gateways.ts';
+import { availableGateways, chooseGateway, screeningFor, type GatewayId, type Gateway } from './gateways.ts';
 import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, transfersEnabled, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
@@ -24,8 +24,8 @@ export type { CallStatus, Role, TranscriptEntry, HandoffState, HandoffInfo, Call
 import { Ari, type AriEvent } from './ari.ts';
 import { loadBaseTemplate, renderPrompt, writeBasePrompt, DEFAULT_BASE, type PromptSections } from './prompt.ts';
 import { MediaConn } from './media.ts';
-import { GrokSession } from './grok.ts';
-import { readOperatorRules, fireCallWebhook, fireVoicemailWebhook, fireCallEndedWebhook, formatOwnerTime, type CallContextPayload } from './operator.ts';
+import { voiceProvider } from './voice-provider.ts';
+import { readOperatorRules, webhookFor, fireCallWebhook, fireVoicemailWebhook, fireCallEndedWebhook, formatOwnerTime, type CallContextPayload } from './operator.ts';
 import { lookupCaller, callerSection, maskNumber, type CallerInfo } from './callers.ts';
 import { database, readDocument, saveDocument } from './store.ts';
 
@@ -297,8 +297,9 @@ export class CallManager extends EventEmitter {
 
   idleForUpdate(): boolean { return !this.stopping && this.inboundInFlight === 0 && this.activeCount() === 0; }
 
-  private gatewayBusy(id: GatewayId): boolean {
-    return [...this.calls.values()].some(r => r.rec.gateway === id && ACTIVE.includes(r.rec.status));
+  private gatewayBusy(line: Gateway): boolean {
+    const count = [...this.calls.values()].filter(r => r.rec.gateway === line.id && ACTIVE.includes(r.rec.status)).length;
+    return count >= (line.limits?.simultaneous ?? 1);
   }
 
   async makeCall(p: MakeCallRequest): Promise<CallRecord> {
@@ -317,12 +318,15 @@ export class CallManager extends EventEmitter {
     let dest = p.destination.trim();
     let endpoint: string;
     let gateway: GatewayId | undefined;
+    let limits: Gateway['limits'];
     let gatewayReason: CallRecord['gatewayReason'];
     let carrierRate: CallRecord['carrierRate'];
     if (/^\d{2,6}$/.test(dest)) {
       if (!config.allowedExtensions.includes("*") && !config.allowedExtensions.includes(dest)) throw new Error(`Extension ${dest} is not in ALLOWED_EXTENSIONS (${config.allowedExtensions.join(', ')}).`);
-      // Siperb is a dialplan extension with a group limit, not a numeric PJSIP endpoint.
-      endpoint = dest === '1006' && config.siperbEnabled ? 'Local/1006@from-internal/n' : `PJSIP/${dest}`;
+      // Provider accounts use the same dialplan and concurrency guard as transfers.
+      const provider = config.system ? config.system.extensions.find(e => e.number === dest)?.providerId
+        : dest === '1006' && config.siperbEnabled;
+      endpoint = provider ? `Local/${dest}@from-internal/n` : `PJSIP/${dest}`;
     } else if (/^\+?[\d\s\-().]{7,25}$/.test(dest) && dest.replace(/\D/g, '').length >= 7) {
       dest = dest.replace(/[\s\-().]/g, '');
       const policy = config.gateways;
@@ -330,12 +334,16 @@ export class CallManager extends EventEmitter {
       if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
       if (policy !== config.gateways) throw new Error('Gateway settings changed during setup.');
       if (this.stopping) throw new Error('Bridge is shutting down');
-      const idle = policy.mode === 'auto' ? available.filter(line => !this.gatewayBusy(line.id)) : available;
+      const idle = policy.mode === 'auto' || policy.managed ? available.filter(line => !this.gatewayBusy(line)) : available;
       const { line, rate, reason } = chooseGateway(dest, policy, idle);
       gateway = line.id;
+      limits = line.limits;
       gatewayReason = reason;
       carrierRate = { currency: config.gateways.currency, prefix: rate?.prefix ?? null, perMinute: rate?.perMinute ?? null };
-      endpoint = `PJSIP/${gwDialString(dest, line.dialFormat)}@${line.endpoint}`;
+      // The private dialplan also counts simultaneous calls made by owner
+      // phones or redirected before the bridge answers.
+      endpoint = policy.managed ? `Local/${dest.slice(1)}@to-line-${line.id}/n` :
+        `PJSIP/${gwDialString(dest, line.dialFormat)}@${line.endpoint}`;
     } else throw new Error(`Invalid destination "${dest}". Use a local extension such as ${config.allowedExtensions[0] ?? '1001'}.`);
     if (humanMode && dest === config.handoffTarget) throw new Error('The destination is already the handoff phone.');
     if ((p.contextPack?.length ?? 0) + (p.conversationContext?.length ?? 0) > config.maxPackChars) throw new Error(`Context too large (max ${config.maxPackChars} characters in conversation_context + context_pack).`);
@@ -349,7 +357,7 @@ export class CallManager extends EventEmitter {
       direction: 'outbound', gateway, gatewayReason, carrierRate, destination: dest, remoteParty: dest, objective: p.objective,
       language, greetingId: p.greetingId, humanHandoffMode: humanMode,
       instructions: p.instructions ?? '', conversationContext: p.conversationContext ?? '', contextPack: p.contextPack ?? '', contact: p.contact ?? '', calleeIsOwner: p.calleeIsOwner === true,
-      maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? config.defaultCallSeconds), config.maxCallSeconds),
+      maxDurationSec: Math.min(Math.max(30, p.maxDurationSec ?? limits?.defaultSeconds ?? config.defaultCallSeconds), limits?.maxSeconds ?? config.maxCallSeconds, config.maxCallSeconds),
       handoffMode,
     }, p.callback);
     rt.phoneMatch = findContact(dest);
@@ -375,7 +383,7 @@ export class CallManager extends EventEmitter {
     try {
       await this.ari.originate({
         endpoint, appArgs: `outbound,${rt.rec.id}`, callerId: `"${config.callerIdName}" <${config.callerIdNum}>`,
-        timeout: config.ringTimeout, channelId: rt.callerChannelId,
+        timeout: limits?.ringSeconds ?? config.ringTimeout, channelId: rt.callerChannelId,
       });
       if (rt.rec.status === 'queued') { rt.rec.status = 'ringing'; rt.rec.ringingAt = nowIso(); }
     } catch (e: any) {
@@ -641,7 +649,7 @@ export class CallManager extends EventEmitter {
       disclosed: false, drainWaiters: [], ended: false,
     };
     this.calls.set(id, rt);
-    if (!rec.voicemail) fireCallWebhook(this.callContext(rec)); // fire-and-forget, never awaited
+    if (!rec.voicemail) fireCallWebhook(this.callContext(rec),rec.gateway); // fire-and-forget, never awaited
     return rt;
   }
 
@@ -762,15 +770,26 @@ export class CallManager extends EventEmitter {
       return;
     }
     // The PBX context is independent of caller-supplied Stasis argument delimiters.
-    const context = ch.dialplan?.context;
-    const source = context === 'from-ht813-gw' ? 'landline' : context === 'from-android-gw' ? 'cellular' : args[2];
+    const context = ch.dialplan?.context as string | undefined;
+    const scheduledReturn = context === 'scheduled-ring';
+    const afterRing = context === 'voicemail-ring' || scheduledReturn;
+    const trunkId = context?.startsWith('from-line-') ? context.slice('from-line-'.length) :
+      afterRing && args[2]?.startsWith('line-') ? args[2].slice('line-'.length) : undefined;
+    const line = trunkId === undefined ? undefined : config.gateways.lines.find(g=>g.id === trunkId);
+    const source = line ? (line.kind === 'android' ? 'cellular' : 'landline') :
+      context === 'from-ht813-gw' ? 'landline' : context === 'from-android-gw' ? 'cellular' : args[2];
     const trunk = source === 'landline' || source === 'cellular';
+    // A stale PBX configuration must not turn a retired trunk into an internal caller.
+    if ((trunkId !== undefined && (!line?.incoming || this.gatewayBusy(line))) ||
+        (config.system && trunk && !line) || (afterRing && !trunk && source !== 'internal')) {
+      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
+      return;
+    }
+    const routeSource = line ? 'line-' + line.id : source;
     const raw = String(ch.caller?.number || args[1] || 'unknown');
     const from = trunk && !/^\+?[0-9 ().-]{1,32}$/.test(raw) ? 'unknown' : raw;
     const { match, ...callerInfo } = lookupCaller(from, trunk);
     const expectedCallback = !!callerInfo.number && this.hasActiveCallback(callerInfo.number);
-    const scheduledReturn = context === 'scheduled-ring';
-    const afterRing = context === 'voicemail-ring' || scheduledReturn;
     let route: 'agent' | 'voicemail' | undefined;
     if (scheduledReturn) {
       if (!trunk || (args[3] !== 'agent' && args[3] !== 'voicemail')) {
@@ -779,12 +798,12 @@ export class CallManager extends EventEmitter {
       }
       route = args[3];
     } else if (trunk && !afterRing && config.inboundSchedule.length) {
-      const line = source === 'cellular' ? 'android' : 'landline';
-      const preview = previewSchedule(config.inboundSchedule, line, new Date(), config.timezone);
+      const gateway = line?.id ?? (source === 'cellular' ? 'android' : 'landline');
+      const preview = previewSchedule(config.inboundSchedule, gateway, new Date(), config.timezone);
       const { rule } = preview;
       const action = expectedCallback ? preview.callback : preview.ordinary;
       if (rule && (action === 'direct' || action === 'ring-first')) {
-        const dial = [rule.target, rule.ringSeconds ?? 30, source, rule.fallback ?? 'none'].join('*');
+        const dial = [rule.target, rule.ringSeconds ?? 30, routeSource, rule.fallback ?? 'none'].join('*');
         await this.ari.continueInDialplan(ch.id, 'scheduled-ring', dial)
           .catch(() => this.ari.hangup(ch.id, 'busy').catch(() => undefined));
         return;
@@ -795,26 +814,28 @@ export class CallManager extends EventEmitter {
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
       return;
     }
-    if (trunk && config.inboundScreening && !callerInfo.trusted && !expectedCallback) {
-      await this.screening.rejectScreenedCall(ch, from, source, scheduledReturn);
+    const {screening,screenedTarget} = screeningFor(config,line);
+    if (trunk && screening && !callerInfo.trusted && !expectedCallback) {
+      await this.screening.rejectScreenedCall(ch, from, source, scheduledReturn, line?.id, screenedTarget);
       return;
     }
     const voicemail = route ? route === 'voicemail' : config.voicemailMode !== 'off';
     if (!route && config.voicemailMode === 'unavailable' && !afterRing) {
       // Asterisk rings the owner before we answer or open a voice session.
       // Only validated digits and a fixed route label enter the dialplan.
-      const route = [config.handoffTarget, config.voicemailRingSeconds, trunk ? source : 'internal'].join('*');
+      const route = [config.handoffTarget, config.voicemailRingSeconds, trunk ? routeSource : 'internal'].join('*');
       await this.ari.continueInDialplan(ch.id, 'voicemail-ring', route)
         .catch(() => this.ari.hangup(ch.id, 'busy').catch(() => undefined));
       return;
     }
     const rt = this.newRuntime({
-      direction: 'inbound', destination: afterRing ? config.callerIdNum : ch.dialplan?.exten ?? config.callerIdNum, remoteParty: from,
+      direction: 'inbound', gateway:line?.id, destination: afterRing ? config.callerIdNum : ch.dialplan?.exten ?? config.callerIdNum, remoteParty: from,
       voicemail: voicemail || undefined,
       language: voicemail ? undefined : config.languages.defaults.inbound,
       objective: voicemail ? 'Take a voicemail.' : `Answer an inbound call${source === 'cellular' ? ' (cellular)' : source === 'landline' ? ' (landline)' : ''} for ${config.ownerName}: help the caller or take a message.`,
       instructions: voicemail || expectedCallback ? '' : this.inbound.instructions, conversationContext: voicemail || expectedCallback ? '' : this.inbound.context, contextPack: '', contact: '', calleeIsOwner: callerInfo.isOwner, callerInfo,
-      maxDurationSec: Math.min(voicemail ? config.voicemailMaxSeconds : config.defaultCallSeconds, config.maxCallSeconds),
+      maxDurationSec: Math.min(voicemail ? config.voicemailMaxSeconds : line?.limits?.defaultSeconds ?? config.defaultCallSeconds,
+        line?.limits?.maxSeconds ?? config.maxCallSeconds, config.maxCallSeconds),
       handoffMode: voicemail || !transfersEnabled() ? 'off' : config.handoffInboundMode,
     });
     rt.expectedCallback = expectedCallback && !voicemail;
@@ -831,7 +852,7 @@ export class CallManager extends EventEmitter {
       if (rt.ended) return;
       await this.ari.ring(ch.id).catch((e) => log('calls', `${rt.rec.id} ring indication failed: ${e.message}`));
       if (rt.ended) return;
-      this.records.addTranscript(rt, 'event', `Ringing ${delayMs} ms before answering`);
+      this.records.addTranscript(rt, 'event', `Ringing ${delayMs / 1000} seconds before answering`);
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, delayMs);
         rt.timers.push(timer);
@@ -959,8 +980,8 @@ export class CallManager extends EventEmitter {
     if (rt.outboundAnswer?.active) return rt.outboundAnswer.start();
     if (!rt.rec.voicemail) rt.baseTemplate = loadBaseTemplate();
     const live = config.mode === 'live';
-    const url = `${live ? config.liveUrl : config.mockUrl}?model=${encodeURIComponent(config.model)}`;
-    const grok = new GrokSession(rt.rec.id);
+    const provider = voiceProvider();
+    const grok = provider.create(rt.rec.id);
     rt.grok = grok;
     if (!rt.rec.voicemail) grok.on('event', (ev: any) => this.onGrok(rt, ev));
     grok.on('binary_audio', (buf: Buffer) => {
@@ -979,7 +1000,7 @@ export class CallManager extends EventEmitter {
       }
     });
     try {
-      await grok.connect(url, live ? config.xaiKey : 'mock-key');
+      await provider.connect(grok);
     } catch (e: any) {
       // Teardown can close a still-connecting socket. Keep the original outcome.
       if (rt.ended || rt.rec.endReason) return;
@@ -989,7 +1010,7 @@ export class CallManager extends EventEmitter {
       return;
     }
     if (rt.ended || rt.ending || rt.aiDetached || rt.rec.endReason) { grok.close(); return; }
-    log('grok', `${rt.rec.id} connected to ${live ? 'xAI realtime' : 'MOCK realtime'} (${config.model})`);
+    log('grok', `${rt.rec.id} connected to ${live ? provider.label : 'MOCK realtime'} (${config.model})`);
     if (!rt.rec.voicemail && !rt.expectedCallback && opening === 'normal' && config.greetings.length) {
       const choices = greetingChoices(config.greetings, rt.rec.direction, rt.rec.language!, rt.rec.greetingId);
       if (choices.length) rt.greetingChoices = choices;
@@ -1436,15 +1457,16 @@ export class CallManager extends EventEmitter {
 
   /** Notify once. Full transcripts require CALL_ENDED_WEBHOOK, including voicemail. */
   private sendCallEnded(rt: Runtime): void {
-    if (!config.callWebhookUrl || rt.endedWebhookSent) return;
-    if (!config.callEndedWebhook && !(rt.rec.voicemail && rt.rec.outcome === 'voicemail')) return;
+    const recipient = webhookFor(rt.rec.gateway);
+    if (!recipient?.url || rt.endedWebhookSent) return;
+    if (!recipient.transcript && !(rt.rec.voicemail && rt.rec.outcome === 'voicemail')) return;
     rt.endedWebhookSent = true;
     const r = rt.rec;
     const ended = r.endedAt ?? nowIso();
-    if (!config.callEndedWebhook) {
+    if (!recipient.transcript) {
       fireVoicemailWebhook({
         type: 'voicemail', call_id: r.id, remote_party: r.remoteParty, remote_name: r.callerInfo?.name ?? null, ended_at: ended,
-      });
+      },r.gateway);
       return;
     }
     fireCallEndedWebhook({
@@ -1453,7 +1475,7 @@ export class CallManager extends EventEmitter {
       follow_up_actions: r.followUps, duration_seconds: callDurationSec(r), transcript: r.transcript.map((e) => ({ t: e.t, role: e.role, text: e.text })),
       time: formatOwnerTime(new Date(ended)), timezone: config.timezone,
       started_at: r.createdAt, answered_at: r.answeredAt ?? null, ended_at: ended,
-    });
+    },r.gateway);
   }
 
   /** Persona/rules text comes from the editable base prompt file (read at the start of each call); only dynamic parts are built here. */

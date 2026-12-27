@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { testDataDir } from './test-data.ts';
 import { names, sections, lineSections, friendlyError } from '../src/admin/labels.js';
 import { settingsPage, entry } from '../src/admin/settings.js';
-import { routeName } from '../src/admin/routing.js';
+import { calendarPage, scheduleText } from '../src/admin/calendar.js';
+import { durationOptions, lengthText } from '../src/admin/controls.js';
+import { routing, routeName } from '../src/admin/routing.js';
 import { callTable, tasks } from '../src/admin/directory.js';
 
 const dir = testDataDir();
@@ -12,6 +14,8 @@ process.env = {
   DATA_DIR: dir, PROMPT_FILE: join(dir,'base.md'), TRUSTED_CALLERS_FILE: join(dir,'trusted.json'),
   OPERATOR_RULES_FILE: join(dir,'rules.md'), AGENT_NAME: 'Test & "Voice"', OWNER_TIMEZONE: 'Asia/Dubai',
   DASHBOARD_PASSWORD: 'synthetic-admin-password', MCP_ANDROID_RATES: '1:0.05',
+  ANDROID_GW_ENABLED:'true', ANDROID_GW_PASSWORD:'synthetic-gateway', SIP_1005_PASSWORD:'synthetic-phone',
+  INBOUND_SCHEDULE:JSON.stringify([{line:'android',name:'Desk & lobby',days:[1,2,3,4,5],route:'direct',target:'1005'}]),
 };
 const { settingsView } = await import('../src/admin/settings.ts');
 const { closeStore } = await import('../src/store.ts');
@@ -20,25 +24,44 @@ const pages = Object.fromEntries(Object.keys({...sections,...lineSections})
   .map(id => [id,String(settingsPage(settings,id))]));
 const all = Object.values(pages).join('');
 const controls = [...all.matchAll(/data-key="([^"]+)"/g)].map(match => match[1]);
-// The schedule has its own visual rule editor. Every other setting has exactly one home.
-assert.deepEqual([...controls,'INBOUND_SCHEDULE'].sort(),settings.fields.map(f => f.key).sort());
+// The remaining environment fields belong to the host, the schedule library,
+// a composite language control or an independent equipment editor.
+const separate = /^(?:COMPOSE_PROJECT_NAME|VOICE_LANGUAGE_POLICY|INBOUND_SCHEDULE|E2E_ISOLATED|AI_CALLER_ID_NUM|ALLOWED_EXTENSIONS|CALL_WEBHOOK_(?:URL|SECRET|AUTH)|CALL_ENDED_WEBHOOK|GW_DIAL_FORMAT|SIP_.*|SIPERB_.*|ANDROID_GW_.*|HT813_GW_.*|MCP_(?:ANDROID|LANDLINE)_.*|MCP_GATEWAY(?:_.*)?)$/;
+assert.deepEqual(controls.sort(),settings.fields.map(f=>f.key).filter(k=>!separate.test(k)).sort());
 for (const { key } of settings.fields) {
   assert.ok(names[key] && !names[key].includes('_'), key);
   assert.ok(!friendlyError('Invalid ' + key).includes(key), key);
 }
-assert.doesNotMatch(all,/synthetic-admin-password|Grok AI|>undefined<|>\[\]</);
+assert.doesNotMatch(all,/synthetic-|Grok AI|>undefined<|>\[\]<|Installation name in Docker|Default ·| \(ms\)|the owner/);
 assert.match(pages.identity,/Test &amp; &quot;Voice&quot;/);
 assert.match(pages.identity,/<select name="OWNER_TIMEZONE">/);
-assert.match(pages.identity,/Default · UTC/);
+assert.match(pages.identity,/Reset to UTC/);
+assert.match(pages.identity,/United Arab Emirates \(\+971\)/);
 assert.match(pages.dashboard,/role="switch" name="DASHBOARD_LAN_ENABLED"/);
-assert.equal(pages.transfer.match(/name="HANDOFF_ALLOWED_MODES"/g).length,3);
-assert.match(pages.android,/name="price" type="number" value="0.05"/);
+assert.match(pages.dashboard,/name="DASHBOARD_DATE_FORMAT"/);
+assert.match(pages.transfer,/<select multiple name="HANDOFF_ALLOWED_MODES"/);
+assert.match(pages.transfer,/Brief me first/);
+assert.match(pages.voice,/Custom voice ID/);
+assert.match(pages.voice,/value="eve"\s+selected>Eve/);
+assert.equal((pages.voice.match(/>Akan<\/option>/g) || []).length,4);
+assert.match(pages.voice,/<select multiple name="VOICE_LANGUAGES"/);
+assert.match(pages.safeguards,/5 minutes/);
+assert.match(pages.gateways,/Add gateway/);
+assert.match(pages.extensions,/Owner phone[\s\S]+1005/);
+assert.match(pages.providers,/Add SIP provider/);
+assert.match(pages.assistants,/Add assistant/);
 assert.match(String(entry('VOICE_GREETINGS')),/Opening line/);
 assert.match(String(settingsPage(settings,'phones','container')),/<details class="advanced" open>/);
+assert.equal(lengthText(90),'1 minute 30 seconds');
+assert.equal(durationOptions(135,true).find(([v])=>v==='135')[1],'2 minutes 15 seconds');
+assert.equal(scheduleText(settings.plan.schedules[0]),'Mon–Fri · All day');
+assert.match(String(calendarPage(settings)),/Desk &amp; lobby[\s\S]+Used by Android/);
+assert.match(String(routing(settings,'inbound')),/Ring Owner phone \(1005\)/);
+assert.match(String(routing(settings,'outbound')),/Rates &amp; restrictions/);
 const route = { ordinary:'ring-first', callback:'agent', agent:'Mira', screening:true,
   rule:{ target:'1005', ringSeconds:15, fallback:'voicemail' }, phones:{1005:'My desk'} };
-assert.equal(routeName(route),'Ring My desk for 15s → Voicemail');
-assert.equal(routeName(route,'unknown'),'Ring My desk for 15s → Busy signal');
+assert.equal(routeName(route),'Ring My desk for 15 seconds → Voicemail');
+assert.equal(routeName(route,'unknown'),'Ring My desk for 15 seconds → Busy signal');
 assert.equal(routeName(route,'expected'),'Mira answers');
 const table = String(callTable([{ id:'synthetic', status:'completed', direction:'outbound',
   name:'<em>Example</em>', number:'1001', createdAt:new Date().toISOString() }]));

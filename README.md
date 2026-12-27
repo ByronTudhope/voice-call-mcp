@@ -81,7 +81,17 @@ docker logs mcp-voice-calls-bridge    # expect "voice=MOCK" and "[ari] connected
 Register a softphone as `1001`, dial `600` (echo test), then `1002` for the agent. In mock mode it answers in tones.
 Go live with `./scripts/set-xai-key.sh`. Full walkthrough: [docs/setup.md](docs/setup.md).
 
+## Dashboard
+
+Use [Voice Calls](docs/dashboard.md) to manage contacts, expected calls, phones, gateways,
+assistant notifications and schedules. Open **Settings → Extensions** to choose your phone
+numbers and **Call routing** to set what each line does. See [applying phone settings](docs/dashboard-settings.md)
+before installing equipment changes.
+
 ## Default extensions
+
+These are the example accounts in the original file-based setup. Installing a dashboard
+phone profile replaces them with the accounts you configure.
 
 | Extension | What |
 |---|---|
@@ -89,13 +99,13 @@ Go live with `./scripts/set-xai-key.sh`. Full walkthrough: [docs/setup.md](docs/
 | `1002` | The voice agent |
 | `1003` | Test phone used by the SIP checks on loopback |
 | `1005` | Owner device on the LAN (desk phone, smart display) that can dial out through a gateway |
-| `1006` | [Siperb](https://www.siperb.com) app: push notifications and CallKit. Default handoff target |
+| `1006` | [Siperb](https://www.siperb.com) app with push notifications and CallKit |
 | `600` | Echo test |
 | `ht813-gw` | Landline trunk (Grandstream HT813 or similar FXO ATA) |
 | `android-gw` | Android phone as a cellular gateway |
 
-The supplied dialplan defines extension 1002 in `asterisk/templates/extensions.conf.tmpl`.
-`AI_CALLER_ID_NUM` controls outbound caller ID. To change or add extensions, see [docs/asterisk.md](docs/asterisk.md#changing-or-adding-extensions).
+Transfers are off until you choose a phone under **Settings → Call transfers**.
+See [adding and changing extensions](docs/asterisk.md#changing-or-adding-extensions).
 
 ## Android gateway
 

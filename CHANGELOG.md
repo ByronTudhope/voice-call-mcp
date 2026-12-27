@@ -11,8 +11,20 @@ minor versions may include breaking changes.
   into SQLite. Manage them there from then on. Dashboard preferences override earlier file
   values and can take effect while idle. Internal caller ID follows the assistant name when blank.
 
-- On Linux, the beta and development tracks start the dashboard with the default password `admin`.
-  Set `DASHBOARD_LAN_ENABLED=true` for access at the host’s private IP address.
+- Save reusable schedules and choose incoming rules and screening per gateway. Filter history by
+  gateway and test outgoing prices without placing calls. Manage several Android or landline
+  gateways, their limits, SIP providers, extensions and assistant notifications in the dashboard.
+  The first equipment edit stages a private SQLite profile. [Apply it on the host](docs/dashboard-settings.md)
+  and install the matching Asterisk configuration. Existing file-based installations keep working.
+- **Upgrade note** — transfers now require a selected phone. If you relied on an implicit
+  extension, choose one in **Settings → Call transfers** before using transfers, live listening
+  or ringing before voicemail.
+- Add or edit an expected call for an entire contact. The phrase is optional for manual requests.
+  This upgrades the call database to schema 3. Automated return calls still require a phrase.
+- Choose the date format, speaking voice and conversation languages in **Settings**.
+  On Linux, private LAN access works on all channels with a password. The local minimum
+  is 12 characters, or 16 with an HTTPS proxy. The development and beta `admin` fallback
+  only works on loopback.
 - Bridge images built by the updater can read their application files even under a restrictive umask.
 
 - [Set up the bridge in a browser or terminal](docs/setup.md#guided-setup). Both interfaces resume

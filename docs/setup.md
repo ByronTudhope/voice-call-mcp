@@ -26,9 +26,9 @@ when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
    owning service before changing the MCP port. The isolated test does not use host ports.
 2. **Configure.** On Linux, enter the PBX's private LAN IPv4 address. For [Docker Desktop](desktop.md),
    prepare the separate Linux PBX and enter its SSH address and generated ARI and media passwords.
-   Enter names, voice languages, time zone, owner phone extension and voicemail preference.
-   Set a separate [dashboard](dashboard.md) password of at least 16 characters to enable it on stable
-   or override the Linux development and beta default of `admin`.
+   Enter names, voice languages, time zone, an optional transfer phone and voicemail preference.
+   Set a separate [dashboard](dashboard.md) password of at least 12 characters for local access
+   or 16 for an HTTPS proxy. Stable and LAN access require your own password.
    Leave this field empty to keep the existing password or leave the dashboard off on a new install.
    Save to initialise missing secrets. Reopen to resume. Existing passwords are kept unless
    replaced explicitly. Custom prompts, contacts and unrelated settings are preserved.
@@ -258,7 +258,8 @@ agent knows how to answer (for example, "be brief"). Edit it any time; no restar
 Android and landline calls share one [trusted list](configuration.md#trusted-callers). Screening is on
 by default. Add the numbers you want your agent to answer before testing incoming calls.
 
-Real-world dialling stays off until you set both `ANDROID_GW_ENABLED=true` and `ENABLE_REAL_WORLD_DIALLING=true`.
+External calling requires **Settings → Gateways → External calls** and an outgoing gateway.
+For legacy file-based setups, set both `ANDROID_GW_ENABLED=true` and `ENABLE_REAL_WORLD_DIALLING=true`.
 
 ## Moving from a bundled installation
 

@@ -1,8 +1,13 @@
+import { countryRegions } from '../gateways.ts';
+import { missingRule, unlinkedRoutes } from '../system-store.ts';
+import { readPlan } from '../schedules.ts';
+import { voiceProviders } from '../voice-catalog.ts';
+import { publicEquipment, equipment, editEquipment, discardEquipment } from './equipment.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { applySettings, config, loadedPreference, parseConfig, settingKeys, validateConfig } from '../config.ts';
 import { database, saveSetting, transaction, readDocument, saveDocument } from '../store.ts';
-import { draftFile, fields, fingerprint, deploymentDraft, validateFields, readDraft, oldDraft, writeCredentials, type Draft } from './fields.ts';
+import { routingPreferences, draftFile, fields, fingerprint, deploymentDraft, validateFields, readDraft, oldDraft, writeCredentials, type Draft } from './fields.ts';
 
 const draftPath = () => path.join(config.dataDir, draftFile);
 const preferences = (): Record<string, string> => Object.fromEntries(
@@ -21,7 +26,7 @@ const defaults: Record<string, string> = {
   INBOUND_ANSWER_DELAY_MS: '5000', COST_PER_MINUTE_USD: '0.08', COST_PER_TEXT_ITEM_USD: '0.004',
   DISCLOSURE_TEXT: builtIn.disclosure, INBOUND_DISCLOSURE_TEXT: builtIn.inboundDisclosure, VOICEMAIL_GREETING: builtIn.voicemailGreeting,
   INBOUND_SCREENING: 'true', VOICEMAIL_RING_SECONDS: '20', VOICEMAIL_MAX_SECONDS: '45',
-  LIVE_LISTEN_TAKEOVER_KEY: '*', HANDOFF_ALLOWED_MODES: 'warm,cold,monitored', HANDOFF_TARGET: '1006',
+  LIVE_LISTEN_TAKEOVER_KEY: '*', HANDOFF_ALLOWED_MODES: 'warm,cold,monitored', HANDOFF_TARGET: '',
   HANDOFF_CONNECT_TONE: 'true', HANDOFF_RING_SECONDS: '30', HANDOFF_BRIEF_MAX_SECONDS: '30', HANDOFF_MONITOR_MAX_SECONDS: '3600',
   MCP_LISTEN_HOST: '127.0.0.1', MCP_LISTEN_PORT: '8790', WAIT_DEFAULT_SECONDS: '20', WAIT_MAX_SECONDS: '25',
   MAX_CONTEXT_PACK_CHARS: '200000', OPERATOR_QUESTION_TIMEOUT_SECONDS: '300', CALL_WEBHOOK_TIMEOUT_MS: '3000',
@@ -55,23 +60,37 @@ export function settingsView() {
     if (value && options?.includes('false')) value = /^(1|true|yes|on)$/i.test(value) ? 'true' : 'false';
     return { ...field, ...(field.secret ? {} : { value, fallback }), configured: !!raw, source, pending, deployment: key in changes };
   });
-  const apply = Object.keys(changes).length > 0;
-  const restart = rows.some(f => f.pending);
-  const pbx = rows.some(f => f.pending && f.pbx);
+  const system = publicEquipment({ ...env, ...changes });
+  const apply = system.pending || Object.keys(changes).length > 0;
+  const restart = system.pending || rows.some(f => f.pending);
+  const pbx = system.pending || rows.some(f => f.pending && f.pbx);
   const preferencesPending = rows.some(f => f.pending && settingKeys.has(f.key) && !(f.key in changes));
   const notices: string[] = [];
   if (apply) notices.push('Run node scripts/apply-dashboard.ts on the host to update .env.');
   if (pbx) notices.push('Render and install the new Asterisk configuration, then reload the PBX. Use the PBX host for a separate installation.');
   if (apply) notices.push('Recreate the bridge to use the new settings.');
   if (preferencesPending) notices.push('Apply your preferences when all calls have finished, or restart the call service when idle.');
-  return { fields: rows, apply, restart, pbx, notices, preferences: preferencesPending };
+  const plan = readPlan(changes.INBOUND_SCHEDULE ?? env.INBOUND_SCHEDULE);
+  return { fields: rows, system, plan, voiceProviders, countryRegions, desktop:env.DASHBOARD_DESKTOP === 'true', apply, restart, pbx, notices, preferences: preferencesPending };
 }
 
-function validateDraft(changes: Record<string, string>, saved: Record<string, string>, staged: Record<string, string> = {}, preview = false) {
+function validateDraft(changes: Record<string, string>, saved: Record<string, string>, staged: Record<string, string> = {}, preview = false, useDraft = preview) {
   const env = { ...effective(saved), ...staged, ...changes };
   validateFields(changes, env, preview);
-  const next = parseConfig(env);
-  validateConfig(env, next);
+  const stagedSystem = useDraft ? equipment(env) : undefined;
+  const profile = stagedSystem?.pending ? stagedSystem.data : undefined;
+  const next = parseConfig(env,profile,!!profile);
+  validateConfig(env,next,!!profile);
+  if (profile) for (const key of unlinkedRoutes(profile,env)) {
+    if (!Object.hasOwn(changes,key)) continue;
+    if (key === 'INBOUND_SCHEDULE') {
+      const previous = readPlan(staged.INBOUND_SCHEDULE ?? effective(saved).INBOUND_SCHEDULE);
+      const broken = readPlan(env.INBOUND_SCHEDULE).rules.filter(r=>missingRule(profile,r));
+      if (broken.every(r=>previous.rules.some(old=>old.line===r.line && old.target===r.target && old.scheduleId===r.scheduleId))) continue;
+      throw new Error('Choose a configured gateway and phone for the rule.');
+    }
+    throw new Error('Choose a configured phone for screening or transfers.');
+  }
   return next;
 }
 
@@ -84,17 +103,41 @@ export function previewConfig(changes: Record<string, string> = {}) {
 function stageSettings(changes: Record<string, string>) {
   const saved = preferences();
   const previous = pendingDraft();
-  validateDraft(changes, saved, previous.changes);
+  const active = effective(saved);
+  const phones = equipment({...active,...previous.changes});
+  if ((active.PHONE_SYSTEM_REVISION || phones.pending) && Object.keys(changes).some(key =>
+    /^(?:AI_CALLER_ID_NUM|ALLOWED_EXTENSIONS|CALL_WEBHOOK_(?:URL|SECRET|AUTH)|CALL_ENDED_WEBHOOK|GW_DIAL_FORMAT|SIP_.*|SIPERB_.*|ANDROID_GW_.*|HT813_GW_.*|MCP_(?:ANDROID|LANDLINE)_.*|MCP_GATEWAY(?:_.*)?)$/.test(key))) {
+    throw new Error('Edit this item in Gateways, Extensions or Assistants.');
+  }
+  validateDraft(changes, saved, previous.changes, false, true);
   const managed = new Set(managedKeys());
   const draft = structuredClone(previous);
   const prefs: Record<string, string> = {};
-  for (const [key, value] of Object.entries(changes)) {
-    if (settingKeys.has(key)) {
+  // Listening requires a transfer phone. Keep related changes together, but
+  // release them if the user reverts the switch before installation.
+  const on = (value?:string) => /^(true|yes|1|on)$/i.test(value ?? '');
+  const listening = changes.LIVE_LISTEN_ENABLED ?? previous.changes.LIVE_LISTEN_ENABLED;
+  const listenChanged = listening !== undefined && on(listening) !== on(active.LIVE_LISTEN_ENABLED);
+  const updates = { ...changes };
+  if (!phones.pending && !listenChanged) {
+    for (const key of routingPreferences) if (key in draft.changes) updates[key] ??= draft.changes[key];
+  }
+  for (const [key, value] of Object.entries(updates)) {
+    const paired = phones.pending || (listenChanged && key !== 'INBOUND_SCHEDULE');
+    if (paired && routingPreferences.has(key)) {
+      if (active[key] === value) {
+        delete draft.changes[key];
+        delete draft.expected[key];
+      } else {
+        draft.changes[key] = value;
+        draft.expected[key] ??= fingerprint(active[key]);
+      }
+    } else if (settingKeys.has(key)) {
       prefs[key] = value;
       managed.add(key);
       delete draft.changes[key];
       delete draft.expected[key];
-    } else if (process.env[key] === value) {
+    } else if (process.env[key] === value || (key === 'LIVE_LISTEN_ENABLED' && !listenChanged)) {
       delete draft.changes[key];
       delete draft.expected[key];
     } else {
@@ -118,12 +161,25 @@ function stageSettings(changes: Record<string, string>) {
   return secrets;
 }
 
-export function saveSettings(changes: Record<string, string>) {
-  return updateDraft(() => stageSettings(changes));
+export function saveEquipment(input:Parameters<typeof editEquipment>[0]) {
+  transaction(() => editEquipment(input,{ ...effective(preferences()), ...pendingDraft().changes }));
+  return settingsView();
+}
+
+export function saveSettings(changes: Record<string, string>, previousSchedule?:string) {
+  if ('COMPOSE_PROJECT_NAME' in changes) throw new Error('The installation name is managed by the host.');
+  return updateDraft(() => {
+    if (previousSchedule !== undefined && 'INBOUND_SCHEDULE' in changes &&
+        previousSchedule !== (pendingDraft().changes.INBOUND_SCHEDULE || effective(preferences()).INBOUND_SCHEDULE || '[]')) {
+      throw new Error('Another edit changed your schedules. Reopen this page to review the new hours.');
+    }
+    return stageSettings(changes);
+  });
 }
 
 export function discardDeployment() {
   return updateDraft(() => {
+    discardEquipment(effective(preferences()));
     database().prepare("DELETE FROM documents WHERE key = 'deployment'").run();
     return { changes: {}, expected: {} };
   });

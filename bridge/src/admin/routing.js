@@ -1,13 +1,16 @@
-import { html, $, button, link, input, select, check, values, human, tabs, icon, empty } from './view.js';
-import { notices, settingsForm, linesList } from './settings.js';
+import { html, $, button, link, input, select, check, values, tabs, icon, empty, modal, displayDate, time } from './view.js';
+import { notices } from './settings.js';
+import { scheduleText } from './calendar.js';
+import { durationMenu, extensionChoices, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
 
-const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-const lines = ['android','landline'];
-const routes = { direct:'Ring a phone only', 'ring-first':'Ring a phone, then try another option', agent:'Assistant', voicemail:'Voicemail' };
-
+const get = (settings,key) => settings.fields.find(f=>f.key===key).value;
+const routes = { direct:'Ring a phone', 'ring-first':'Ring a phone, then use a backup', agent:'Assistant', voicemail:'Voicemail' };
+const gatewayName = (system,id)=>system.gateways.find(g=>g.id===id)?.name;
+const hours = (plan,id) => plan.schedules.find(s=>s.id===id);
+export const phoneNames = settings => Object.fromEntries(settings.system.extensions.map(e=>[e.number,e.name + ' ('+e.number+')']));
 export function routeName(p, caller = 'trusted') {
   const action = caller === 'expected' ? p.callback : p.ordinary;
-  const ring = (target,seconds) => 'Ring ' + (p.phones?.[target] || target) + ' for ' + seconds + 's';
+  const ring = (target,seconds) => 'Ring ' + (p.phones?.[target] || target) + ' for ' + lengthText(seconds);
   const blocked = p.screening && caller === 'unknown';
   if (action === 'direct') return ring(p.rule.target,p.rule.ringSeconds ?? 30);
   if (action === 'ring-first') return ring(p.rule.target,p.rule.ringSeconds ?? 30) + ' → ' +
@@ -20,90 +23,173 @@ export function routeName(p, caller = 'trusted') {
 
 export function routeResult(p,caller) {
   return html`<div class="route-result">${icon('routing')}<div><strong>${routeName(p,caller)}</strong>
-    <small>${p.rule?.name || 'No scheduled rule · regular answering settings'} · ${p.local.replace('T',' ')} (${p.timezone})</small>
+    <small>${p.rule?.name || 'Regular answering settings'}${p.local ? ' · '+displayDate(p.local,{month:'short',day:'numeric'})+' '+time(p.local) : ''}</small>
     ${caller === 'unknown' && p.screening ? html`<small>Screening keeps unknown callers from reaching the assistant.</small>` : ''}</div></div>`;
 }
 
-export function routing(settings, tab, rules, section, phones) {
-  const top = tabs({ inbound:'Who answers', outbound:'Which line to use' },tab,'routingTab');
-  if (tab === 'outbound') return html`${top}${notices(settings)}
-    <div class="split"><div class="stack">${section !== 'outgoing' ? link('← Outgoing calls','lineSection','outgoing') : ''}
-      ${settingsForm(settings,section)}</div><div class="stack">
-      ${linesList(settings,false)}
-      <form class="panel padded stack compact" id="rates"><h2>Check a number</h2>
-        <p class="muted">Compare prices and see which line would be used. No call is made.</p>
-        ${input('Phone number with country code','destination','','tel',true)}
-        <button>Check route & price</button><output id="preview" aria-live="polite"></output></form>
-    </div></div>`;
-  const now = new Date();
-  const local = new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0,16);
-  const zone = settings.fields.find(f => f.key === 'OWNER_TIMEZONE').value;
-  return html`${top}${notices(settings)}<div class="split"><div class="stack">
-    <section class="panel"><div class="panelhead"><h2>Answering schedule</h2>${button('Add rule','rule','','primary','add')}</div>
-      <div class="foot">${icon('clock')} ${zone} · Specific dates take priority over weekly hours.</div>
-      ${rules.length ? rules.map((rule,i) => html`<div class="line rule"><div><strong>${rule.name}</strong>
-        <small>${human(rule.line)} · ${rule.days ? rule.days.map(d => days[d-1]).join(', ') : [rule.date,rule.through].filter(Boolean).join(' – ')}
-        · ${rule.start || '00:00'}–${rule.end || '24:00'}</small>
-        <div class="route-desc">${icon('arrow')} ${routeName({ rule, ordinary:rule.route, agent:'Assistant', phones })}</div>
-        ${rule.callbackPriority ? html`<small>Expected calls go straight to the assistant.</small>` : ''}</div>
-        ${button('Edit','rule',i)}</div>`) : empty('No scheduled changes. Your regular answering settings apply all day.')}</section>
-    <section class="panel"><div class="panelhead"><h2>Outside scheduled hours</h2>${link('Edit','answering')}</div>
-      <div id="ordinary"></div></section>
+function localNow(zone) {
+  const parts = new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());
+  const p = Object.fromEntries(parts.map(e=>[e.type,e.value]));
+  return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute;
+}
+
+function incoming(settings,selected) {
+  const {plan,system} = settings;
+  const {gateways} = system;
+  const zone = get(settings,'OWNER_TIMEZONE');
+  const line = gateways.find(g=>g.id===selected) || gateways.find(g=>g.incoming) || gateways[0];
+  const rules = plan.rules.map((r,i)=>({...r,i})).filter(r=>r.line===line.id);
+  const scheduled = rules.filter(r=>r.scheduleId);
+  const regular = rules.find(r=>!r.scheduleId);
+  const phones = phoneNames(settings);
+  const agent = get(settings,'AGENT_NAME');
+  const summarize = rule=>routeName({rule,ordinary:rule?.route||'default',agent,phones,
+    target:get(settings,'HANDOFF_TARGET'),seconds:get(settings,'VOICEMAIL_RING_SECONDS'),voicemail:get(settings,'VOICEMAIL_MODE')});
+  const card = html`<div class="gateway-picks">${gateways.map(g=>html`<button type="button" data-do="incomingLine" data-id="${g.id}" aria-pressed="${g.id===line.id}">
+      <span class="phone-icon">${icon(g.kind==='android'?'device':'calls')}</span>
+      <span>${g.name}${!g.incoming || gatewayLabel(g) ? html`<small>${[gatewayLabel(g),g.incoming ? '' : 'Incoming off'].filter(Boolean).join(' · ')}</small>`:''}</span>
+      ${g.id===line.id?icon('check'):''}</button>`)}</div>`;
+  return html`${card}<div class="split"><div class="stack">
+    <section class="panel">
+      <div class="panelhead"><h2>Answering rules</h2>${link('Gateway settings','equipment','gateways:'+line.id)}</div>
+      ${!line.incoming ? html`<div class="line"><strong>Incoming calls are off</strong>${button('Edit gateway','equipment','gateways:'+line.id)}</div>`:''}
+      <div class="line rule"><div><small>${scheduled.length?'Outside scheduled hours':'All calls'}</small>
+        <strong>${summarize(regular)}</strong>
+        ${regular?.callbackPriority ? html`<small>Expected calls go to ${agent}.</small>`:''}</div>
+        ${button('Edit','rule',regular ? String(regular.i) : 'regular:'+line.id)}</div>
+      <div class="line rule"><div><small>Unknown callers${!line.screening || line.screening==='shared'?' · Shared setting':''}</small>
+        <strong>${unknownCallerAction(settings,line.screening)}</strong></div>
+        ${button('Edit screening','equipment','screening:'+line.id)}</div>
+    </section>
+    <section class="panel">
+      <div class="panelhead"><h2>Scheduled changes</h2>${button('Add rule','rule','new:'+line.id,'primary','add')}</div>
+      ${scheduled.length ? scheduled.map(rule=>{
+        const schedule = hours(plan,rule.scheduleId);
+        return html`<div class="line rule"><div>${link(schedule.name,'schedule',schedule.id)}
+          <small>${scheduleText(schedule)}</small>
+          <div class="route-desc">${summarize(rule)}</div>
+          ${rule.callbackPriority?html`<small>Expected calls go to ${agent}.</small>`:''}</div>
+          ${button('Edit','rule',rule.i)}</div>`;
+      }) : empty('Add a rule to change who answers during a saved schedule.')}
+      <div class="foot">${icon('calendar')}${link('Manage schedules','page','schedules')}${scheduled.length?'Specific dates take priority.':''}</div>
+    </section>
     </div>
-    <form class="panel padded stack compact" id="previewSchedule"><h2>Who would answer?</h2>
-      ${select('Line','line',lines,'android')}
+    ${line.incoming ? html`<form class="panel padded stack" id="previewSchedule" data-line="${line.id}">
+      <h2>Test an incoming call</h2>
       ${select('Caller','caller',[['trusted','Trusted number'],['unknown','Unknown number'],['expected','Expected call']],'trusted')}
-      ${input('When · ' + Intl.DateTimeFormat().resolvedOptions().timeZone,'at',local,'datetime-local',true)}
-      <output id="preview" aria-live="polite"></output></form></div>`;
+      ${scheduled.length ? select('Test using','scheduleId',[['','A date and time'],...scheduled.map(r=>[r.scheduleId,hours(plan,r.scheduleId).name])],''):''}
+      ${input('When · ' + zone,'at',localNow(zone),'datetime-local',true)}
+      <output id="preview" aria-live="polite"></output></form>`:''}
+    </div>`;
 }
 
-export function ruleEditor(rule = {}, index = '', zone = 'UTC', phones = {}) {
-  const weekly = !rule.date;
-  modal(index === '' ? 'Add answering rule' : 'Edit answering rule', html`<form id="rule" data-index="${index}" class="stack">
-    ${input('Name this rule','name',rule.name,'text',true)}
-    <div class="fields">${select('Line','line',lines,rule.line)}
-      ${select('When','when',[['week','Each week'],['date','Holiday or date range']],weekly?'week':'date')}</div>
-    <div id="weekly" class="row wrap">${days.map((d,i)=>check(d,'days',(rule.days || [1,2,3,4,5]).includes(i+1),i+1))}</div>
-    <div id="dated" class="fields">${input('First date','date',rule.date,'date')}${input('Last date (optional)','through',rule.through,'date')}</div>
-    <div class="fields">${input('Start · ' + zone,'start',rule.start || '00:00','time',true)}
-      ${input('Ends (blank for midnight)','end',rule.end === '24:00' ? '' : rule.end,'time')}</div>
-    ${select('Who answers','route',Object.entries(routes),rule.route || 'agent')}
-    <div id="ring" class="fields"><label>Ring this phone<input list="extensions" name="target" value="${rule.target || '1005'}" pattern="[0-9]{3,7}"></label>
-      <datalist id="extensions">${Object.entries(phones).filter(([id]) => /^\d{3,7}$/.test(id)).map(([id,name]) => html`<option value="${id}">${name}</option>`)}</datalist>
-      ${input('Ring for (seconds)','ringSeconds',rule.ringSeconds || 30,'number')}</div>
-    <div id="fallback">${select('If unavailable','fallback',[['agent','Assistant'],['voicemail','Voicemail']],rule.fallback)}</div>
-    ${check('Always send expected calls to the assistant','priority',rule.callbackPriority)}
-    <div class="buttons">${index !== '' ? button('Remove rule','removeRule',index,'danger') : ''}
-      <button class="primary">Save rule</button></div></form>`);
-  ruleVisibility();
+function outgoing(settings) {
+  const {system} = settings;
+  const {gateways,policy} = system;
+  const on = get(settings,'ENABLE_REAL_WORLD_DIALLING')==='true';
+  return html`<div class="split">
+    <div class="stack">
+      <section class="panel"><div class="panelhead"><h2>Outgoing calls</h2>${link('Permissions','goSettings','outgoing')}</div>
+        ${!on ? html`<div class="foot">${icon('lock')}External calls are off.</div>` : ''}
+        <div class="line"><div><strong>${policy.mode==='auto' ? 'Lowest available price' : 'Use one gateway'}</strong>
+          <small>${policy.mode==='auto' ? 'For equal prices · ' : ''}${gatewayName(system,policy.fixed) || 'No preferred gateway'}</small>
+          ${policy.mode==='auto'?html`<small>If no price matches · ${gatewayName(system,policy.fallback) || 'Do not call'}</small>`:''}
+        </div>${button('Edit','equipment','policy')}</div>
+      </section>
+      <section class="panel"><div class="panelhead"><h2>Gateways</h2>${link('Add gateway','equipment','gateways')}</div>
+        ${gateways.map(g=>html`<div class="line">
+          <div><strong>${g.name}</strong><small>${[gatewayLabel(g),g.outgoing?'Outgoing on':'Outgoing off'].filter(Boolean).join(' · ')}</small>
+          ${g.outgoing ? html`<div class="row wrap gateway-links">
+            ${link('Limit · '+lengthText(g.limits.maxSeconds),'equipment','gateways:'+g.id+':limits')}
+            ${link('Rates & restrictions','equipment','gateways:'+g.id+':rates')}
+          </div>`:''}</div>${button('Edit','equipment','gateways:'+g.id)}
+        </div>`)}
+      </section>
+    </div>
+    <form class="panel padded stack" id="rates"><h2>Test an outgoing call</h2>
+      ${input('Number with country code','destination','','tel',true)}
+      <button>Check gateway & price</button><output id="preview" aria-live="polite"></output></form>
+  </div>`;
 }
 
-export function ruleVisibility() {
-  const { when, route } = values($('#rule'));
-  $('#weekly').hidden = when !== 'week';
-  $('#dated').hidden = when === 'week';
-  $('#ring').hidden = !['direct','ring-first'].includes(route);
-  $('#fallback').hidden = route !== 'ring-first';
-  for (const el of document.querySelectorAll('#rule input,#rule select')) el.disabled = !!el.closest('[hidden]');
-  $('#dated input').required = when === 'date';
-  for (const el of document.querySelectorAll('#ring input')) el.required = !$('#ring').hidden;
-  const seconds = $('#rule [name=ringSeconds]');
-  seconds.min = 1;
-  seconds.max = 180;
+export function routing(settings,tab,selected) {
+  const top = tabs({inbound:'Incoming',outbound:'Outgoing'},tab,'routingTab');
+  if (!settings.system.gateways.length) return html`${top}${notices(settings)}
+    <section class="panel padded stack"><h2>Add a gateway to start routing calls</h2>
+    <div>${button('Add gateway','equipment','gateways','primary','add')}</div></section>`;
+  return html`${top}${notices(settings)}${tab==='outbound'?outgoing(settings):incoming(settings,selected)}`;
 }
 
-export function readRule(form) {
-  const f = values(form);
-  const rule = { name:f.name, line:f.line, start:f.start, end:f.end || '24:00', route:f.route, callbackPriority:!!f.priority };
-  if (f.when === 'week') {
-    rule.days = new FormData(form).getAll('days').map(Number);
-    if (!rule.days.length) throw new Error('Select at least one day.');
+export function ruleEditor(settings,index = '',draft = {}) {
+  const {plan,system} = settings;
+  const existing = index !== '' ? plan.rules[Number(index)] : undefined;
+  const rule = {...existing,...draft};
+  const regular = rule.scheduleId === '';
+  const agent = get(settings,'AGENT_NAME');
+  const labels = Object.entries(routes).map(([id,label])=>[id,id==='agent'?agent+' answers':label]);
+  if (regular) labels.unshift(['inherit','Use screening & voicemail settings']);
+  const gateways = system.gateways.filter(g=>g.incoming || g.id===rule.line);
+  const choices = plan.schedules.map(s=>[s.id,s.name,scheduleText(s)]);
+  const target = rule.target || '';
+  const outside = plan.rules.some(r=>r.line===rule.line && r.scheduleId);
+  modal(regular?(outside?'Outside scheduled hours':'Regular answering rule'):existing?'Edit answering rule':'Add answering rule',html`
+    <form id="rule" data-index="${index}" class="stack">
+      ${regular ? html`<input type="hidden" name="line" value="${rule.line}"><strong>${gatewayName(system,rule.line)}</strong>` :
+        select('Gateway','line',gateways.map(g=>[g.id,g.name]),rule.line)}
+      ${regular?html`<input type="hidden" name="scheduleId" value="">`:
+        html`<div class="stack compact">${choices.length ? select('Schedule','scheduleId',choices,rule.scheduleId):''}
+          <small id="scheduleHours"></small>${button('New schedule','scheduleForRule','','link','add')}</div>`}
+      ${select('Who answers','route',labels,rule.route || (regular?'inherit':'agent'))}
+      ${regular ? html`<small id="inherited">${routeName({ordinary:'default',phones:phoneNames(settings),
+        agent,voicemail:get(settings,'VOICEMAIL_MODE'),target:get(settings,'HANDOFF_TARGET'),seconds:get(settings,'VOICEMAIL_RING_SECONDS')})}</small>`:''}
+      <div id="ring" class="fields">
+        ${select('Ring this phone','target',[['','Choose an extension'],...extensionChoices(settings,target)],target)}
+        ${durationMenu('Ring for','ringSeconds',rule.ringSeconds || 30)}
+      </div>
+      ${!system.extensions.length ? html`<small id="noExtension">Add a phone in Settings → Extensions to make it ring here.</small>`:''}
+      <div id="fallback">${select('If no one answers','fallback',[['agent',agent+' answers'],['voicemail','Voicemail']],rule.fallback)}</div>
+      <div id="priority">${check('Send expected calls straight to '+agent,'priority',rule.callbackPriority)}</div>
+      <div class="buttons">${existing && !regular ? button('Remove rule','removeRule',index,'danger'):button('Cancel','close')}
+        <button class="primary">Save rule</button></div>
+    </form>`);
+  ruleVisibility(settings);
+}
+
+export function ruleVisibility(settings) {
+  const form = $('#rule');
+  const {route,line} = values(form);
+  const schedule = form.elements.scheduleId;
+  if (schedule?.tagName === 'SELECT') {
+    const linked = settings.plan.rules.filter((rule,i)=>rule.line===line && String(i)!==form.dataset.index);
+    for (const option of schedule.options) option.disabled = linked.some(rule=>rule.scheduleId===option.value);
+    if (!schedule.selectedOptions.length || schedule.selectedOptions[0].disabled) {
+      schedule.selectedIndex = Array.from(schedule.options).findIndex(o=>!o.disabled);
+    }
+    schedule.closest('label').hidden = schedule.selectedIndex === -1;
   }
-  else { rule.date = f.date; if (f.through) rule.through = f.through; }
+  if ($('#inherited')) $('#inherited').hidden = route !== 'inherit';
+  $('#ring').hidden = !['direct','ring-first'].includes(route);
+  $('#fallback').hidden = route!=='ring-first';
+  $('#priority').hidden = route==='agent' || route==='inherit';
+  if ($('#noExtension')) $('#noExtension').hidden = $('#ring').hidden;
+  for (const el of form.querySelectorAll('input,select')) el.disabled = !!el.closest('[hidden]');
+  const needsSchedule = !schedule || schedule.disabled;
+  if ($('#scheduleHours')) $('#scheduleHours').textContent = needsSchedule ?
+    (schedule ? 'This gateway uses all your schedules. Edit a rule or create another schedule.' : 'Create a schedule to set the hours.') :
+    scheduleText(hours(settings.plan,schedule.value));
+  form.querySelector('.primary').disabled = !line || needsSchedule || (route === 'inherit' && form.dataset.index === '') ||
+    (!$('#ring').hidden && !settings.system.extensions.length);
+}
+export function readRule(form,partial = false) {
+  const f = values(form);
+  if (!partial && f.scheduleId===undefined) throw new Error('Create a schedule first.');
+  const rule = {line:f.line,scheduleId:f.scheduleId,route:f.route,callbackPriority:!!f.priority};
   if (['direct','ring-first'].includes(rule.route)) {
+    if (!partial && !f.target) throw new Error('Choose the extension that should ring.');
     rule.target = f.target;
     rule.ringSeconds = Number(f.ringSeconds);
   }
-  if (rule.route === 'ring-first') rule.fallback = f.fallback;
+  if (rule.route==='ring-first') rule.fallback = f.fallback;
   return rule;
 }

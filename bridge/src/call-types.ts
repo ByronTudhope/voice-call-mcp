@@ -5,7 +5,7 @@ import type { CallerInfo } from './callers.ts';
 import type { HandoffMode } from './config.ts';
 import type { BaseTemplate } from './prompt.ts';
 import type { MediaConn } from './media.ts';
-import type { GrokSession } from './grok.ts';
+import type { VoiceSession } from './voice-provider.ts';
 import type { Greeting } from './greetings.ts';
 import type { OutboundAnswer, OutboundVoicemailResult } from './outbound-voicemail.ts';
 
@@ -115,7 +115,7 @@ export interface Runtime {
   mediaChannelId?: string;
   bridgeId?: string;
   media?: MediaConn;
-  grok?: GrokSession;
+  grok?: VoiceSession;
   timers: NodeJS.Timeout[];
   play: { itemId?: string; startedAt?: number; sentBytes: number; buffering: boolean; playing: boolean };
   interrupted: Set<string>;

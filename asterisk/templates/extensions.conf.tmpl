@@ -12,6 +12,7 @@ exten => 600,1,NoOp(Echo test)
  same => n,Echo()
  same => n,Hangup()
 
+; @managed extensions
 exten => 1001,1,Dial(PJSIP/1001,\${IF($["\${SCHEDULE_RING_SECONDS}" = ""]?30:\${SCHEDULE_RING_SECONDS})})
  same => n,Hangup()
 
@@ -34,11 +35,13 @@ exten => 1002,1,NoOp(Inbound call for the AI voice agent)
  same => n,Stasis(grok-bridge,inbound,\${CALLERID(num)})
  same => n,Hangup()
 
+; @end
 ; Anything else is rejected here. Real-world dialling happens through the bridge (ARI originate,
 ; make_call confirm=true) or from an owner device in [from-owner] below.
 exten => _X.,1,Congestion(5)
 exten => _+X.,1,Congestion(5)
 
+; @managed incoming
 [from-android-gw]
 ; INBOUND_SCREENING applies the same trusted caller rules to Android and landline calls.
 ; The gateway passes the real caller number in P-Asserted-Identity (trust_id_inbound=yes), so
@@ -69,7 +72,7 @@ exten => _+X.,1,ExecIf($["\${CALLERID(num)}" = "${HT813_GW_USERNAME}" | "\${CALL
 exten => s,1,ExecIf($["\${CALLERID(num)}" = "${HT813_GW_USERNAME}" | "\${CALLERID(num)}" = ""]?Set(CALLERID(num)=anonymous))
  same => n,Stasis(grok-bridge,inbound,\${CALLERID(num)},landline)
  same => n,Hangup()
-
+; @end
 [screened-ring]
 ; Unknown/withheld gateway callers, continued here by the bridge without answering. Dial rings
 ; SCREENED_RING_EXTENSION. On no-answer, busy,
@@ -92,15 +95,16 @@ exten => h,1,GotoIf($["\${DIALSTATUS}" != "CANCEL" | "\${SCREENED_REPORTED}" = "
 exten => _9.,1,Stasis(grok-bridge,screened-cancel,\${EXTEN:1})
  same => n,Hangup()
 
+; @managed test
 [test-landline-in]
 ; Local tests only. Not referenced by any PJSIP endpoint. Originate with:
 ;   channel originate Local/<callerid>@test-landline-in application Wait 35
 exten => _.,1,Set(CALLERID(num)=\${EXTEN})
  same => n,Goto(from-ht813-gw,s,1)
 
+; @end
 [from-owner]
-; Owner devices (1005, 1006 Siperb). Everything in from-internal, plus real-world numbers through the gateway
-; when ANDROID_GW_ENABLED=true and ENABLE_REAL_WORLD_DIALLING=true (checked at render time).
+; Owner phones can also dial external numbers through the selected outgoing gateway when permitted.
 ; DENIED_PREFIXES are refused. Own extensions match before the included from-internal catch-alls.
 ; Formats: +E.164, 00 + international, or national 0... when HOME_COUNTRY_CODE is set.
 include => from-internal
@@ -123,16 +127,18 @@ exten => _971[1-9]XXXXXXXX,1,ExecIf($["${HOME_COUNTRY_CODE}" = "971"]?Gosub(owne
 
 [owner-dialout]
 ; ARG1 = number in international form without the +
-exten => s,1,NoOp(Owner dial-out to +\${ARG1})
+exten => s,1,NoOp(Owner dial-out)
  same => n,GotoIf($["${ANDROID_GW_ENABLED}" != "true" | "${ENABLE_REAL_WORLD_DIALLING}" != "true"]?refuse)
  same => n,GotoIf(\${REGEX("^[1-9][0-9]+$" \${ARG1})}?digits:refuse)
  same => n(digits),GotoIf($[\${LEN(\${ARG1})} < 8 | \${LEN(\${ARG1})} > 15]?refuse)
  same => n,GotoIf(\${REGEX("^(${DENIED_PREFIXES_RE})" \${ARG1})}?refuse)
+; @managed owner-dial
  same => n,Set(NUM=+\${ARG1})
  ; GW_DIAL_FORMAT=pstn: use the configured national and international prefixes
  same => n,ExecIf($["${GW_DIAL_FORMAT}" = "pstn"]?Set(NUM=${PSTN_INTERNATIONAL_PREFIX}\${ARG1}))
  same => n,ExecIf($["${GW_DIAL_FORMAT}" = "pstn" & "${HOME_COUNTRY_CODE}" != "" & "\${ARG1:0:${HOME_CC_LEN}}" = "${HOME_COUNTRY_CODE}"]?Set(NUM=${PSTN_NATIONAL_PREFIX}\${ARG1:${HOME_CC_LEN}}))
  same => n,Dial(PJSIP/\${NUM}@${ANDROID_GW_ENDPOINT},90)
+; @end
  same => n,Return()
  same => n(refuse),NoOp(Refused: real-world dialling off, bad length, or premium/short-code range)
  same => n,Congestion(5)

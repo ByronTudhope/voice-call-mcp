@@ -1,5 +1,14 @@
 # Phones and gateways
 
+Use [Settings](dashboard.md#configuration) to add phones and gateways independently. A gateway
+is the connection carrying external calls. Give each mobile phone or landline adapter a unique
+sign-in and set its incoming and outgoing permissions. Add a Siperb or TLS server under
+**SIP providers**, then create its account in **Extensions**. Accounts sharing a server IP
+need a provider that returns the SIP registration line parameter. Apply the [phone profile](dashboard-settings.md)
+and install the generated files before trying to register the devices.
+
+The following names, numbers and environment flags describe the supplied file-based setup.
+
 | Extension / endpoint | What | Context | Transport |
 |---|---|---|---|
 | `1001` | Softphone on the LAN | `from-internal` (internal calls only) | `HOST_LAN_IP:5060` UDP/TCP |
@@ -69,7 +78,7 @@ Notes:
   STUN so Asterisk can offer its public address, which works with a dynamic IP.
 - For audio to work when the phone is off your network, the RTP range (UDP 10000-10099) must reach the host. See
   [networking.md](networking.md).
-- `HANDOFF_TARGET` defaults to `1006`, so handoffs ring the Siperb app.
+- To ring the app for transfers, choose that extension in **Call transfers**. Without a target, transfers are off.
 
 ## Landline ATA (Grandstream HT813)
 

@@ -16,6 +16,13 @@ const migrations = [
     ) STRICT;
     CREATE INDEX callbacks_by_number ON callback_tasks(number, status, expires_at);
   `),
+  (db: DatabaseSync) => db.exec(`
+    ALTER TABLE callback_tasks ADD COLUMN contact_id TEXT;
+    ALTER TABLE callback_tasks ADD COLUMN numbers TEXT CHECK(numbers IS NULL OR json_valid(numbers));
+    ALTER TABLE callback_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE callback_tasks ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
+    UPDATE callback_tasks SET manual = 1 WHERE length(id) = 36 AND id NOT LIKE 'call_%';
+  `),
 ];
 let connection: DatabaseSync | undefined;
 
@@ -83,7 +90,7 @@ export function closeStore(): void {
 
 export function saveSetting(key: string, value: string | null): void {
   if (!settingKeys.has(key)) throw new Error('Unsupported stored setting');
-  if (key === 'INBOUND_SCHEDULE' && value !== null) readSchedule(value);
+  if (key === 'INBOUND_SCHEDULE' && value !== null) readSchedule(value,config.system);
   if (value === null) database().prepare('DELETE FROM settings WHERE key = ?').run(key);
   else database().prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run(key, value);
 }

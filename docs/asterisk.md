@@ -9,6 +9,19 @@ natively or in your own container with host networking. This page covers what to
 - `res_ari`, `res_stasis`, `res_pjsip`, `res_musiconhold` loaded (they are by default).
 - Run the bridge on the same host or use the [desktop SSH tunnel](desktop.md). Both use loopback for ARI (8088) and media (9099).
 
+## Dashboard installations
+
+After [installing the phone profile](dashboard-settings.md), render with Node 24 available.
+The renderer reads the revision selected in `.env` and the matching private
+`data/phone-system.sqlite`. A pending draft cannot change the generated files. For a
+separate Linux PBX, use the PBX’s LAN address and credentials at render time.
+
+Managed accounts are generated in `pjsip.conf`. The three optional legacy account files become
+empty stubs. The installed dialplan must include each private `from-line-…` and `to-line-…` context.
+Keep them out of public or internal dialing contexts. The bridge and approved owner extensions
+use the same outgoing rules and gateway capacity. After installing files, restart Asterisk
+while idle if transports changed. Recreate the bridge to load the same revision.
+
 ## Option 1: use the rendered files as your config
 
 Best on a host or container that only runs this project.
@@ -67,7 +80,12 @@ Keep the Stasis app name `grok-bridge`; the bridge registers under that name.
 
 ## Changing or adding extensions
 
-The agent's extension is defined in the dialplan. To change `1002`, edit the matching `exten` line under
+For dashboard installations choose **Settings → Extensions**. Set the number people dial to
+reach the assistant under **Call the assistant**. Add local phones or connect an account from
+**SIP providers**. Allowing the assistant to call an extension and allowing a phone to dial
+externally are separate choices. The echo test reserves `600`. Apply the revision and render as above.
+
+For a file-based installation the agent's extension is defined in the dialplan. To change `1002`, edit the matching `exten` line under
 `[from-internal]` in [extensions.conf.tmpl](../asterisk/templates/extensions.conf.tmpl). Keep the
 `Stasis(grok-bridge,inbound,...)` step. Run `./scripts/render-config.sh`, install or merge the resulting
 `extensions.conf` and run `./scripts/ast.sh "dialplan reload"`. Update any devices or tests that dial the old
