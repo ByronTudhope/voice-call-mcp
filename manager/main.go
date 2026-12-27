@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -35,6 +36,9 @@ type Status struct {
 	Retained        bool   `json:"retained"`
 	DataPath        string `json:"dataPath,omitempty"`
 	DataBytes       int64  `json:"dataBytes"`
+	Checkout        string `json:"checkout,omitempty"`
+	PhoneState      string `json:"phoneState,omitempty"`
+	Diagnostics     string `json:"diagnostics,omitempty"`
 }
 
 func (m *Manager) status(offline bool) Status {
@@ -44,6 +48,9 @@ func (m *Manager) status(offline bool) Status {
 	if m.ownsFiles() {
 		v.DataPath = m.path("files")
 		v.DataBytes = dirBytes(v.DataPath)
+	}
+	if !s.Installed && !v.Retained && !offline {
+		v.Checkout = checkout()
 	}
 	if !offline {
 		engine, state := discover(m.ctx, s.Engine)
@@ -60,6 +67,25 @@ func (m *Manager) status(offline bool) Status {
 			if _, err := m.exchange(m.summary(), nil, true); err == nil {
 				v.Running = true
 				v.State = "running"
+				v.PhoneState = m.phoneState
+				if m.phoneState == "disconnected" {
+					v.Message = "Phone server disconnected. Open Phone server/PBX to check the connection."
+				}
+				if s.Address != "" && !hasAddress(s.Address) {
+					v.Message = "Select a new device network address under Phone server/PBX."
+				}
+			}
+		}
+	}
+	if !offline {
+		switch v.EngineState {
+		case "unavailable":
+			v.Message = "Open the selected engine and allow access for this account, then retry."
+		case "stopped":
+			v.Message = "Start " + v.Engine + " to reconnect."
+		case "ready":
+			if v.State == "unhealthy" {
+				v.Message = "The dashboard is unavailable. Choose Repair to reconnect."
 			}
 		}
 	}
@@ -67,6 +93,58 @@ func (m *Manager) status(offline bool) Status {
 		v.Message = s.Pending.Name + ". Choose Repair if interrupted."
 	}
 	return v
+}
+
+// Look only at a checkout the launcher was started in or the conventional
+// install path. Its contents are read only after the owner chooses Import.
+func checkout() string {
+	dir, _ := os.Getwd()
+	home, _ := os.UserHomeDir()
+	for _, root := range []string{dir, filepath.Join(home, "voice-call-mcp")} {
+		if root == "" {
+			continue
+		}
+		if f, err := os.Stat(filepath.Join(root, "bridge", "package.json")); err != nil || !f.Mode().IsRegular() {
+			continue
+		}
+		if f, err := os.Stat(filepath.Join(root, "data", "voice.sqlite")); err == nil && f.Mode().IsRegular() {
+			return root
+		}
+	}
+	return ""
+}
+
+// Summarise known state only. Engine and bridge stdout could contain call details.
+func (m *Manager) diagnostics(s Status) string {
+	lines := []string{"Voice Call MCP " + s.Version + " · " + s.State, "Host manager " + managerVersion, "Engine · " + s.Engine + " · " + s.EngineState}
+	if s.Installed {
+		if s.PhoneState != "" {
+			lines = append(lines, "Phone server · "+s.PhoneState)
+		}
+		if s.EngineState == "ready" {
+			for _, role := range []string{"app", "pbx"} {
+				if *m.resource(role) == "" {
+					continue
+				}
+				state, err := m.container(role)
+				if err != nil {
+					state = "unavailable"
+				}
+				lines = append(lines, role+" container · "+state)
+			}
+		}
+		if m.state.Address != "" {
+			lines = append(lines, "Managed Asterisk "+m.state.Current.PBXVersion)
+		}
+		lines = append(lines, fmt.Sprintf("Data schema · %d", m.state.Current.Schema))
+		if !m.state.CheckedAt.IsZero() {
+			lines = append(lines, "Last update check · "+m.state.CheckedAt.Local().Format("02 Jan 2006 15:04"))
+		}
+	}
+	if s.Message != "" {
+		lines = append(lines, s.Message)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func readPassword(in io.Reader) (string, error) {
@@ -114,7 +192,11 @@ func (m *Manager) command(args []string) (Status, error) {
 		return empty, err
 	}
 	if command == "status" || command == "logs" {
-		return m.status(*offline), nil
+		result := m.status(*offline)
+		if command == "logs" {
+			result.Diagnostics = m.diagnostics(result)
+		}
+		return result, nil
 	}
 	if err := privateDir(m.home); err != nil {
 		return empty, err
@@ -234,6 +316,8 @@ func main() {
 		json.NewEncoder(os.Stdout).Encode(response)
 	} else if err != nil {
 		fmt.Fprintln(os.Stderr, safeMessage(err))
+	} else if result.Diagnostics != "" {
+		fmt.Println(result.Diagnostics)
 	} else if result.State != "" {
 		fmt.Printf("Voice Call MCP %s · %s · %s %s\n%s\n", result.Version, result.State, result.Engine, result.EngineState, result.Message)
 	}

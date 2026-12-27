@@ -269,6 +269,19 @@ func (m *Manager) waitPBX() error {
 	}
 	return errors.New("Asterisk did not start. Check the saved phone settings and retry")
 }
+func (m *Manager) setAdmission(mode string) error {
+	if mode != "open" && mode != "closed" {
+		return errors.New("invalid call admission state")
+	}
+	if state, e := m.container("pbx"); e != nil || state != "running" {
+		return errors.New("unable to verify the managed phone server")
+	}
+	_, err := m.engine("exec", m.state.PBXID, "asterisk", "-rx", "dialplan set global VOICE_CALL_ADMISSION "+mode)
+	if err != nil {
+		return errors.New("cannot change call admission. Check the phone server and retry")
+	}
+	return nil
+}
 func (m *Manager) checkPBXIdle() error {
 	state, err := m.container("pbx")
 	if err != nil {

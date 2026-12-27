@@ -13,3 +13,6 @@ prompts/trusted-callers.json
 node_modules/
 
 .pbx-ssh/
+
+# Private installation data created during opt-in manager checks
+manager/.managed-test-*/

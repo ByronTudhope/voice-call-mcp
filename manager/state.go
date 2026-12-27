@@ -72,10 +72,12 @@ type Operation struct {
 	Resume   bool
 }
 type Manager struct {
-	timezone string
-	ctx      context.Context
-	home     string
-	state    Installation
+	setupRequired bool
+	phoneState    string
+	timezone      string
+	ctx           context.Context
+	home          string
+	state         Installation
 }
 
 func secret(length int) string {

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { SipUA } from './sip-ua.ts';
-import { tone } from '../src/audio.ts';
+import { assertPhoneAudio } from './phone-audio.ts';
 
 const docker = (...args:string[]) => execFileSync('docker', args, {encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']}).trim();
 const root=mkdtempSync(join(tmpdir(),'voice-network-'));
@@ -22,26 +22,6 @@ const source=fileURLToPath(new URL('../../manager',import.meta.url));
 const accounts=['3101','3102'].map(user=>({user,password:randomBytes(24).toString('hex')}));
 const phones=accounts.map(c=>new SipUA({...c,server:host,port}));
 let pbx='';
-async function call(from:SipUA,to:SipUA) {
-  assert.equal(await from.call(to.user),200,'SIP invitation');
-  await wait(450);
-  assert.ok(to.dialog?.established,'both phones answered');
-  const a=from.dialog!.rtp, b=to.dialog!.rtp;
-  for(const s of [a,b]) {
-    assert.equal(s.remote?.ip,host);
-    assert.ok(s.remote.port>=first && s.remote.port<=last);
-  }
-  const start=Date.now();
-  a.play(tone(400,1600));
-  b.play(tone(1000,1600));
-  await wait(2100);
-  const left=a.heard(1000,start).frames, right=b.heard(400,start).frames;
-  console.log('Received distinct audio frames',left,right,'of 80 per phone');
-  assert.ok(left>=55 && right>=55,'two-way RTP');
-  assert.equal(await from.hangup(),200);
-  await wait(180);
-  assert.ok(to.dialog.ended,'peer received hangup');
-}
 try {
   const save=(name:string,body:string)=>writeFileSync(join(root,name+'.conf'),body,{mode:0o600});
   const template=(name:string)=>readFileSync(new URL('../../asterisk/templates/'+name+'.conf.tmpl',import.meta.url),'utf8');
@@ -106,8 +86,8 @@ remove_existing=yes
     assert.equal(await phone.register(),200);
   }
   console.log('Registered both host phones');
-  await call(phones[0],phones[1]);
-  await call(phones[1],phones[0]);
+  await assertPhoneAudio(phones[0],phones[1],{host,first,last});
+  await assertPhoneAudio(phones[1],phones[0],{host,first,last});
   for (const phone of phones) assert.equal(await phone.register(0),200);
   assert.match(docker('exec',pbx,'asterisk','-rx','core show channels count'),/^0 active channels/m);
   console.log('PASS host to container SIP and two-way RTP, both directions, zero active channels');

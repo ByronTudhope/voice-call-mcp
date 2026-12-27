@@ -63,7 +63,7 @@ func sign(key string, text []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (m *Manager) setupURL() string {
-	if _, err := os.Stat(m.data("access.sqlite")); err == nil {
+	if !m.setupRequired {
 		return m.url()
 	}
 	expires := fmt.Sprint(time.Now().Add(8 * time.Minute).UnixMilli())
@@ -101,6 +101,8 @@ func (m *Manager) send(s Summary, reply *Reply, probe, verify bool) (*Request, e
 	b, err := io.ReadAll(io.LimitReader(res.Body, 8193))
 	var answer struct {
 		Nonce, Timezone string
+		SetupRequired   bool
+		PhoneState      string
 		Request         *Request
 		Phone           struct{ Version, Revision, RenderRevision, AudioCheckedAt string }
 	}
@@ -112,6 +114,10 @@ func (m *Manager) send(s Summary, reply *Reply, probe, verify bool) (*Request, e
 		return nil, errors.New("the phone server did not pass its configuration and audio checks")
 	}
 	m.timezone = answer.Timezone
+	if probe {
+		m.setupRequired = answer.SetupRequired
+		m.phoneState = answer.PhoneState
+	}
 	return answer.Request, nil
 }
 func (m *Manager) summary() Summary {
@@ -279,6 +285,8 @@ func (m *Manager) serve() error {
 			}
 			if done.storage != nil {
 				usage = done.storage
+			} else if done.req.Action != "check" && done.req.Action != "preferences" {
+				usage = nil
 			}
 			lastContainerCheck = time.Time{}
 		}

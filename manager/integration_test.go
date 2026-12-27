@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -127,6 +129,90 @@ func TestManagedInstallation(t *testing.T) {
 		t.Fatal("missing phone server container")
 	}
 	post("testManagedPbx", nil)
+	if os.Getenv("VOICE_TEST_PHONES") == "1" {
+		sipPassword := secret(16)
+		for _, number := range []string{"3101", "3102"} {
+			rev := post("settings", nil)["system"].(map[string]any)["revision"]
+			post("saveEquipment", map[string]any{"collection": "extensions", "revision": rev,
+				"values": map[string]any{"name": "Test phone " + number, "number": number, "providerId": "", "username": "", "password": sipPassword, "owner": false, "dialExternal": false, "dialAssistant": false, "callable": true, "localOnly": false}})
+		}
+		post("applyPhones", map[string]any{"version": post("settings", nil)["deploymentVersion"]})
+		must(m.load())
+		testCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		phones := exec.CommandContext(testCtx, "node", "../bridge/test/managed-phones.ts")
+		phones.Env = append(os.Environ(), "VOICE_TEST_SIP_SECRET="+sipPassword)
+		output, e := phones.StdoutPipe()
+		must(e)
+		stdin, e := phones.StdinPipe()
+		must(e)
+		var diagnostics bytes.Buffer
+		phones.Stderr = &diagnostics
+		must(phones.Start())
+		scanner := bufio.NewScanner(output)
+		active := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "ACTIVE" {
+				active = true
+				before := m.state.AppID
+				if e := m.switchImages(m.state.Current); e == nil || m.state.AppID != before {
+					t.Fatal("update failed to defer during a call")
+				}
+				_, e = io.WriteString(stdin, "continue\n")
+				must(e)
+			} else if strings.HasPrefix(line, "Received distinct") {
+				t.Log(line)
+			}
+		}
+		if e = phones.Wait(); e != nil || !active {
+			t.Fatalf("phone test failed: %v %s", e, strings.ReplaceAll(diagnostics.String(), sipPassword, "[hidden]"))
+		}
+		t.Log("Two registered phones exchanged audio. A live phone call blocked maintenance.")
+	}
+	if second := os.Getenv("VOICE_TEST_UPDATE"); second != "" {
+		if !strings.HasPrefix(second, "voice-call-mcp@sha256:") || !imageID.MatchString(strings.TrimPrefix(second, "voice-call-mcp@")) || second == ref {
+			t.Fatal("build a second test application")
+		}
+		if _, e := m.image(second); e != nil {
+			t.Fatal("missing second test image")
+		}
+		candidate := v
+		candidate.BridgeImage = second
+		candidate.Version = "1.0.1"
+		candidate.DataSchema.Schema = 9 // The fixture still reports 8, which must trigger recovery.
+		oldPBX := m.state.PBXID
+		testUpdate := func(manifest release.Manifest) error {
+			return m.withLock(func() error { return m.updateImages(manifest, "all", false) })
+		}
+		if err = testUpdate(candidate); err == nil || !strings.Contains(err.Error(), "restored the previous version") {
+			t.Fatalf("expected recovery after schema mismatch, got %v", err)
+		}
+		if _, err = os.Stat(m.recovery()); !os.IsNotExist(err) {
+			t.Fatal("recovery copy left after successful rollback")
+		}
+		post("login", map[string]any{"password": pass})
+		candidate.DataSchema.Schema = 8
+		must(testUpdate(candidate))
+		if oldPBX != m.state.PBXID || m.state.Previous.App != ref {
+			t.Fatal("app update replaced PBX or lost previous image")
+		}
+		v.Version = "1.0.2"
+		must(testUpdate(v))
+		if m.state.Previous.App != second {
+			t.Fatal("wrong rollback image")
+		}
+		post("login", map[string]any{"password": pass})
+		t.Log("Recovered a failed upgrade and applied two idle updates without replacing Asterisk.")
+	}
+	for i := 0; i < 30; i++ {
+		manager, _ := post("settings", nil)["manager"].(map[string]any)
+		if manager["connected"] == true && manager["busy"] == nil {
+			break
+		}
+		time.Sleep(180 * time.Millisecond)
+	}
+	post("manageInstallation", map[string]any{"request": map[string]any{"command": "storage"}})
 	t.Log("Managed Asterisk audio verified.")
 	post("restartManagedPbx", nil)
 	post("repairManagedPbx", nil)
@@ -150,6 +236,15 @@ func TestManagedInstallation(t *testing.T) {
 	if _, e = m.storage(); e != nil {
 		t.Fatal(e)
 	}
+	original := m.state.Engine
+	m.state.Engine.Endpoint = "unix://" + m.path("missing.sock")
+	if m.uninstall(false) == nil || !m.ownsFiles() {
+		t.Fatal("removal while offline must preserve data")
+	}
+	m.state.Engine = original
+	exportFile := filepath.Join(t.TempDir(), "release-test.age")
+	archivePassword := secret(16)
+	must(m.export(exportFile, archivePassword))
 	must(m.uninstall(false))
 	if !m.ownsFiles() {
 		t.Fatal("uninstall lost data")
@@ -160,5 +255,13 @@ func TestManagedInstallation(t *testing.T) {
 	if _, err = os.Stat(m.path("files")); !os.IsNotExist(err) {
 		t.Fatal("erase did not remove owned data")
 	}
-	t.Log("Restart, repair, retain, reinstall and erase verified.")
+	t.Log("Restart, repair, offline deferral, retain, reinstall and erase verified.")
+	m.state = Installation{ID: secret(12), Token: secret(32), Dashboard: d, MCP: p, Engine: engine, Policy: Policy{Channel: release.Stable, Window: "01:30-02:00"}}
+	must(m.provision(InstallOptions{Source: exportFile, Passphrase: archivePassword}, v))
+	post("login", map[string]any{"password": pass})
+	must(m.uninstall(true))
+	if _, e := os.Stat(exportFile); e != nil {
+		t.Fatal("user export removed during uninstall")
+	}
+	t.Log("Encrypted export restored into a separate installation with its sign-in intact.")
 }

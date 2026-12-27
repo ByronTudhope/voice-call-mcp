@@ -69,7 +69,7 @@ export async function requestManager(action:HostAction,args:Omit<Request,'action
 
 // A local manager polls the published loopback dashboard port. No socket or
 // host execution endpoint is exposed to the application or its browser.
-export async function managerPoll(req:IncomingMessage,res:ServerResponse,env:NodeJS.ProcessEnv){
+export async function managerPoll(req:IncomingMessage,res:ServerResponse,env:NodeJS.ProcessEnv,setup:()=>{setupRequired:boolean,phoneState:string}){
   const fail=()=>{res.writeHead(403);res.end();};
   if (!hasManager(env)||req.headers.origin||req.method!=='POST') return fail();
   const parts:Buffer[]=[];
@@ -96,7 +96,7 @@ export async function managerPoll(req:IncomingMessage,res:ServerResponse,env:Nod
     const { verifyManagedPbx } = await import('./pbx.ts');
     phone=await verifyManagedPbx();
   }
-  const body=JSON.stringify({nonce:input.nonce, request,phone,timezone:config.timezone});
+  const body=JSON.stringify({nonce:input.nonce, request,phone,timezone:config.timezone,...(input.probe?setup():{})});
   res.writeHead(200,{'Content-Type':'application/json','X-Voice-Signature':signature(body,env)});
   res.end(body);
 }

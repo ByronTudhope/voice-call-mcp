@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
+import { config } from '../config.ts';
 import { adoptDocuments } from '../store.ts';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -119,7 +120,10 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       if (lan && !privateAddress(req.socket.remoteAddress ?? '')) return send(403, { error: 'Use the local network.' });
       const origin = (proxy ? 'https://' : 'http://') + req.headers.host;
       if (!origins.has(origin)) return send(403, { error: 'Unrecognised host.' });
-      if (managed && req.url==='/api/manager') return await managerPoll(req,res,env);
+      if (managed && req.url==='/api/manager') return await managerPoll(req,res,env,()=>({
+        setupRequired:!password && !currentVerifier(),
+        phoneState:ari.connected?'connected':config.ariPassword?'disconnected':'absent',
+      }));
       const file = assets.get(req.url ?? '');
       if (req.method === 'GET' && file) {
         const bytes = readFileSync(new URL(file[0], import.meta.url));

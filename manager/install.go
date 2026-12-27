@@ -63,6 +63,9 @@ func (m *Manager) install(options InstallOptions) error {
 		e, state = discover(ctx, m.state.Engine)
 	}
 	if state != "ready" {
+		if state == "unavailable" {
+			return errors.New("check the permissions and version of your local container engine, then retry")
+		}
 		return errors.New("start a compatible local container engine and retry")
 	}
 	if space, err := diskFree(m.home); err != nil || space < 1<<30 {
@@ -119,7 +122,7 @@ func (m *Manager) provision(options InstallOptions, v release.Manifest) (err err
 		return err
 	}
 	defer func() {
-		if err == nil {
+		if err == nil || m.state.Installed {
 			return
 		}
 		backup := m.ctx
@@ -134,6 +137,11 @@ func (m *Manager) provision(options InstallOptions, v release.Manifest) (err err
 	options.stage("Downloading Voice Call MCP…")
 	if err = m.pull(v.BridgeImage); err != nil {
 		return err
+	}
+	if retained && m.state.Current.Schema != v.DataSchema.Schema {
+		if err = m.snapshot(); err != nil {
+			return err
+		}
 	}
 	m.state.Current = imagesFor(v)
 	options.stage("Preparing private storage…")
@@ -170,13 +178,21 @@ func (m *Manager) provision(options InstallOptions, v release.Manifest) (err err
 	m.state.Stopped = false
 	m.state.Pending = nil
 	m.state.LastResult = "Installation complete."
-	return m.save()
+	if err = m.save(); err != nil {
+		return err
+	}
+	return m.clearRecovery()
 }
 func (m *Manager) rollbackInstall(keep bool) error {
 	if err := m.releaseContainers(); err != nil {
 		return err
 	}
 	if m.state.Pending != nil {
+		if keep && m.state.Current.Schema != m.state.Pending.Previous.Schema {
+			if err := m.restoreSnapshot(); err != nil {
+				return err
+			}
+		}
 		m.state.Current = m.state.Pending.Previous
 	}
 	m.state.Installed = false
@@ -192,7 +208,10 @@ func (m *Manager) rollbackInstall(keep bool) error {
 		return os.Remove(m.path("installation.json"))
 	}
 	m.state.Pending = nil
-	return m.save()
+	if err := m.save(); err != nil {
+		return err
+	}
+	return m.clearRecovery()
 }
 func (m *Manager) releaseContainers() error {
 	for _, role := range []string{"pbx", "app"} {
@@ -293,12 +312,25 @@ func (m *Manager) hold() (func(), error) {
 	// calls before checking both Asterisk and bridge activity.
 	marker := m.data(".update-maintenance")
 	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
+	// All host operations already hold the OS process lock. An existing
+	// marker can only be reclaimed if this installation wrote it before a crash.
+	if errors.Is(err, os.ErrExist) && (m.state.Pending == nil || m.state.Pending.Name == "Removing") {
+		markerID, readErr := os.ReadFile(marker)
+		if readErr != nil || string(markerID) != "manager:"+m.state.ID {
+			return nil, errors.New("finish the pending phone changes before continuing")
+		}
+		err = nil
+	} else if err != nil {
 		return nil, errors.New("finish the pending installation or recovery first")
+	} else {
+		_, err = f.WriteString("manager:" + m.state.ID)
+		f.Close()
 	}
-	_, err = f.WriteString("manager:" + m.state.ID)
-	f.Close()
-	release := func() { os.Remove(marker) }
+	release := func() {
+		if data, readErr := os.ReadFile(marker); readErr == nil && string(data) == "manager:"+m.state.ID {
+			os.Remove(marker)
+		}
+	}
 	if err != nil {
 		release()
 		return nil, err
@@ -319,9 +351,38 @@ func (m *Manager) hold() (func(), error) {
 		release()
 		return nil, err
 	}
+	// Direct extension calls do not pass through the bridge. Close the Asterisk
+	// dialplan gate before the final channel check, including on a PBX-only update.
+	if m.state.PBXID != "" {
+		if state, e := m.container("pbx"); e != nil {
+			release()
+			return nil, e
+		} else if state == "running" {
+			if e = m.setAdmission("closed"); e != nil {
+				release()
+				return nil, e
+			}
+			unlock := release
+			release = func() {
+				unlock()
+				if m.state.Installed && !m.state.Stopped && m.state.PBXID != "" {
+					if status, e := m.activity(); e == nil && status.ARI && !status.Locked {
+						_ = m.setAdmission("open")
+					}
+				}
+			}
+			if e = m.checkPBXIdle(); e != nil {
+				release()
+				return nil, e
+			}
+		}
+	}
 	return release, nil
 }
 func (m *Manager) lifecycle(action string) error {
+	if action == "repair" && m.state.Pending != nil {
+		return m.recover()
+	}
 	if !m.state.Installed {
 		return errors.New("install Voice Call MCP first")
 	}
@@ -332,10 +393,7 @@ func (m *Manager) lifecycle(action string) error {
 		return err
 	}
 	if m.state.Pending != nil {
-		if action != "repair" {
-			return errors.New("a previous operation needs repair")
-		}
-		return m.recover()
+		return errors.New("a previous operation needs repair")
 	}
 	if action != "start" {
 		unlock, err := m.hold()

@@ -4,33 +4,25 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 )
 
 func (m *Manager) export(output, passphrase string) (err error) {
 	if !m.ownsFiles() || m.state.Pending != nil {
 		return errors.New("finish installation or recovery before exporting")
 	}
-	dir, e := filepath.EvalSymlinks(filepath.Dir(output))
-	if e != nil {
-		return e
+	if _, err := m.exportPath(output); err != nil {
+		return err
 	}
-	dir, e = filepath.Abs(dir)
-	if e != nil {
-		return e
-	}
-	relative, e := filepath.Rel(m.home, dir)
-	if e != nil || relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-		return errors.New("save the export outside the installation folder")
-	}
-	if m.state.Installed && !m.state.Stopped {
+	if m.state.Installed || m.state.AppID != "" || m.state.PBXID != "" {
 		releaseCall, e := m.hold()
 		if e != nil {
 			return e
 		}
 		defer releaseCall()
 		defer func() {
+			if m.state.Stopped {
+				return
+			}
 			if failure := m.startInstalled(); failure != nil {
 				err = fmt.Errorf("use Repair to restart after export. %w", failure)
 			}

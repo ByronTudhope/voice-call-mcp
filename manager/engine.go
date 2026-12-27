@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -103,6 +104,14 @@ func (e Engine) probe(ctx context.Context) (Engine, error) {
 	if e.ID != "" && e.ID != parts[0] {
 		return e, errors.New("the selected engine has changed. Reconnect the original engine")
 	}
+	if e.ID == "" && e.Binary == "docker" {
+		version, err := e.run(ctx, "version", "--format", "{{.Server.APIVersion}}")
+		major, minor, valid := strings.Cut(version, ".")
+		n, ve := strconv.Atoi(minor)
+		if err != nil || !valid || major != "1" || ve != nil || n < 41 {
+			return e, errors.New("update the container engine and Docker client before continuing")
+		}
+	}
 	e.ID = parts[0]
 	return e, nil
 }
@@ -189,6 +198,25 @@ func discover(ctx context.Context, existing Engine) (Engine, string) {
 			return live, "ready"
 		}
 	}
+	// The default context can point to an absent Docker socket on a Mac
+	// where an installed Colima profile is stopped. Start only that profile.
+	if runtime.GOOS == "darwin" {
+		for _, candidate := range list {
+			if candidate.local() && candidate.Name == "Colima" && (first.Name == "Docker Engine" || first.Binary == "") {
+				first = candidate
+			}
+		}
+		if first.Binary == "" {
+			if _, e := exec.LookPath("colima"); e == nil {
+				return Engine{Name: "Colima"}, "unavailable"
+			}
+			for _, app := range []string{"Docker", "OrbStack", "Podman Desktop"} {
+				if _, e := os.Stat("/Applications/" + app + ".app"); e == nil {
+					return Engine{Name: app}, "unavailable"
+				}
+			}
+		}
+	}
 	if first.Binary != "" {
 		if first.Binary == "docker" && runtime.GOOS != "windows" {
 			if _, err := os.Stat(strings.TrimPrefix(first.Endpoint, "unix://")); err == nil || !os.IsNotExist(err) {
@@ -213,12 +241,14 @@ func engineSetup(ctx context.Context, e Engine, install bool) error {
 		switch runtime.GOOS {
 		case "darwin":
 			if _, err := exec.LookPath("brew"); err != nil {
-				return errors.New("install Colima and the Docker client, then retry")
+				if err = ensureHomebrew(ctx); err != nil {
+					return err
+				}
 			}
 			if err := run("brew", "install", "colima", "docker"); err != nil {
 				return err
 			}
-			return run("colima", "start")
+			return run("colima", "start", "--activate=false")
 		case "windows":
 			if err := run("winget", "install", "--id", "RedHat.Podman", "--exact"); err != nil {
 				return err
@@ -236,7 +266,11 @@ func engineSetup(ctx context.Context, e Engine, install bool) error {
 	}
 	switch e.Name {
 	case "Colima":
-		return run("colima", "start")
+		profile := filepath.Base(filepath.Dir(strings.TrimPrefix(e.Endpoint, "unix://")))
+		if strings.HasPrefix(profile, "-") || profile == "." || profile == ".." {
+			return errors.New("open your Colima profile and retry")
+		}
+		return run("colima", "start", "--activate=false", "--profile", profile)
 	case "Podman":
 		return run("podman", "machine", "start")
 	case "OrbStack":
@@ -250,6 +284,14 @@ func engineSetup(ctx context.Context, e Engine, install bool) error {
 	return errors.New("start your local container engine and retry")
 }
 
+func hasAddress(address string) bool {
+	for _, ip := range hostAddresses() {
+		if ip.String() == address {
+			return true
+		}
+	}
+	return false
+}
 func hostAddresses() []netip.Addr {
 	var list []netip.Addr
 	interfaces, _ := net.Interfaces()
