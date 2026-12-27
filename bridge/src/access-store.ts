@@ -84,6 +84,24 @@ function accessStore<T>(dir: string, write: boolean, action: (db: DatabaseSync) 
   } finally { db.close(); }
 }
 
+// Gateway identities and pairing credentials follow the access database's
+// permissions and export policy. Older bridge versions ignore these tables.
+export function androidGatewayAccess<T>(dir: string, write: boolean, action: (db: DatabaseSync) => T): T {
+  return accessStore(dir, write, db => {
+    if (write) db.exec(`PRAGMA secure_delete=ON;
+      CREATE TABLE IF NOT EXISTS android_gateway_tls (
+        id INTEGER PRIMARY KEY CHECK(id=1), key TEXT NOT NULL, cert TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS android_gateway_devices (
+        gateway_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL,
+        model TEXT NOT NULL, incoming INTEGER NOT NULL CHECK(incoming IN (0,1)),
+        outgoing INTEGER NOT NULL CHECK(outgoing IN (0,1))
+      ) STRICT;
+    `);
+    return action(db);
+  })!;
+}
+
 export function listAgentLimits(dir: string): Record<string, AgentLimits> {
   return accessStore(dir, false, db => {
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='agent_service_limits'").get()) return {};

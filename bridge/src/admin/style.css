@@ -419,6 +419,7 @@ dialog .buttons { padding-top:10px }
 .provider-name { color:var(--accent) }
 .switch-row { justify-content:space-between; padding:3px 0 }
 .switch-row small { margin-top:3px }
+.gateway-qr { max-width:100%; height:auto; align-self:center }
 .badges { gap:6px; flex-wrap:wrap }
 .badges span { gap:4px; color:#4e5061; background:var(--soft); font-size:12px; font-weight:530; padding:4px 8px; border-radius:8px }
 .badges .glyph { width:14px; height:14px; color:var(--accent) }

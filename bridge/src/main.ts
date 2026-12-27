@@ -10,6 +10,7 @@ import { recoverCallbacks } from './callbacks.ts';
 import { startDashboard } from './admin/server.ts';
 import { startMaintenanceSocket } from './maintenance.ts';
 import { isManagedPbx, managedInstaller, startPbxRecovery } from './admin/pbx.ts';
+import { startAndroidGateway, type AndroidGateway } from './android-gateway.ts';
 
 function fatal(msg: string, code = 78): never {
   console.error(`\n[mcp-voice-calls-bridge] ${msg}\n`);
@@ -26,7 +27,14 @@ if (config.mode==='live' && !config.xaiKey) fatal('Add the live voice API key or
 log('main', 'Starting Voice Calls');
 const ari = new Ari(config.ariUrl, config.ariUser, config.ariPassword, config.ariApp);
 const calls = new CallManager(ari);
-const dashboard = startDashboard(calls, ari);
+let android: AndroidGateway | undefined;
+try {
+  android = startAndroidGateway();
+  android?.server.on('error', () => log('android', 'Cannot open the Android gateway listener. Check the address and port.'));
+} catch {
+  log('android', 'Cannot start the Android gateway. Check its listener settings, OpenSSL and access database permissions.');
+}
+const dashboard = startDashboard(calls, ari, process.env, Date.now, android);
 if (!dashboard && !phoneReady) fatal('Set DASHBOARD_PORT to configure a phone server or supply the phone server credentials.');
 dashboard?.on('listening', () => {
   const address = dashboard.address();
@@ -63,6 +71,7 @@ const shutdown = async () => {
   setTimeout(() => process.exit(1), 9000).unref();
   mcp.close();
   dashboard?.close();
+  android?.server.close();
   maintenance.close();
   secureMedia?.close();
   media?.close();

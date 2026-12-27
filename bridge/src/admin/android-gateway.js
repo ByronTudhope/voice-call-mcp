@@ -1,0 +1,79 @@
+import { $, button, html, human, modal, pill, stamp } from './view.js';
+import { switchRow } from './controls.js';
+
+function healthDetails(state) {
+  const { health } = state;
+  return html`<div class="line">
+    <div><strong>${state.model || 'Android phone'}</strong>
+      ${state.lastSeen ? html`<small>Last check-in ${stamp(state.lastSeen)}</small>` : ''}</div>
+    ${pill(state.paired ? state.online ? 'online' : 'offline' : 'Not paired')}
+  </div>
+  ${health ? html`<dl class="connection-details">
+    <div><dt>App version</dt><dd>${health.version || 'Unknown'}</dd></div>
+    <div><dt>Battery</dt><dd>${health.battery == null ? 'Unknown' : health.battery + '%'}${health.charging ? ' · Charging' : ''}</dd></div>
+    <div><dt>SIP</dt><dd>${health.registered ? 'Registered' : 'Unregistered'}</dd></div>
+    <div><dt>Call access</dt><dd>${health.privileged ? 'Available' : 'Unavailable'}</dd></div>
+    <div><dt>Cellular</dt><dd>${health.cellular ? 'Available' : 'Unavailable'}</dd></div>
+    <div><dt>Call state</dt><dd>${human(health.callState)}</dd></div>
+  </dl>` : ''}`;
+}
+
+function pairingCard(pairing) {
+  return html`<div class="stack compact">
+    <p>Scan in Voice Calls MCP Gateway on the same LAN. This code can pair one phone and expires at ${stamp(pairing.expiresAt)}.</p>
+    <svg class="gateway-qr" role="img" aria-label="Android gateway pairing QR code" width="240" height="240" viewBox="0 0 ${pairing.size} ${pairing.size}" shape-rendering="crispEdges">
+      <rect width="100%" height="100%" fill="white"/><path d="${pairing.path}" fill="black"/>
+    </svg>
+    <details><summary>Enter the code manually</summary>
+      <label>Endpoint<input readonly value="${pairing.endpoint}"></label>
+      <label>Pairing key<input readonly value="${pairing.key}"></label>
+    </details>
+  </div>`;
+}
+
+export function updateAndroidGateway(panel,state) {
+  const status = panel.querySelector('[data-android-health]');
+  const markup = String(healthDetails(state));
+  if (status.innerHTML !== markup) status.innerHTML = markup;
+  const notice = panel.querySelector('[data-android-unavailable]');
+  notice.hidden = state.ready || state.paired;
+  notice.textContent = state.unavailable || 'The Android gateway listener is unavailable. Check its LAN address and port.';
+  panel.querySelector('[data-do=startAndroidPairing]').hidden = !state.ready || state.paired;
+  panel.querySelector('[data-do=revokeAndroidGateway]').hidden = !state.paired;
+  panel.querySelector('[data-android-switches]').hidden = !state.paired;
+  for (const direction of ['incoming','outgoing']) {
+    const input = panel.querySelector('[name='+direction+']');
+    if (!input.disabled) input.checked = !!state[direction];
+  }
+  const permissions = [['incoming',state.allowIncoming],['outgoing',state.allowOutgoing]]
+    .filter(([,allowed])=>allowed).map(([direction])=>direction);
+  panel.querySelector('[data-android-permissions]').textContent = permissions.length ?
+    'The installed phone server allows ' + permissions.join(' and ') + ' calls.' : 'The installed phone server blocks both directions.';
+  const pairing = panel.querySelector('[data-android-pairing]');
+  if (state.pairing) {
+    pairing.dataset.expires = state.pairing.expiresAt;
+    pairing.innerHTML = String(pairingCard(state.pairing));
+  } else if (state.paired || !state.ready || Number(pairing.dataset.expires) <= Date.now()) {
+    pairing.replaceChildren();
+  }
+}
+
+export function androidGatewaySetup(id,name,state) {
+  modal('Voice Calls MCP Gateway',html`<div id="androidGatewaySetup" data-id="${id}" class="stack">
+    <strong>${name}</strong>
+    <div data-android-health class="stack compact" role="status"></div>
+    <p data-android-unavailable class="notice" hidden></p>
+    <div data-android-switches class="stack compact" hidden>
+      ${switchRow('Intercept incoming calls','incoming',false)}
+      ${switchRow('Intercept outgoing calls','outgoing',false)}
+      <small data-android-permissions></small>
+    </div>
+    <div data-android-pairing></div>
+    <div class="buttons">
+      ${button('Manual SIP setup','deviceSetup',id,'link')}
+      ${button('Generate pairing code','startAndroidPairing',id,'primary')}
+      ${button('Revoke paired phone','revokeAndroidGateway',id)}
+    </div>
+  </div>`);
+  updateAndroidGateway($('#androidGatewaySetup'),state);
+}

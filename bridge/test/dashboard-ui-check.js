@@ -11,6 +11,7 @@ import { questionTimeout } from '../src/admin/clients.js';
 import { equipmentData, extensionSetup } from '../src/admin/equipment.js';
 import { storagePanel } from '../src/admin/manager.js';
 import { deviceStatus, reachable } from '../src/admin/pbx.js';
+import { updateAndroidGateway } from '../src/admin/android-gateway.js';
 import { callTable, tasks, voicemailList } from '../src/admin/directory.js';
 
 const dir = testDataDir();
@@ -57,6 +58,7 @@ assert.equal((pages.profiles.match(/>Akan<\/option>/g) || []).length,4);
 assert.match(pages.profiles,/<select multiple name="VOICE_LANGUAGES"/);
 assert.match(pages.safeguards,/5 minutes/);
 assert.match(pages.gateways,/Add gateway/);
+assert.match(pages.gateways,/data-do="androidSetup" data-id="android">Android app/);
 assert.match(pages.extensions,/Owner phone[\s\S]+1005/);
 assert.match(pages.providers,/Add SIP provider/);
 assert.match(pages.assistants,/Add agent connection/);
@@ -114,6 +116,22 @@ assert.match(String(deviceStatus(calling,'Unknown')),/signal lost.*Unknown/);
 const clientsPage = String(settingsPage(desktop,'clients'));
 assert.ok(clientsPage.includes(desktop.mcpUrl));
 assert.doesNotMatch(clientsPage,/MCP_LISTEN_(HOST|PORT)/);
+const gatewayNodes = new Map();
+const gatewayPanel = {querySelector(key) {
+  if (!gatewayNodes.has(key)) gatewayNodes.set(key,{dataset:{},replaceChildren() { this.innerHTML = ''; }});
+  return gatewayNodes.get(key);
+}};
+const gatewayPairing = gatewayPanel.querySelector('[data-android-pairing]');
+updateAndroidGateway(gatewayPanel,{ready:true,pairing:{
+  endpoint:'https://192.168.10.9:8791',key:'fixture-manual-key',expiresAt:Date.now()+300_000,size:41,path:'M4 4h1v1h-1z',
+}});
+assert.match(gatewayPairing.innerHTML,/<svg[\s\S]+Enter the code manually[\s\S]+fixture-manual-key/);
+updateAndroidGateway(gatewayPanel,{ready:true,paired:true,online:true,model:'Fixture <Phone>',incoming:true,outgoing:false,
+  health:{version:'1.0',battery:80,charging:true,registered:true,privileged:true,cellular:true,callState:'idle'}});
+assert.equal(gatewayPairing.innerHTML,'');
+assert.equal(gatewayPanel.querySelector('[name=incoming]').checked,true);
+assert.equal(gatewayPanel.querySelector('[name=outgoing]').checked,false);
+assert.match(gatewayPanel.querySelector('[data-android-health]').innerHTML,/Fixture &lt;Phone&gt;[\s\S]+Call access/);
 const storage = String(storagePanel({connected:true,pbx:{state:'running'},storage:{measured:false,
   unmeasured:['previous'],images:123000000,phone:400000000,previous:0,data:0,history:0,logs:2000,obsolete:0,temporary:0,checkedAt:new Date().toISOString()}}));
 assert.match(storage,/123 MB.*400 MB.*Previous versions.*Unavailable.*Container logs.*2 KB/s);

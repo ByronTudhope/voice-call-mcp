@@ -12,6 +12,7 @@ import { dashboardAccess, privateAddress, passwordMinimum } from './fields.ts';
 import { dashboardPasswordMeets, provisionDashboardPassword, readDashboardPassword, validDashboardPassword } from '../access-store.ts';
 import { hasManager, validSetupClaim, managerPoll, managerStatus, manage } from './manager.ts';
 import { changeAgentLimits, clientView, disableClient, issueClient } from './clients.ts';
+import { AndroidGatewayError, androidGatewayRequest, type AndroidGateway } from '../android-gateway.ts';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -21,6 +22,7 @@ const assets = new Map([
   ['/settings.js', ['settings.js', 'text/javascript']],
   ['/labels.js', ['labels.js', 'text/javascript']],
   ['/equipment.js', ['equipment.js','text/javascript']],
+  ['/android-gateway.js', ['android-gateway.js','text/javascript']],
   ['/clients.js', ['clients.js','text/javascript']],
   ['/profiles.js', ['profiles.js','text/javascript']],
   ['/calendar.js', ['calendar.js','text/javascript']],
@@ -35,7 +37,7 @@ const assets = new Map([
 
 const lifetime = 30 * 60 * 1000;
 
-export function startDashboard(calls: CallManager, ari: Ari, env = process.env, now = Date.now) {
+export function startDashboard(calls: CallManager, ari: Ari, env = process.env, now = Date.now, android?: AndroidGateway) {
   const dir = env.DATA_DIR || '/data';
   const setupOnLoopback = !!env.DASHBOARD_PORT && env.DASHBOARD_DESKTOP !== 'true' && !env.DASHBOARD_ORIGIN &&
     !/^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED ?? '');
@@ -204,6 +206,18 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         res.setHeader('Set-Cookie', cookie(''));
         return send(200, {});
       }
+      if (['androidGateway','startAndroidPairing','revokeAndroidGateway','saveAndroidInterception'].includes(input?.action)) {
+        const request = androidGatewayRequest.parse(input);
+        if (!android) {
+          if (request.action === 'androidGateway') return send(200, { ready:false, paired:false });
+          throw new InvalidEdit('The Android gateway listener is unavailable.');
+        }
+        try { return send(200, android.admin(request)); }
+        catch (error) {
+          if (error instanceof AndroidGatewayError) throw new InvalidEdit(error.message);
+          throw new InvalidEdit('Could not update the Android gateway. Check its private data directory.');
+        }
+      }
       if (['createMcpClient','revokeMcpClient','mcpClients','saveAgentLimits'].includes(input?.action)) {
         const action = input.action;
         try {
@@ -232,9 +246,14 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       const hasSettings = result && typeof result === 'object' && Object.hasOwn(result, 'fields');
       const manager=managerStatus();
       if (hasSettings) return send(200,{...result,...clientView(dir),manager,pbx:pbxStatus(ari)});
-      if (input.action==='status' && managed) {
+      if (input.action==='status' && (managed || android)) {
+        let androidGateways;
+        try { androidGateways = android?.states(); }
+        catch { /* A gateway storage error does not prevent call and PBX status. */ }
+        const state = { ...result, androidGateways };
+        if (!managed) return send(200,state);
         const pbx = pbxStatus(ari);
-        return send(200,{...result,manager,pbx,connected:pbx.connected,...(!pbx.connected ? {stale:true} : {})});
+        return send(200,{...state,manager,pbx,connected:pbx.connected,...(!pbx.connected ? {stale:true} : {})});
       }
       send(200,result ?? {});
     } catch (error) {
@@ -276,11 +295,13 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
     invalidate();
   }
   calls.on('event', invalidate);
+  android?.events.on('change', invalidate);
   ari.on('event', deviceChange);
   ari.on('connected', watchPhones);
   server.once('close', () => {
     clearTimeout(pending);
     calls.off('event', invalidate);
+    android?.events.off('change', invalidate);
     ari.off('event', deviceChange);
     ari.off('connected', watchPhones);
     revoke();

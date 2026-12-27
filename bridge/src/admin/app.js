@@ -10,6 +10,7 @@ import { libraryData, profileEditor, openingRow, prepareAssistant, assistantName
 import { friendlyError, lineSections } from './labels.js';
 import { agentLimitsEditor, clientEditor, passwordEditor, showClientToken } from './clients.js';
 import { phoneServerEditor, phoneServerPanel, deviceStatus, reachable } from './pbx.js';
+import { androidGatewaySetup, updateAndroidGateway } from './android-gateway.js';
 
 installPickers();
 const setupClaim = globalThis.location?.hash?.startsWith('#setup=') ? location.hash.slice(7) : '';
@@ -241,7 +242,10 @@ function overview(s) {
         <div class="foot">${link('Manage extensions','goSettings','extensions')}</div></section>
         ${s.gateways?.length ? html`<section class="panel"><div class="panelhead"><h2>Gateways</h2>${link('Manage','goSettings','gateways')}</div>
           ${s.gateways.map(g=>html`<div class="line device">
-            <div>${link(g.name,'gatewayRouting',g.id)}${s.stale || !reachable(g) ? html`<small>${link('Device setup','deviceSetup',g.id)}</small>`:''}<small>${g.incoming && g.outgoing ? 'Incoming & outgoing' :
+            <div>${link(g.name,'gatewayRouting',g.id)}
+              ${g.kind === 'android' ? html`<small>${link(s.androidGateways?.[g.id]?.paired ?
+                (s.androidGateways[g.id].online ? 'Android app online' : 'Android app offline') : 'Android app setup','androidSetup',g.id)}</small>` :
+                s.stale || !reachable(g) ? html`<small>${link('Device setup','deviceSetup',g.id)}</small>`:''}<small>${g.incoming && g.outgoing ? 'Incoming & outgoing' :
               g.incoming ? 'Incoming only' : g.outgoing ? 'Outgoing only' : 'Off'}</small></div>
             ${g.incoming || g.outgoing ? deviceStatus(g,s.stale?'Unknown':'') : ''}</div>`)}
         </section>`:''}
@@ -263,6 +267,8 @@ async function refresh() {
   refreshing = true;
   try {
     lastStatus = await api('status');
+    const android = details.open && $('#androidGatewaySetup');
+    if (android) updateAndroidGateway(android, lastStatus.androidGateways?.[android.dataset.id] ?? { ready:false, paired:false });
     dateStyle(lastStatus.dateFormat);
     if (page === 'overview') $('#subtitle').textContent = displayDate(new Date(),{weekday:'long',month:'long',day:'numeric'});
     connection();
@@ -643,6 +649,25 @@ async function action(name,id,target) {
     case 'adminPassword':
       if (discard()) passwordEditor(settings);
       return;
+    case 'androidSetup': {
+      if (!discard()) return;
+      const current = revision;
+      const state = await api('androidGateway',{id});
+      if (current !== revision) return;
+      return androidGatewaySetup(id,state.name || lastStatus?.gateways?.find(g=>g.id===id)?.name ||
+        settings?.system?.gateways.find(g=>g.id===id)?.name || 'Android gateway',state);
+    }
+    case 'startAndroidPairing':
+    case 'revokeAndroidGateway': {
+      const panel = target.closest('#androidGatewaySetup');
+      const message = name === 'startAndroidPairing' ?
+        'Pair a phone? After you approve call access on Android, interception will be on for the directions this phone server allows.' :
+        'Revoke this Android phone’s access? The phone will need to pair again.';
+      if (!confirm(message)) return;
+      const state = await api(name,{id});
+      if (details.open && panel.isConnected) updateAndroidGateway(panel,state);
+      return;
+    }
     case 'deviceSetup':
       settings = await api('settings');
       return equipmentEditor(settings,'gateways:'+id+':setup');
@@ -1132,6 +1157,22 @@ document.addEventListener('click', event => {
   if (target) void run(target, () => action(target.dataset.do,target.dataset.id,target));
   else if (event.target.closest('tbody tr')) event.target.closest('tr').querySelector('[data-do=call]').click();
 });
+document.addEventListener('change', ({target}) => {
+  const panel = target.closest('#androidGatewaySetup');
+  if (!panel || !target.matches('input[role=switch]')) return;
+  void run(target, async () => {
+    const checked = target.checked;
+    try {
+      const state = await api('saveAndroidInterception',{id:panel.dataset.id,changes:{[target.name]:checked}});
+      target.checked = state[target.name];
+      if (details.open && panel.isConnected) updateAndroidGateway(panel,state);
+    } catch (error) {
+      target.checked = !checked;
+      throw error;
+    }
+  });
+});
+details.addEventListener('close', () => $('#androidGatewaySetup [data-android-pairing]')?.replaceChildren());
 document.addEventListener('submit', event => {
   event.preventDefault();
   void run(event.submitter, () => submit(event.target));

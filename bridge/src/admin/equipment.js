@@ -29,7 +29,8 @@ function equipmentRow(system,kind,item) {
         ${system.incomplete?.includes(item.id) ? html`<small class="error">Finish setup</small>` : ''}
         ${kind === 'assistants' ? html`<small>${[item.hasAddress?'Webhook on':'Webhook off',item.id===system.policy.assistantId?'Default recipient':'',...assigned.map(g=>g.name)].filter(Boolean).join(' · ')}</small>`:''}
       </div></div>
-    <div class="row">${kind === 'gateways' ? html`${badges(item)}${button(item.setupConfirmed?'Setup confirmed':'Device setup','equipment',kind+':'+item.id+':setup','link')}` : ''}
+    <div class="row">${kind === 'gateways' ? html`${badges(item)}${item.kind === 'android' ?
+      link('Android app','androidSetup',item.id) : button(item.setupConfirmed?'Setup confirmed':'Device setup','equipment',kind+':'+item.id+':setup','link')}` : ''}
       ${kind==='extensions' ? link('Connection details','equipment','extensions:'+item.id+':setup'):''}${rowEdit(kind,item.id)}</div></div>`;
 }
 

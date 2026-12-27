@@ -183,9 +183,9 @@ export function adminApi(calls: CallManager, ari: Ari) {
           identify(id).name || (number ? 'Extension ' + number : id)]));
         // Keep the extension visible when two phones have similar names.
         const phoneNames = Object.fromEntries(system.extensions.map(e=>[e.number,e.name+' ('+e.number+')']));
-        const gateways = system.gateways.map(({id,name,endpoint,incoming,outgoing})=>{
+        const gateways = system.gateways.map(({id,name,kind,endpoint,incoming,outgoing})=>{
           const device = devices.find(d=>d.id === endpoint);
-          return {id,name,incoming,outgoing,state:device?.state,channels:device?.channels};
+          return {id,name,kind,incoming,outgoing,state:device?.state,channels:device?.channels};
         });
         const pending = pendingEquipment(config.dataDir);
         return {
