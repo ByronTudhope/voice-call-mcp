@@ -70,7 +70,6 @@ try {
     $rc = Join-Path $temp 'manager.rc'
     $res = Join-Path $temp 'manager.res'
     $object = Join-Path $temp 'manager.syso'
-    $overlay = Join-Path $temp 'overlay.json'
     $resourcePath = Join-Path $managerRoot "version_windows_$Arch.syso"
     @"
 1 VERSIONINFO
@@ -102,9 +101,13 @@ END
         Sort-Object -Descending | Select-Object -First 1
     if (!$cvtres) { throw 'Install Visual Studio C++ Build Tools for Windows resources.' }
     Invoke-Tool $cvtres @('/nologo', "/machine:$windowsArch", "/out:$object", $res)
-    @{ Replace = @{ $resourcePath = $object } } | ConvertTo-Json | Set-Content -LiteralPath $overlay -Encoding utf8NoBOM
     Push-Location $managerRoot
-    try { Invoke-Tool 'go' @('build', '-trimpath', "-overlay=$overlay", "-ldflags=-X main.releaseKey=$releaseKey -X main.managerVersion=$Version", '-o', $managerExe, '.') }
+    try {
+        # Go's linker reads native objects directly, outside the build overlay.
+        [IO.File]::Copy($object, $resourcePath, $false)
+        try { Invoke-Tool 'go' @('build', '-trimpath', "-ldflags=-X main.releaseKey=$releaseKey -X main.managerVersion=$Version", '-o', $managerExe, '.') }
+        finally { Remove-Item -LiteralPath $resourcePath -Force }
+    }
     finally { Pop-Location }
 
     $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
