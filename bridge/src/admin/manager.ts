@@ -38,13 +38,12 @@ function signature(text:string,env=process.env) {
 function matches(a:unknown,b:string) {
   return typeof a==='string' && /^[0-9a-f]{64}$/.test(a) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
 }
-// The first launch URL carries a short-lived claim in its fragment. Never send
-// the host authentication key to the browser or put the claim in access logs.
+// The first password closes setup. Older managers signed a timestamp in place
+// of the installation ID, which also works as an opaque identifier.
 export function validSetupClaim(value:unknown,env=process.env) {
   if (!hasManager(env)||typeof value!=='string') return false;
-  const [deadline,mac]=value.split('.');
-  const remaining=Number(deadline)-Date.now();
-  return remaining>0 && remaining<=10*60_000 && matches(mac,signature('setup:'+deadline,env));
+  const claim=/^([a-f0-9]{24}|[0-9]{13})\.([a-f0-9]{64})$/.exec(value);
+  return !!claim && matches(claim[2],signature('setup:'+claim[1],env));
 }
 export function managerStatus(){
   if (!hasManager()) return undefined;

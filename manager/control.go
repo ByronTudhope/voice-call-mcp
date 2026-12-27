@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -67,8 +66,7 @@ func (m *Manager) setupURL() string {
 	if !m.setupRequired {
 		return m.url()
 	}
-	expires := fmt.Sprint(time.Now().Add(8 * time.Minute).UnixMilli())
-	return m.url() + "#setup=" + expires + "." + sign(m.state.Token, []byte("setup:"+expires))
+	return m.url() + "#setup=" + m.state.ID + "." + sign(m.state.Token, []byte("setup:"+m.state.ID))
 }
 
 // A server without a desktop cannot open the browser with the first-use

@@ -18,6 +18,8 @@ Open the app under the account that runs your container engine. Setup checks for
 
 Choose **Install Voice Call MCP**. Setup downloads the application, prepares private storage and opens the dashboard. Choose a password. To reopen the dashboard, use **Open dashboard** in the host app. Use **Start at login** if you want the manager to run when you sign in. Keep the engine and manager running for phone service.
 
+The setup link stays valid until you set the first password. After that, opening it takes you to sign-in.
+
 Installing again on the same account detects retained data and reuses the previous login. For a different computer, choose **Restore existing data** during setup and select your encrypted export. For a previous checkout, stop the source first, then select the checkout or its data folder. That import copies phone and voice credentials, contacts, instructions and call records. Set a new dashboard password and issue new MCP client tokens after importing a checkout. The source stays intact.
 
 ## Set up the phones

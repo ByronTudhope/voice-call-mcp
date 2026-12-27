@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import type { CallManager } from '../src/calls.ts';
@@ -12,6 +13,12 @@ const files = join(dir,'managed');
 const trusted = join(dir,'trusted.json');
 fs.writeFileSync(trusted,'[]',{mode:0o600});
 process.env = {DATA_DIR:dir, TRUSTED_CALLERS_FILE:trusted, PBX_CONFIG_DIR:files, VOICE_MANAGER_TOKEN:'b'.repeat(64), GROK_MODE:'mock'};
+const { validSetupClaim } = await import('../src/admin/manager.ts');
+for (const id of ['a'.repeat(24), '1600000000000']) {
+  const mac = createHmac('sha256', process.env.VOICE_MANAGER_TOKEN!).update('setup:'+id).digest('hex');
+  assert(validSetupClaim(id+'.'+mac));
+  assert(!validSetupClaim('c'.repeat(24)+'.'+mac));
+}
 const { readSystem, loadPhoneSettings, readManagedPbxTransition, writeManagedPbxTransition,
   markManagedPbxRemoval } = await import('../src/system-store.ts');
 const { managedPbxFiles } = await import('../src/render-phones.ts');

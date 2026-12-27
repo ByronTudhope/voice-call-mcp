@@ -5,6 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Keep the dashboard setup link valid until the first administrator password is set.
 - Run the managed distribution on a Mac from a checkout with Colima and a separate test database.
 
 - Protect signing jobs with maintainer approval. Verify Linux packages, repository indexes and update metadata. Check the Windows installer and both bundled programs before release.
