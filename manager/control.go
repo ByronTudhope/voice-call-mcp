@@ -31,6 +31,7 @@ type Summary struct {
 	PBX       Component `json:"pbx"`
 	Manager   Component `json:"manager"`
 	Address   string    `json:"address"`
+	MediaPort int       `json:"mediaPort,omitempty"`
 	Policy    Policy    `json:"policy"`
 	CheckedAt string    `json:"checkedAt,omitempty"`
 	Result    string    `json:"result,omitempty"`
@@ -68,6 +69,43 @@ func (m *Manager) setupURL() string {
 	}
 	expires := fmt.Sprint(time.Now().Add(8 * time.Minute).UnixMilli())
 	return m.url() + "#setup=" + expires + "." + sign(m.state.Token, []byte("setup:"+expires))
+}
+
+// A server without a desktop cannot open the browser with the first-use
+// claim. Reuse the dashboard setup endpoint, including its one-time checks.
+func (m *Manager) setupPassword(password string) error {
+	if !m.state.Installed || m.state.Stopped {
+		return errors.New("start Voice Call MCP before setting the first password")
+	}
+	if _, err := m.exchange(m.summary(), nil, true); err != nil {
+		return errors.New("cannot verify the dashboard. Open Repair and retry")
+	}
+	if !m.setupRequired {
+		return errors.New("a dashboard password is already set")
+	}
+	_, claim, ok := strings.Cut(m.setupURL(), "#setup=")
+	if !ok {
+		return errors.New("could not start dashboard setup")
+	}
+	body, err := json.Marshal(map[string]string{"action": "setupPassword", "password": password, "confirmation": password, "claim": claim})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(m.ctx, http.MethodPost, m.url()+"api", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Origin", strings.TrimSuffix(m.url(), "/"))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := internalHTTP.Do(req)
+	if err != nil {
+		return errors.New("the dashboard could not be reached")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("could not set the initial password. Check that setup is open and use at least 12 characters")
+	}
+	return nil
 }
 
 var internalHTTP = &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -122,7 +160,7 @@ func (m *Manager) send(s Summary, reply *Reply, probe, verify bool) (*Request, e
 }
 func (m *Manager) summary() Summary {
 	s := m.state
-	view := Summary{Policy: s.Policy, Address: hostAddresses()[0].String(), Result: s.LastResult,
+	view := Summary{Policy: s.Policy, MediaPort: s.Media, Address: hostAddresses()[0].String(), Result: s.LastResult,
 		App:     Component{State: "running", Version: s.Current.Version, Target: s.Target.Version},
 		PBX:     Component{State: "absent", Address: s.Address, Version: s.Current.PBXVersion, Target: s.Target.PBXVersion},
 		Manager: Component{State: "running", Version: managerVersion, Target: s.TargetManager}}

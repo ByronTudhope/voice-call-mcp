@@ -50,10 +50,15 @@ func cleanEnv() []string {
 	return env
 }
 func (e Engine) command(ctx context.Context, args ...string) *exec.Cmd {
-	if e.Binary == "docker" {
-		args = append([]string{"--host", e.Endpoint}, args...)
+	var cmd *exec.Cmd
+	switch e.Binary {
+	case "docker":
+		cmd = exec.CommandContext(ctx, "docker", append([]string{"--host", e.Endpoint}, args...)...)
+	case "podman":
+		cmd = exec.CommandContext(ctx, "podman", args...)
+	default:
+		return &exec.Cmd{Err: errors.New("unsupported container engine")}
 	}
-	cmd := exec.CommandContext(ctx, e.Binary, args...)
 	cmd.Env = cleanEnv()
 	return cmd
 }
@@ -115,8 +120,7 @@ func (e Engine) probe(ctx context.Context) (Engine, error) {
 	e.ID = parts[0]
 	return e, nil
 }
-func simple(ctx context.Context, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+func output(cmd *exec.Cmd) (string, error) {
 	cmd.Env = cleanEnv()
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
@@ -144,13 +148,13 @@ func dockerEndpoints(ctx context.Context) []Engine {
 	active := os.Getenv("DOCKER_CONTEXT")
 	if active == "" {
 		add(os.Getenv("DOCKER_HOST"), "")
-		active, _ = simple(ctx, "docker", "context", "show")
+		active, _ = output(exec.CommandContext(ctx, "docker", "context", "show"))
 	}
 	if active != "" && !strings.HasPrefix(active, "-") {
-		s, _ := simple(ctx, "docker", "context", "inspect", active, "--format", "{{.Endpoints.docker.Host}}")
+		s, _ := output(exec.CommandContext(ctx, "docker", "context", "inspect", active, "--format", "{{.Endpoints.docker.Host}}"))
 		add(s, active)
 	}
-	all, _ := simple(ctx, "docker", "context", "ls", "--format", "{{.DockerEndpoint}}|{{.Name}}")
+	all, _ := output(exec.CommandContext(ctx, "docker", "context", "ls", "--format", "{{.DockerEndpoint}}|{{.Name}}"))
 	for _, row := range strings.Split(all, "\n") {
 		endpoint, name, _ := strings.Cut(row, "|")
 		add(endpoint, name)
@@ -231,9 +235,9 @@ func discover(ctx context.Context, existing Engine) (Engine, string) {
 	return Engine{}, "missing"
 }
 func engineSetup(ctx context.Context, e Engine, install bool) error {
-	run := func(name string, args ...string) error {
-		if _, err := simple(ctx, name, args...); err != nil {
-			return fmt.Errorf("could not finish %s setup. Check permissions and retry", name)
+	run := func(cmd *exec.Cmd) error {
+		if _, err := output(cmd); err != nil {
+			return fmt.Errorf("could not finish %s setup. Check permissions and retry", filepath.Base(cmd.Path))
 		}
 		return nil
 	}
@@ -245,23 +249,23 @@ func engineSetup(ctx context.Context, e Engine, install bool) error {
 					return err
 				}
 			}
-			if err := run("brew", "install", "colima", "docker"); err != nil {
+			if err := run(exec.CommandContext(ctx, "brew", "install", "colima", "docker")); err != nil {
 				return err
 			}
-			return run("colima", "start", "--activate=false")
+			return run(exec.CommandContext(ctx, "colima", "start", "--activate=false"))
 		case "windows":
-			if err := run("winget", "install", "--id", "RedHat.Podman", "--exact"); err != nil {
+			if err := run(exec.CommandContext(ctx, "winget", "install", "--id", "RedHat.Podman", "--exact")); err != nil {
 				return err
 			}
-			if err := run("podman", "machine", "init"); err != nil {
+			if err := run(exec.CommandContext(ctx, "podman", "machine", "init")); err != nil {
 				return err
 			}
-			return run("podman", "machine", "start")
+			return run(exec.CommandContext(ctx, "podman", "machine", "start"))
 		case "linux":
 			if _, err := exec.LookPath("apt-get"); err == nil {
-				return run("pkexec", "apt-get", "install", "-y", "podman")
+				return run(exec.CommandContext(ctx, "pkexec", "apt-get", "install", "-y", "podman"))
 			}
-			return run("pkexec", "dnf", "install", "-y", "podman")
+			return run(exec.CommandContext(ctx, "pkexec", "dnf", "install", "-y", "podman"))
 		}
 	}
 	switch e.Name {
@@ -270,16 +274,16 @@ func engineSetup(ctx context.Context, e Engine, install bool) error {
 		if strings.HasPrefix(profile, "-") || profile == "." || profile == ".." {
 			return errors.New("open your Colima profile and retry")
 		}
-		return run("colima", "start", "--activate=false", "--profile", profile)
+		return run(exec.CommandContext(ctx, "colima", "start", "--activate=false", "--profile", profile))
 	case "Podman":
-		return run("podman", "machine", "start")
+		return run(exec.CommandContext(ctx, "podman", "machine", "start"))
 	case "OrbStack":
-		return run("orb", "start")
+		return run(exec.CommandContext(ctx, "orb", "start"))
 	case "Docker Desktop":
-		return run("docker", "desktop", "start")
+		return run(exec.CommandContext(ctx, "docker", "desktop", "start"))
 	}
 	if runtime.GOOS == "linux" {
-		return run("systemctl", "start", "docker")
+		return run(exec.CommandContext(ctx, "systemctl", "start", "docker"))
 	}
 	return errors.New("start your local container engine and retry")
 }

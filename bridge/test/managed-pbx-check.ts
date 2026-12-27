@@ -110,7 +110,7 @@ try {
   assert.deepEqual(fs.readdirSync(join(files,first)).sort(),[...managedPbxFiles].sort());
   for (const file of managedPbxFiles) assert.equal(fs.statSync(join(files,first,file)).mode & 0o777,0o600);
   assert.match(read('http.conf'),/^bindaddr=0\.0\.0\.0$/m);
-  assert.match(read('websocket_client.conf'),/^uri=ws:\/\/bridge:9099\/media$/m);
+  assert.match(read('websocket_client.conf'),/^uri=wss:\/\/bridge:9100\/media$/m);
   assert.match(read('rtp.conf'),/^rtpend=10099$/m);
   assert.equal(read('pjsip.conf').match(/^bind=0\.0\.0\.0:(5060|5070)$/gm)?.length,4);
   assert.doesNotMatch(read('pjsip.conf'),/^\[100[1356]\]$/m);

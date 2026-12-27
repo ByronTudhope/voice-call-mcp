@@ -56,6 +56,7 @@ func assertEmptyArchiveTarget(t *testing.T, m *Manager) {
 func TestEncryptedExportAndRestore(t *testing.T) {
 	source := archiveManager(t, "a", 7)
 	source.state.Address = "192.0.2.42"
+	source.state.Policy = Policy{Channel: "stable", Window: "01:30-02:00", Automatic: true}
 	payloads := map[string]string{
 		"data/voice.sqlite":                           "synthetic call records",
 		"data/phone-system.sqlite":                    "synthetic phone credentials",
@@ -128,7 +129,7 @@ func TestEncryptedExportAndRestore(t *testing.T) {
 			t.Fatalf("active phone configuration pointer = %q, %v", got, err)
 		}
 	}
-	if target.state.Address != "192.0.2.42" || target.state.Token != strings.Repeat("b", 64) ||
+	if target.state.Policy != source.state.Policy || target.state.Address != "192.0.2.42" || target.state.Token != strings.Repeat("b", 64) ||
 		target.state.Current.Schema != 8 || !target.ownsFiles() {
 		t.Fatal("restoring the export replaced host-specific manager state")
 	}

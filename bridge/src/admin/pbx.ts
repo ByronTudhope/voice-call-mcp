@@ -62,7 +62,7 @@ export function pbxStatus(ari:Ari, svc:PbxServices = services) {
   return {
     available:managedInstaller(), managerConnected:manager?.connected === true,
     managerState:manager?.pbx.state ?? 'absent', mode, recoveryPending:pending,
-    address:process.env.HOST_LAN_IP || '', suggestedAddress:manager?.address || '',
+    address:process.env.HOST_LAN_IP || '', suggestedAddress:manager?.address || '', mediaPort:manager?.mediaPort,
     version:mode === 'managed' ? manager?.pbx.version || '' : '',
     connected:ari.connected, revisionMismatch:ari.revisionMismatch, revision:phoneId(), renderRevision:renderId(),
     operation:progress, audioCheckedAt:lastAudioCheck?.render === renderId() ? lastAudioCheck.at : undefined,

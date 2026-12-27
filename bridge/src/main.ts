@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { config, log } from './config.ts';
 import { Ari } from './ari.ts';
 import { startMediaServer } from './media.ts';
@@ -35,8 +37,15 @@ dashboard?.on('error', () => {
   log('dashboard','Cannot open the dashboard. Check the address and port.');
 });
 const managed = managedInstaller();
+// The managed server uses a separate TLS listener on the private container network.
+// The external PBX tunnel must never accept the managed phone server's password.
+const secureMedia = managed ? startMediaServer(9100,config.mediaUser,() => isManagedPbx() ? config.mediaPassword : '',
+  conn=>calls.attachMedia(conn),'0.0.0.0',{
+    cert:readFileSync(join(process.env.PBX_CONFIG_DIR!,'bridge.crt')),
+    key:readFileSync(join(config.dataDir,'.bridge-media.key')),
+  }) : undefined;
 let media = phoneReady || managed ? startMediaServer(managed ? 9099 : config.mediaPort, config.mediaUser,
-  () => config.mediaPassword, (conn) => calls.attachMedia(conn), managed ? '0.0.0.0' : config.mediaHost) : undefined;
+  () => isManagedPbx() ? '' : config.mediaPassword, (conn) => calls.attachMedia(conn), managed ? '0.0.0.0' : config.mediaHost) : undefined;
 ari.on('mediaReady', (server:ReturnType<typeof startMediaServer>) => {
   media?.close();
   media = server;
@@ -55,6 +64,7 @@ const shutdown = async () => {
   mcp.close();
   dashboard?.close();
   maintenance.close();
+  secureMedia?.close();
   media?.close();
   await calls.shutdown();
   ari.stop();

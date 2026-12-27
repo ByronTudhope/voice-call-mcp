@@ -15,18 +15,19 @@ import (
 )
 
 type Storage struct {
-	Images    int64  `json:"images"`
-	Phone     int64  `json:"phone"`
-	Previous  int64  `json:"previous"`
-	Data      int64  `json:"data"`
-	History   *int64 `json:"history"`
-	Temporary int64  `json:"temporary"`
-	Obsolete  int64  `json:"obsolete"`
-	Logs      *int64 `json:"logs"`
-	Shared    bool   `json:"shared"`
-	Measured  bool   `json:"measured"`
-	Rollback  bool   `json:"rollback"`
-	CheckedAt string `json:"checkedAt"`
+	Images        int64  `json:"images"`
+	Phone         int64  `json:"phone"`
+	Previous      int64  `json:"previous"`
+	Data          int64  `json:"data"`
+	History       *int64 `json:"history"`
+	Temporary     int64  `json:"temporary"`
+	Obsolete      int64  `json:"obsolete"`
+	Logs          *int64 `json:"logs"`
+	Shared        bool   `json:"shared"`
+	Measured      bool   `json:"measured"`
+	Rollback      bool   `json:"rollback"`
+	RollbackBytes int64  `json:"rollbackBytes"`
+	CheckedAt     string `json:"checkedAt"`
 }
 
 func dirBytes(path string) int64 {
@@ -81,7 +82,7 @@ func (m *Manager) kept(ref string, previous bool) bool {
 	return s.Current.App == ref || s.Address != "" && s.Current.PBX == ref || previous && (s.Previous.App == ref || s.Previous.PBX == ref)
 }
 func (m *Manager) removable(a Asset) (bool, error) {
-	if !a.Owned || !imageID.MatchString(a.ID) || !strings.Contains(a.Ref, "@sha256:") {
+	if !a.Owned || !imageID.MatchString(a.ID) || !pinnedImage(a.Ref) {
 		return false, nil
 	}
 	id, err := m.image(a.Ref)
@@ -155,6 +156,7 @@ func (m *Manager) storage() (*Storage, error) {
 				report.Previous += unique
 				if safe {
 					report.Rollback = true
+					report.RollbackBytes += unique
 				}
 			} else if safe {
 				report.Obsolete += unique

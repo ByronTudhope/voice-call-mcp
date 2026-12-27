@@ -61,13 +61,22 @@ func (m *Manager) asset(ref string) Asset {
 }
 func (m *Manager) image(ref string) (string, error) {
 	id, err := m.engine("image", "inspect", "--format", "{{.Id}}", ref)
+	// Podman reports the raw digest while Docker includes the algorithm.
+	if containerID.MatchString(id) {
+		id = "sha256:" + id
+	}
 	if err != nil || !imageID.MatchString(id) {
 		return "", errors.New("image unavailable")
 	}
 	return id, nil
 }
+func pinnedImage(ref string) bool {
+	repo, digest, found := strings.Cut(ref, "@")
+	return found && repo != "" && !strings.HasPrefix(repo, "-") && imageID.MatchString(digest)
+}
+
 func (m *Manager) pull(ref string) error {
-	if !strings.Contains(ref, "@sha256:") {
+	if !pinnedImage(ref) {
 		return errors.New("use a verified release image")
 	}
 	id, err := m.image(ref)
@@ -187,13 +196,22 @@ func (m *Manager) createApp() error {
 	if err := m.ensureNetwork(); err != nil {
 		return err
 	}
+	if err := m.ensureMediaIdentity(); err != nil {
+		return errors.New("cannot prepare the private audio connection. Check the installation folder permissions")
+	}
 	img := m.asset(m.state.Current.App)
 	if !imageID.MatchString(img.ID) {
 		return errors.New("download a verified application image first")
 	}
 	uid, gid := identity()
 	d, mcp := strconv.Itoa(m.state.Dashboard), strconv.Itoa(m.state.MCP)
-	args := append(m.baseArgs("app"), "--network-alias", "bridge",
+	args := m.baseArgs("app")
+	// A remote, operator-managed Asterisk can forward audio over a private
+	// tunnel terminating on this host. Never publish the listener to the LAN.
+	if m.state.Media != 0 {
+		args = append(args, "-p", "127.0.0.1:"+strconv.Itoa(m.state.Media)+":9099")
+	}
+	args = append(args, "--network-alias", "bridge",
 		"--user", uid+":"+gid, "--mount", m.mount("data", "/data", false), "--mount", m.mount("config", "/managed", false),
 		"-p", "127.0.0.1:"+d+":"+d, "-p", "127.0.0.1:"+mcp+":"+mcp,
 		"-e", "PBX_CONFIG_DIR=/managed", "-e", "DASHBOARD_DESKTOP=true", "-e", "DASHBOARD_PORT="+d,

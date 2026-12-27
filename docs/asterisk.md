@@ -27,11 +27,21 @@ confirmation and preserves the application, devices, call history and Asterisk r
 Creating the server again uses the retained configuration. The dashboard stores control credentials in
 owner-only phone configuration storage and mounts each generated configuration read-only into Asterisk.
 
+The managed audio connection uses TLS on port 9100 inside the installation network.
+The host manager creates the certificate for this installation. Asterisk checks the
+[server certificate and hostname](https://raw.githubusercontent.com/asterisk/asterisk/22/configs/samples/websocket_client.conf.sample).
+Only the application receives the private key.
+
 ## Connect existing Asterisk
 
 Choose **Connect existing phone server** and enter its private ARI address, username, password and
 the media password configured on the bridge connection. Arrange a private audio path from Asterisk
-to the bridge. For a separate Linux host or VM, see [desktop networking and SSH](desktop.md).
+to the bridge. The native app shows the host port in **Connect existing phone server**. It binds
+only to loopback. If the port shown is `9099`, a reverse SSH tunnel from the computer running
+Voice Call MCP to the PBX can use `-R 127.0.0.1:9099:127.0.0.1:9099`. Replace the last port with
+the one shown. Configure the PBX media client with `ws://127.0.0.1:9099/media`, username `asterisk`
+and the same media password. Use a private ARI URL reachable from the application container.
+For the separate Compose deployment, see [desktop networking and SSH](desktop.md).
 The existing server keeps its own configuration files and maintenance. The dashboard confirms control
 and any required installed phone revision before switching the bridge connection. The managed restart,
 repair and removal actions apply only to the manager’s own Asterisk container.

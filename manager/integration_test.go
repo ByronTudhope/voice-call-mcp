@@ -54,9 +54,9 @@ func TestManagedInstallation(t *testing.T) {
 	if _, e := engine.run(ctx, "image", "inspect", "--format", "{{.Id}}", ref); e != nil {
 		t.Fatal("build the application first")
 	}
-	d, p, err := availablePorts()
+	d, p, media, err := availablePorts()
 	must(err)
-	m.state = Installation{ID: secret(12), Token: secret(32), Dashboard: d, MCP: p, Engine: engine, Policy: Policy{Channel: release.Stable, Window: "02:00-03:00"}}
+	m.state = Installation{ID: secret(12), Token: secret(32), Dashboard: d, MCP: p, Media: media, Engine: engine, Policy: Policy{Channel: release.Stable, Window: "02:00-03:00"}}
 	must(m.save())
 	daemon := Manager{ctx: ctx, home: home}
 	ended := make(chan error, 1)
@@ -256,7 +256,7 @@ func TestManagedInstallation(t *testing.T) {
 		t.Fatal("erase did not remove owned data")
 	}
 	t.Log("Restart, repair, offline deferral, retain, reinstall and erase verified.")
-	m.state = Installation{ID: secret(12), Token: secret(32), Dashboard: d, MCP: p, Engine: engine, Policy: Policy{Channel: release.Stable, Window: "01:30-02:00"}}
+	m.state = Installation{ID: secret(12), Token: secret(32), Dashboard: d, MCP: p, Media: media, Engine: engine, Policy: Policy{Channel: release.Stable, Window: "01:30-02:00"}}
 	must(m.provision(InstallOptions{Source: exportFile, Passphrase: archivePassword}, v))
 	post("login", map[string]any{"password": pass})
 	must(m.uninstall(true))

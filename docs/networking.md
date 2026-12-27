@@ -1,6 +1,8 @@
 # Networking
 
-The [desktop setup](desktop.md) tunnels ARI and media through SSH and publishes only MCP on desktop loopback.
+The [native installation](installation.md) puts the application and managed Asterisk on a private container network. The dashboard and MCP listen on the host’s loopback address. A separate loopback port is reserved for tunnelling audio from an existing PBX.
+
+The [desktop Compose deployment](desktop.md) tunnels ARI and media through SSH.
 
 On a single Linux host the containers use host networking, so there is no Docker NAT between devices and Asterisk. Each service binds to a
 specific address rather than `0.0.0.0`.
@@ -15,6 +17,12 @@ attached engine stream. In the application container a connected UDP socket per
 phone flow relays to the PBX on the installation network. The manager owns the
 reply addresses. Asterisk advertises the address reachable by the phone and
 uses symmetric RTP. Keep the manager running while the PBX is in use.
+
+Allow incoming SIP on 5060 and 5070 (TCP and UDP) and audio on UDP 10000–10099
+on the device network if the host firewall asks. Asterisk control on 8088 and
+managed audio on 9100 stay inside the installation network. The audio WebSocket
+checks the installation certificate. If the computer moves to a different network,
+select its new device address in **Settings → Phone server/PBX** and apply the change.
 
 For a disposable test with two synthetic phones outside the VM, run these
 commands with Go, Node 24 and Docker. Reserve loopback UDP 5060 and 10000–10009.

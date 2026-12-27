@@ -50,3 +50,18 @@ To remove just the managed phone server, use **Settings → Phone server/PBX →
 | Linux | `$XDG_CONFIG_HOME/Voice Call MCP` or `~/.config/Voice Call MCP` |
 
 The dashboard can stay closed while calls run. **Stop** in the host app pauses the application and its managed phone server until you choose **Start**.
+
+## Headless Linux
+
+With a running local engine, run `voice-call-manager install` as the account that owns the installation.
+The command prints the dashboard address. Start the host manager with
+`systemctl --user enable --now voice-call-manager.service`. To choose the first password without a graphical session, run these commands in Bash.
+
+```bash
+read -rs -p "First dashboard password (12 or more characters) " password
+printf '\n'
+printf '%s\n' "$password" | voice-call-manager setup-password
+unset password
+```
+
+Forward the dashboard port over SSH and open the printed address in your browser. The setup command only works before the first password has been set.

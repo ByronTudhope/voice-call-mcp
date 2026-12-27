@@ -75,11 +75,11 @@ func (m *Manager) install(options InstallOptions) error {
 		return errors.New("this installation already has data. Reinstall to use it")
 	}
 	if m.state.ID == "" {
-		d, mcp, err := availablePorts()
+		d, mcp, media, err := availablePorts()
 		if err != nil {
 			return err
 		}
-		m.state = Installation{ID: secret(12), Token: secret(32), Engine: e, Dashboard: d, MCP: mcp,
+		m.state = Installation{ID: secret(12), Token: secret(32), Engine: e, Dashboard: d, MCP: mcp, Media: media,
 			Policy: Policy{Channel: options.Channel, Window: "03:00-04:00"}}
 	}
 	options.stage("Verifying the release…")

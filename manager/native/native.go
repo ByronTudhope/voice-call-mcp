@@ -52,19 +52,18 @@ func ConfirmUninstall() error { return confirmUninstall() }
 // Uninstall removes native files after the core has completed confirmed cleanup.
 func Uninstall() error { return uninstall() }
 
-func launch(command string, args ...string) error {
-	cmd := exec.Command(command, args...)
+func launch(cmd *exec.Cmd) error {
 	prepareDetached(cmd)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("could not launch %s: %w", filepath.Base(command), err)
+		return fmt.Errorf("could not launch %s: %w", filepath.Base(cmd.Path), err)
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
 }
 
-func run(command string, args ...string) error {
-	if err := exec.Command(command, args...).Run(); err != nil {
-		return fmt.Errorf("%s did not complete the request: %w", filepath.Base(command), err)
+func run(cmd *exec.Cmd) error {
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s did not complete the request: %w", filepath.Base(cmd.Path), err)
 	}
 	return nil
 }

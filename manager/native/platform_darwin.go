@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 )
@@ -16,7 +17,7 @@ const (
 	macDaemon = "com.voicecallmcp.manager"
 )
 
-func openBrowser(address string) error { return launch("/usr/bin/open", address) }
+func openBrowser(address string) error { return launch(exec.Command("/usr/bin/open", address)) }
 
 func applyUpdate(file, appcast string) error {
 	if !wantedExtension(file, ".pkg") {
@@ -31,12 +32,12 @@ func applyUpdate(file, appcast string) error {
 		if _, err := SparklePackageURL(file, appcast); err != nil {
 			return err
 		}
-		helper := filepath.Join(bundle, "Contents", "MacOS", "voice-call-sparkle-handoff")
-		if info, err := os.Lstat(helper); err == nil && info.Mode().IsRegular() {
-			return launch(helper, file, appcast)
+		helper := exec.Command("/Applications/Voice Call MCP.app/Contents/MacOS/voice-call-sparkle-handoff", file, appcast)
+		if info, err := os.Lstat(helper.Path); err == nil && info.Mode().IsRegular() {
+			return launch(helper)
 		}
 	}
-	return launch("/usr/bin/open", "-a", "Installer", file)
+	return launch(exec.Command("/usr/bin/open", "-a", "Installer", file))
 }
 
 func installedMacBundle() (string, error) {
@@ -104,7 +105,7 @@ func enableStartup(enabled bool) error {
 			return err
 		}
 		// A previously loaded menu job may still exist in this login session.
-		_ = run("/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+macLogin)
+		_ = run(exec.Command("/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+macLogin))
 		return nil
 	}
 	bundle, err := installedMacBundle()
@@ -134,7 +135,7 @@ func confirmUninstall() error {
 	if err != nil {
 		return err
 	}
-	return launch("/usr/bin/open", "-a", bundle, "voicecallmcp://uninstall")
+	return launch(exec.Command("/usr/bin/open", "-a", bundle, "voicecallmcp://uninstall"))
 }
 
 func uninstall() error {
@@ -163,5 +164,5 @@ func uninstall() error {
 		_ = os.Remove(folder)
 		return fmt.Errorf("move Voice Call MCP to Trash in Finder: %w", err)
 	}
-	return launch("/bin/sh", "-c", `sleep 1; exec /bin/launchctl bootout "$1"`, "voice-call-mcp", "gui/"+strconv.Itoa(os.Getuid())+"/"+macDaemon)
+	return launch(exec.Command("/bin/sh", "-c", `sleep 1; exec /bin/launchctl bootout "$1"`, "voice-call-mcp", "gui/"+strconv.Itoa(os.Getuid())+"/"+macDaemon))
 }

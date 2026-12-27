@@ -275,6 +275,15 @@ func (m *Manager) command(args []string) (Status, error) {
 				return native.Uninstall()
 			}
 			return nil
+		case "setup-password":
+			if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice != 0 {
+				return errors.New("provide the first dashboard password over standard input using a private pipe")
+			}
+			password, err := readPassword(os.Stdin)
+			if err != nil {
+				return err
+			}
+			return m.setupPassword(password)
 		case "export":
 			if *output == "" {
 				return errors.New("choose a destination for the encrypted export")
@@ -320,6 +329,9 @@ func main() {
 		fmt.Println(result.Diagnostics)
 	} else if result.State != "" {
 		fmt.Printf("Voice Call MCP %s · %s · %s %s\n%s\n", result.Version, result.State, result.Engine, result.EngineState, result.Message)
+		if result.Dashboard != "" {
+			fmt.Println("Dashboard · " + result.Dashboard)
+		}
 	}
 	if err != nil {
 		os.Exit(1)

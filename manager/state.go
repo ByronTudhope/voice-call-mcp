@@ -47,6 +47,7 @@ type Installation struct {
 	Address        string
 	Dashboard      int
 	MCP            int
+	Media          int
 	Token          string
 	NetworkID      string
 	AppID          string
@@ -114,7 +115,7 @@ func (m *Manager) load() error {
 		return err
 	}
 	var s Installation
-	if json.Unmarshal(b, &s) != nil || !validID.MatchString(s.ID) || len(s.Token) != 64 || s.Dashboard < 1024 || s.Dashboard > 65535 || s.MCP < 1024 || s.MCP > 65535 || !s.Engine.local() {
+	if json.Unmarshal(b, &s) != nil || !validID.MatchString(s.ID) || len(s.Token) != 64 || s.Dashboard < 1024 || s.Dashboard > 65535 || s.MCP < 1024 || s.MCP > 65535 || (s.Media != 0 && (s.Media < 1024 || s.Media > 65535)) || !s.Engine.local() {
 		return errors.New("cannot verify the installation record. Open Repair before making changes")
 	}
 	m.state = s
@@ -187,24 +188,24 @@ func (m *Manager) initFiles() error {
 	}
 	return nil
 }
-func availablePorts() (int, int, error) {
+func availablePorts() (int, int, int, error) {
 	var sockets []net.Listener
 	defer func() {
 		for _, l := range sockets {
 			l.Close()
 		}
 	}()
-	for _, p := range []int{8789, 8790} {
+	for _, p := range []int{8789, 8790, 9099} {
 		l, e := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", p))
 		if e != nil {
 			l, e = net.Listen("tcp4", "127.0.0.1:0")
 		}
 		if e != nil {
-			return 0, 0, errors.New("no free port for Voice Call MCP")
+			return 0, 0, 0, errors.New("no free port for Voice Call MCP")
 		}
 		sockets = append(sockets, l)
 	}
-	return sockets[0].Addr().(*net.TCPAddr).Port, sockets[1].Addr().(*net.TCPAddr).Port, nil
+	return sockets[0].Addr().(*net.TCPAddr).Port, sockets[1].Addr().(*net.TCPAddr).Port, sockets[2].Addr().(*net.TCPAddr).Port, nil
 }
 func (m *Manager) withLock(fn func() error) error {
 	releaseLock, err := lock(m.path(".operation"))

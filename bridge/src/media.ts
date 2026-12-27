@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { createServer, type ServerOptions } from 'node:https';
 import { log } from './config.ts';
 import { probeMediaPassword, routePbxProbe } from './pbx-probe.ts';
 
@@ -67,11 +68,11 @@ export class MediaConn extends EventEmitter {
   close(): void { try { this.ws.close(); } catch { /* closed */ } }
 }
 
-export function startMediaServer(port: number, user: string, password: string | (()=>string), onConn: (c: MediaConn) => void, host = '0.0.0.0'): WebSocketServer {
+export function startMediaServer(port: number, user: string, password: string | (()=>string), onConn: (c: MediaConn) => void, host = '0.0.0.0', tls?: ServerOptions): WebSocketServer {
 
+  const server = tls ? createServer(tls) : undefined;
   const wss = new WebSocketServer({
-    port,
-    host,
+    ...(server ? {server} : {port, host}),
     path: '/media',
     handleProtocols: (protocols) => (protocols.has('media') ? 'media' : false),
     verifyClient: (info: { req: IncomingMessage }, cb: (ok: boolean, code?: number) => void) => {
@@ -92,6 +93,10 @@ export function startMediaServer(port: number, user: string, password: string | 
     const connection = new MediaConn(ws, callId);
     if (!routePbxProbe(connection)) onConn(connection);
   });
+  if (server) {
+    wss.once('close', () => server.close());
+    server.listen(port,host);
+  }
   log('media', `media WebSocket server listening on ${host}:${port}/media`);
   return wss;
 }

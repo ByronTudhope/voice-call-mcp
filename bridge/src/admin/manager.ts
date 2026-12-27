@@ -14,10 +14,10 @@ const policy = z.object({channel:track, automatic:z.boolean(),
 }).refine(p=>p.window.slice(0,5)!==p.window.slice(6),'Choose different start and end times.');
 const bytes=z.int().nonnegative();
 const statusSchema=z.object({
-  app:component, pbx:component, manager:component, address:z.string(), policy,
+  app:component, pbx:component, manager:component, address:z.string(), mediaPort:z.int().min(1024).max(65535).optional(), policy,
   result:z.string().optional(), checkedAt:z.string().optional(), busy:z.string().optional(),
   storage:z.object({images:bytes, phone:bytes, previous:bytes, data:bytes, history:bytes.nullable(),
-    temporary:bytes, obsolete:bytes, measured:z.boolean(), logs:bytes.nullable(), shared:z.boolean(), rollback:z.boolean(), checkedAt:z.string()}).optional(),
+    temporary:bytes, obsolete:bytes, measured:z.boolean(), logs:bytes.nullable(), shared:z.boolean(), rollback:z.boolean(), rollbackBytes:bytes.optional(), checkedAt:z.string()}).optional(),
 });
 type Status=z.infer<typeof statusSchema>;
 type HostAction='create-pbx'|'remove-pbx'|'restart-pbx'|'repair-pbx'|'check'|'update'|'preferences'|'storage'|'clean'|'uninstall';

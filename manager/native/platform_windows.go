@@ -3,27 +3,47 @@ package native
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 const (
 	windowsTray     = "VoiceCallMCP.exe"
-	startupKey      = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+	startupKey      = `Software\Microsoft\Windows\CurrentVersion\Run`
 	startupName     = "VoiceCallMCP"
-	installationKey = `HKCU\Software\VoiceCallMCP`
+	installationKey = `Software\VoiceCallMCP`
 )
 
 var productCode = regexp.MustCompile(`^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$`)
 
-func systemTool(name string) string {
-	return filepath.Join(os.Getenv("SystemRoot"), "System32", name)
+// Use Windows associations for the dashboard and absolute, verified paths
+// for the installed tray app and Windows Installer.
+func openWindows(target string, args ...string) error {
+	file, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	params, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(args))
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, nil, file, params, nil, windows.SW_SHOWNORMAL)
+}
+
+func windowsInstaller(action, target string) error {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
+	}
+	return openWindows(filepath.Join(dir, "msiexec.exe"), action, target, "/passive", "/norestart")
 }
 
 func openBrowser(address string) error {
-	return launch(systemTool("rundll32.exe"), "url.dll,FileProtocolHandler", address)
+	return openWindows(address)
 }
 
 func windowsInstallDir() string {
@@ -54,21 +74,17 @@ func applyUpdate(path, _ string) error {
 	if _, err := installedWindowsTray(); err != nil {
 		return err
 	}
-	return launch(systemTool("msiexec.exe"), "/i", path, "/passive", "/norestart")
+	return windowsInstaller("/i", path)
 }
 
-func registryValue(key, name string) (string, bool) {
-	output, err := exec.Command(systemTool("reg.exe"), "query", key, "/v", name).Output()
+func registryValue(path, name string) (string, bool) {
+	key, err := registry.OpenKey(registry.CURRENT_USER, path, registry.QUERY_VALUE)
 	if err != nil {
 		return "", false
 	}
-	for _, line := range strings.Split(string(output), "\n") {
-		before, after, found := strings.Cut(line, "REG_SZ")
-		if found && strings.EqualFold(strings.TrimSpace(before), name) {
-			return strings.TrimSpace(after), true
-		}
-	}
-	return "", false
+	defer key.Close()
+	value, kind, err := key.GetStringValue(name)
+	return value, err == nil && kind == registry.SZ
 }
 
 func loginCommand(tray string) string { return `"` + tray + `" --login` }
@@ -79,21 +95,35 @@ func startupEnabled() bool {
 }
 
 func enableStartup(enabled bool) error {
-	value, present := registryValue(startupKey, startupName)
-	if !enabled && !present {
-		return nil
-	}
 	tray, err := installedWindowsTray()
 	if err != nil {
 		return err
 	}
-	if present && !strings.EqualFold(value, loginCommand(tray)) {
+	key, err := registry.OpenKey(registry.CURRENT_USER, startupKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		if !enabled {
+			return nil
+		}
+		key, _, err = registry.CreateKey(registry.CURRENT_USER, startupKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	}
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	value, kind, err := key.GetStringValue(startupName)
+	if err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
+	}
+	if err == nil && (kind != registry.SZ || !strings.EqualFold(value, loginCommand(tray))) {
 		return errors.New("another startup item already uses the Voice Call MCP registration name")
 	}
 	if enabled {
-		return run(systemTool("reg.exe"), "add", startupKey, "/v", startupName, "/t", "REG_SZ", "/d", loginCommand(tray), "/f")
+		return key.SetStringValue(startupName, loginCommand(tray))
 	}
-	return run(systemTool("reg.exe"), "delete", startupKey, "/v", startupName, "/f")
+	if err == nil {
+		return key.DeleteValue(startupName)
+	}
+	return nil
 }
 
 func confirmUninstall() error {
@@ -101,7 +131,7 @@ func confirmUninstall() error {
 	if err != nil {
 		return err
 	}
-	return launch(tray, "--uninstall")
+	return openWindows(tray, "--uninstall")
 }
 
 func uninstall() error {
@@ -115,5 +145,5 @@ func uninstall() error {
 	if err := enableStartup(false); err != nil {
 		return err
 	}
-	return launch(systemTool("msiexec.exe"), "/x", code, "/passive", "/norestart")
+	return windowsInstaller("/x", code)
 }

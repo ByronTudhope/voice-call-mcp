@@ -39,10 +39,11 @@ type archiveMetadata struct {
 	Version int    `json:"version"`
 	Schema  int    `json:"schema"`
 	Address string `json:"address"`
+	Policy  Policy `json:"policy"`
 }
 
 func (a archiveMetadata) valid() bool {
-	if a.Version != archiveVersion || a.Schema < 0 {
+	if a.Version != archiveVersion || a.Schema < 0 || (a.Policy != (Policy{}) && !a.Policy.valid()) {
 		return false
 	}
 	if a.Address == "" {
@@ -63,7 +64,7 @@ func archivePassphrase(passphrase string) error {
 func archiveTransient(name string) bool {
 	base := path.Base(name)
 	switch strings.ToLower(base) {
-	case ".installation", ".update-maintenance", ".update-status.sock", ".operation", ".service", ".stop-manager", ".cancel-install":
+	case ".installation", ".bridge-media.key", "bridge.crt", ".update-maintenance", ".update-status.sock", ".operation", ".service", ".stop-manager", ".cancel-install":
 		return true
 	}
 	return strings.HasPrefix(name, "config/.current-")
@@ -146,7 +147,7 @@ func (m *Manager) writeArchive(output, passphrase string) (err error) {
 	if err := archivePassphrase(passphrase); err != nil {
 		return err
 	}
-	metadata := archiveMetadata{Version: archiveVersion, Schema: m.state.Current.Schema, Address: m.state.Address}
+	metadata := archiveMetadata{Version: archiveVersion, Schema: m.state.Current.Schema, Address: m.state.Address, Policy: m.state.Policy}
 	if !metadata.valid() {
 		return errors.New("cannot verify installation details for export")
 	}
@@ -360,6 +361,9 @@ func (m *Manager) restoreArchive(source, passphrase string, compatible ...int) (
 		return errors.New("the export changed during restore")
 	}
 	m.state.Address = metadata.Address
+	if metadata.Policy.valid() {
+		m.state.Policy = metadata.Policy
+	}
 	return nil
 }
 
@@ -444,11 +448,12 @@ func readArchiveMetadata(reader *tar.Reader) (archiveMetadata, error) {
 		Version int    `json:"version"`
 		Schema  *int   `json:"schema"`
 		Address string `json:"address"`
+		Policy  Policy `json:"policy"`
 	}
 	if err := decoder.Decode(&fields); err != nil || fields.Schema == nil {
 		return archiveMetadata{}, errArchiveData
 	}
-	metadata := archiveMetadata{Version: fields.Version, Schema: *fields.Schema, Address: fields.Address}
+	metadata := archiveMetadata{Version: fields.Version, Schema: *fields.Schema, Address: fields.Address, Policy: fields.Policy}
 	if !metadata.valid() {
 		return archiveMetadata{}, errArchiveData
 	}

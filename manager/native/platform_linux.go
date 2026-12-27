@@ -9,13 +9,12 @@ import (
 )
 
 const (
-	linuxManager  = "/usr/lib/voice-call-mcp/voice-call-manager"
-	linuxLauncher = "/usr/bin/voice-call-mcp"
-	linuxUnit     = "voice-call-manager.service"
-	linuxPackage  = "voice-call-manager"
+	linuxManager = "/usr/lib/voice-call-mcp/voice-call-manager"
+	linuxUnit    = "voice-call-manager.service"
+	linuxPackage = "voice-call-manager"
 )
 
-func openBrowser(address string) error { return launch("xdg-open", address) }
+func openBrowser(address string) error { return launch(exec.Command("xdg-open", address)) }
 
 func installedLinuxManager() error {
 	path, err := os.Executable()
@@ -59,7 +58,7 @@ result=$?
 /usr/bin/systemctl --user start voice-call-manager.service
 exit "$result"
 `
-	return launch("/bin/sh", append([]string{"-c", relaunch, "voice-call-mcp", command}, arguments...)...)
+	return launch(exec.Command("/bin/sh", append([]string{"-c", relaunch, "voice-call-mcp", command}, arguments...)...))
 }
 
 func packageTool() (string, error) {
@@ -92,12 +91,12 @@ func enableStartup(enabled bool) error {
 		if err := installedLinuxManager(); err != nil {
 			return err
 		}
-		return run("/usr/bin/systemctl", "--user", "enable", linuxUnit)
+		return run(exec.Command("/usr/bin/systemctl", "--user", "enable", linuxUnit))
 	}
 	if !startupEnabled() {
 		return nil
 	}
-	return run("/usr/bin/systemctl", "--user", "disable", linuxUnit)
+	return run(exec.Command("/usr/bin/systemctl", "--user", "disable", linuxUnit))
 }
 
 func confirmUninstall() error {
@@ -107,7 +106,7 @@ func confirmUninstall() error {
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return errors.New("a desktop session is required to display uninstall confirmation")
 	}
-	return launch(linuxLauncher, "--uninstall")
+	return launch(exec.Command("/usr/bin/voice-call-mcp", "--uninstall"))
 }
 
 func uninstall() error {
@@ -129,5 +128,14 @@ func uninstall() error {
 	if err := enableStartup(false); err != nil {
 		return err
 	}
-	return launch(command, arguments...)
+	switch command {
+	case "/usr/bin/dpkg":
+		return launch(exec.Command("/usr/bin/dpkg", arguments...))
+	case "/usr/bin/rpm":
+		return launch(exec.Command("/usr/bin/rpm", arguments...))
+	case "/usr/bin/pkexec":
+		return launch(exec.Command("/usr/bin/pkexec", arguments...))
+	default:
+		return errors.New("unsupported package manager")
+	}
 }

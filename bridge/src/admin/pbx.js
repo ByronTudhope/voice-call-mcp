@@ -26,6 +26,7 @@ export function phoneServerPanel(settings, status) {
       ${info('Server',managed?'Managed Asterisk':existing?'Existing Asterisk':p.mode==='detached'?'Phone server removed':'No phone server configured')}
       ${managed ? info('Service',running) : ''}
       ${info('Device address',p.address)}
+      ${existing && p.mediaPort ? info('Audio tunnel on this computer','127.0.0.1:'+p.mediaPort) : ''}
       ${managed && p.version ? info('Asterisk version',p.version) : ''}
       ${p.revision && p.connected && !p.revisionMismatch ? info('Installed configuration',p.revision) : ''}
       ${p.revisionMismatch ? html`<p class="notice">Calls are paused while the phone server and bridge have different configuration versions.</p>` : ''}
@@ -70,7 +71,7 @@ export function phoneServerEditor(settings, managed) {
         ${input('Control username','user','','text',true)}
         <label>Control password<input name="controlPassword" type="password" autocomplete="new-password" required></label>
         <label>Media password<input name="mediaPassword" type="password" autocomplete="new-password" required></label>
-        <small>Use the credentials configured on the existing Asterisk server. Its operator continues to maintain it.</small>`}
+        ${p.mediaPort ? html`<small>Forward Asterisk audio through a private tunnel to 127.0.0.1:${p.mediaPort} on this computer. Use the /media path and username asterisk.</small>` : ''}`}
       ${switching ? html`<label class="check"><input name="confirm" type="checkbox" required>Switch from the current phone server after calls finish</label>` : ''}
       <p id="pbxSetupProgress" role="status" hidden></p>
       <div class="buttons">${button('Cancel','close')}<button class="primary">${managed?'Create phone server':'Connect phone server'}</button></div>

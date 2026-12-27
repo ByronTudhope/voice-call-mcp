@@ -83,8 +83,13 @@ func (m *Manager) checkUpdate() error {
 }
 func (m *Manager) needsMaintenance() bool {
 	s := m.state
-	if s.Pending != nil || s.Stopped || !s.Installed {
+	if s.Stopped || !s.Installed {
 		return false
+	}
+	if s.Pending != nil {
+		// The process may have stopped between replacing a container and
+		// verifying it. Installation and removal still require explicit consent.
+		return s.Pending.Name == "Updating"
 	}
 	if s.ManagerHandoff != "" {
 		return managerVersion == s.ManagerHandoff || time.Since(s.HandoffAt) > 30*time.Minute
@@ -104,6 +109,9 @@ func (m *Manager) needsMaintenance() bool {
 func (m *Manager) scheduled() error {
 	if !m.needsMaintenance() {
 		return nil
+	}
+	if m.state.Pending != nil {
+		return m.recover()
 	}
 	if m.state.ManagerHandoff != "" {
 		if m.state.ManagerHandoff != managerVersion {

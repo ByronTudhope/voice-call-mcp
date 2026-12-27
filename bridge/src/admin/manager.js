@@ -98,7 +98,7 @@ export function reviewCleanup(s) {
   modal('Review cleanup',html`<form id="storageCleanup" class="stack">
     <div>Unused images and temporary downloads<strong> · ${s.measured?bytes(amount):'Size unavailable'}</strong></div>
     ${s.rollback ? html`<div>${check('Also remove previous versions','rollback',false)}
-      <small>${s.measured?bytes(s.previous)+' · ':''}Removes the saved rollback images.</small></div>` : ''}
+      <small>${s.measured?bytes(s.rollbackBytes ?? s.previous)+' · ':''}Removes the saved rollback images.</small></div>` : ''}
     <div class="buttons">${button('Cancel','close')}<button class="primary">Clean up</button></div>
   </form>`);
 }

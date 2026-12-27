@@ -29,6 +29,26 @@ type session struct {
 	seen time.Time
 }
 
+// Each write to the relay is one length-prefixed UDP frame. The child
+// consumes binary data only. Concurrent datagrams must never interleave.
+type frameWriter struct {
+	mu     sync.Mutex
+	stream io.Writer
+}
+
+func (w *frameWriter) send(packet []byte, port uint16, id uint32) error {
+	binary.BigEndian.PutUint16(packet, uint16(len(packet)-8))
+	binary.BigEndian.PutUint16(packet[2:], port)
+	binary.BigEndian.PutUint32(packet[4:], id)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.stream.Write(packet)
+	if err == nil && n != len(packet) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 // Run owns cmd and the listeners until ctx ends or the relay exits.
 func Run(ctx context.Context, cmd *exec.Cmd, ip netip.Addr, ports []uint16, ready func()) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -81,7 +101,8 @@ func Run(ctx context.Context, cmd *exec.Cmd, ip netip.Addr, ports []uint16, read
 	flows := map[flow]*session{}
 	ids := map[uint32]*session{}
 	var next uint32
-	var mu, send sync.Mutex
+	var mu sync.Mutex
+	frames := frameWriter{stream: in}
 	for port, conn := range conns {
 		go func() {
 			packet := make([]byte, 8+maxPacket+1)
@@ -118,13 +139,7 @@ func Run(ctx context.Context, cmd *exec.Cmd, ip netip.Addr, ports []uint16, read
 				}
 				s.seen = now
 				mu.Unlock()
-				binary.BigEndian.PutUint16(packet, uint16(n))
-				binary.BigEndian.PutUint16(packet[2:], port)
-				binary.BigEndian.PutUint32(packet[4:], s.id)
-				send.Lock()
-				_, err = in.Write(packet[:8+n])
-				send.Unlock()
-				if err != nil {
+				if err = frames.send(packet[:8+n], port, s.id); err != nil {
 					cancel()
 					return
 				}

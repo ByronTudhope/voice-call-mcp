@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,7 +66,7 @@ func serveHandoff(file string, appcast string) error {
 				once.Do(func() { close(done) })
 			case r.Method == http.MethodGet && r.URL.Path == prefix+"appcast.xml":
 				w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
-				_, _ = io.WriteString(w, appcast)
+				http.ServeContent(w, r, "appcast.xml", time.Time{}, strings.NewReader(appcast))
 			case (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == prefix+filepath.Base(file):
 				w.Header().Set("Content-Type", "application/octet-stream")
 				http.ServeContent(w, r, filepath.Base(file), packageInfo.ModTime(), io.NewSectionReader(pkg, 0, packageInfo.Size()))
