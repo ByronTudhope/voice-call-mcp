@@ -143,7 +143,13 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal, al
       respond_now: z.boolean().optional(),
     },
   }, wrap((a: any) => {
-    if ((a.instructions?.length ?? 0) + (a.additional_context?.length ?? 0) > maxContext) throw new Error(`Context too large (max ${maxContext} characters per update).`);
+    const additional = (a.instructions?.length ?? 0) + (a.additional_context?.length ?? 0);
+    if (additional && limits.contextChars !== undefined) {
+      const record = calls.get(a.call_id);
+      const existing = (record?.contextPack?.length ?? 0) + (record?.conversationContext?.length ?? 0) +
+        (record?.liveUpdates.reduce((length,text)=>length + text.length,0) ?? 0);
+      if (existing + additional > maxContext) throw new Error(`Context too large (max ${maxContext} characters per call).`);
+    }
     const r = calls.updateContext(a.call_id, { instructions: a.instructions, additionalContext: a.additional_context, language: a.language, greetingId: a.greeting_id, mode: a.mode, respondNow: a.respond_now });
     return { call_id: r.id, status: r.status, live_updates: r.liveUpdates.length };
   }));
@@ -330,11 +336,18 @@ export function startMcp(calls: CallManager, ari: Ari): http.Server {
     // Stateless: new server + transport per request (state lives in CallManager).
     if (!active()) return unauthorized();
     const disconnected = new AbortController();
+    let mcp: McpServer;
+    try {
+      mcp = buildServer(calls, ari, disconnected.signal, scope => client.scopes.includes(scope), active, client.agentId);
+    } catch {
+      res.writeHead(500);
+      res.end();
+      return;
+    }
     const stopWatching = onMcpRevocation(dir, clientId, () => {
       disconnected.abort();
       res.destroy();
     });
-    const mcp = buildServer(calls, ari, disconnected.signal, scope => client.scopes.includes(scope), active, client.agentId);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       stopWatching();

@@ -5,11 +5,14 @@ Endpoint: `POST http://127.0.0.1:8790/mcp`, Streamable HTTP (stateless), header 
 Clients that can only run a local stdio program use the [stdio wrapper](setup.md#stdio-clients-claude-desktop), which
 forwards to this endpoint.
 
-Open **Settings → Assistants → Agent connections** to issue a token. Select the actions the
-client needs and copy the token when it appears. The server lists and runs only tools granted
+Open **Settings → Assistants → Agent connections**, add an agent, then expand **MCP access**
+to issue a token. A connection can also receive webhook notifications independently.
+Select the actions the client needs and copy the token when it appears. The server lists and runs only tools granted
 to that client. Placing a call still requires explicit approval and `confirm=true`.
 Revoke a token from the same page to end access immediately. Existing `MCP_TOKEN` installations
 retain access as **Existing MCP token** until you revoke that client.
+Set limits for event waits, operator replies and context on the agent record. Blank limits follow
+the system defaults. The system limits cap all agents.
 
 The tool descriptions the server sends are the authoritative reference; this page summarises them.
 
