@@ -73,6 +73,7 @@ type Operation struct {
 	Resume   bool
 }
 type Manager struct {
+	releaseDir    string
 	setupRequired bool
 	phoneState    string
 	timezone      string

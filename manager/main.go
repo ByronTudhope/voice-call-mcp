@@ -176,6 +176,10 @@ func (m *Manager) command(args []string) (Status, error) {
 	f.Bool("json", false, "")
 	offline := f.Bool("offline", false, "")
 	channel := f.String("channel", "stable", "")
+	switch command {
+	case "install", "check-update", "update":
+		f.StringVar(&m.releaseDir, "release-dir", "", "directory containing signed release metadata")
+	}
 	source := f.String("source", "", "")
 	output := f.String("output", "", "")
 	prepare := f.Bool("install-engine", false, "")

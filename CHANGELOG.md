@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Run the managed distribution on a Mac from a checkout with Colima and a separate test database.
+
 - Protect signing jobs with maintainer approval. Verify Linux packages, repository indexes and update metadata. Check the Windows installer and both bundled programs before release.
 
 - Install Voice Call MCP with the native manager. Reuse an existing container engine and set the first dashboard password in the browser.

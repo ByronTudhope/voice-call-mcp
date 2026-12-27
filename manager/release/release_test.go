@@ -61,6 +61,35 @@ func authenticated(t *testing.T, m Manifest) Verified {
 	return verified
 }
 
+func TestReadSignedBundle(t *testing.T) {
+	dir := t.TempDir()
+	m := fixture(t, Development, "1.2.3-dev.1")
+	data, signature := signed(t, m)
+	for name, content := range map[string][]byte{ManifestAsset: data, SignatureAsset: signature} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := Client{PublicKey: syntheticKey().Public().(ed25519.PublicKey)}
+	if v, err := c.ReadBundle(dir, Development, ""); err != nil || v.Manifest().BridgeImage != m.BridgeImage {
+		t.Fatalf("could not select the bundled image: %v", err)
+	}
+	if _, err := c.ReadBundle(dir, Development, "1.2.3-dev.2"); err == nil {
+		t.Fatal("resumed an update with a different version")
+	}
+	c.Repository = "other/repo"
+	if _, err := c.ReadBundle(dir, Development, ""); err == nil {
+		t.Fatal("accepted a bundle from a different repository")
+	}
+	c.Repository = DefaultRepo
+	if err := os.WriteFile(filepath.Join(dir, ManifestAsset), append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ReadBundle(dir, Development, ""); err == nil {
+		t.Fatal("accepted modified metadata")
+	}
+}
+
 func TestVersionComparison(t *testing.T) {
 	tests := []struct {
 		left, right string

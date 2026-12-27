@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -160,12 +161,47 @@ func (c Client) fetchMetadata(ctx context.Context, repository string, channel Ch
 	if err != nil {
 		return Verified{}, err
 	}
+	return c.verifySelected(repository, channel, name, data, signature)
+}
+
+// ReadBundle uses the same trust key, repository and channel as GitHub discovery.
+// The caller selects a directory containing the two signed release assets.
+func (c Client) ReadBundle(dir string, channel Channel, version string) (Verified, error) {
+	repository, err := c.repository(channel)
+	if err != nil {
+		return Verified{}, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Verified{}, err
+	}
+	defer root.Close()
+	read := func(name string, limit int64) ([]byte, error) {
+		f, err := root.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return io.ReadAll(io.LimitReader(f, limit+1))
+	}
+	data, err := read(ManifestAsset, manifestLimit)
+	if err != nil {
+		return Verified{}, err
+	}
+	signature, err := read(SignatureAsset, 256)
+	if err != nil {
+		return Verified{}, err
+	}
+	return c.verifySelected(repository, channel, version, data, signature)
+}
+
+func (c Client) verifySelected(repository string, channel Channel, name string, data, signature []byte) (Verified, error) {
 	verified, err := Verify(c.PublicKey, data, signature, channel)
 	if err != nil {
 		return Verified{}, err
 	}
 	m := verified.manifest
-	if m.Version != name || !strings.HasPrefix(m.BridgeImage, "ghcr.io/"+strings.ToLower(repository)+"@") {
+	if (name != "" && m.Version != name) || !strings.HasPrefix(m.BridgeImage, "ghcr.io/"+strings.ToLower(repository)+"@") {
 		return Verified{}, errors.New("signed release metadata does not match the selected repository or version")
 	}
 	return verified, nil

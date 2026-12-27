@@ -38,6 +38,13 @@ func (m *Manager) fetch(channel release.Channel) (release.Verified, error) {
 		return release.Verified{}, errors.New("use an installer with the release verification key")
 	}
 	client := release.Client{Repository: release.DefaultRepo, PublicKey: ed25519.PublicKey(key)}
+	if m.releaseDir != "" {
+		var version string
+		if m.state.ResumeUpdate {
+			version = m.state.Target.Version
+		}
+		return client.ReadBundle(m.releaseDir, channel, version)
+	}
 	ctx, cancel := context.WithTimeout(m.ctx, 90*time.Second)
 	defer cancel()
 	if m.state.ResumeUpdate && m.state.Target.Version != "" {
