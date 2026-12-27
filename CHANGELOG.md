@@ -5,6 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Fix saving agent connections with or without webhook notifications.
 - Keep the dashboard setup link valid until the first administrator password is set.
 - Run the managed distribution on a Mac from a checkout with Colima and a separate test database.
 

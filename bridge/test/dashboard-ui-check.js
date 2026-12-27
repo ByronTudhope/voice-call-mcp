@@ -8,6 +8,7 @@ import { calendarPage, scheduleText } from '../src/admin/calendar.js';
 import { durationOptions, lengthText } from '../src/admin/controls.js';
 import { routing, routeName } from '../src/admin/routing.js';
 import { questionTimeout } from '../src/admin/clients.js';
+import { equipmentData } from '../src/admin/equipment.js';
 import { callTable, tasks } from '../src/admin/directory.js';
 
 const dir = testDataDir();
@@ -18,7 +19,7 @@ process.env = {
   ANDROID_GW_ENABLED:'true', ANDROID_GW_PASSWORD:'synthetic-gateway', SIP_1005_PASSWORD:'synthetic-phone',
   INBOUND_SCHEDULE:JSON.stringify([{line:'android',name:'Desk & lobby',days:[1,2,3,4,5],route:'direct',target:'1005'}]),
 };
-const { settingsView } = await import('../src/admin/settings.ts');
+const { settingsView, saveEquipment } = await import('../src/admin/settings.ts');
 const { closeStore } = await import('../src/store.ts');
 const settings = settingsView();
 const pages = Object.fromEntries(Object.keys({...sections,...lineSections})
@@ -56,6 +57,26 @@ assert.match(pages.gateways,/Add gateway/);
 assert.match(pages.extensions,/Owner phone[\s\S]+1005/);
 assert.match(pages.providers,/Add SIP provider/);
 assert.match(pages.assistants,/Add agent connection/);
+const agentForm = {dataset:{kind:'assistants'}};
+const fields = new FormData();
+fields.set('name','Test agent');
+fields.set('kind','openclaw');
+assert.deepEqual(equipmentData(agentForm,settings.system,fields).values.events,[]);
+fields.set('webhook','on');
+fields.set('primary','on');
+fields.set('auth','hmac');
+fields.set('url','https://example.invalid/events');
+fields.set('secret','synthetic-hook');
+fields.set('timeoutSeconds','3');
+fields.set('transcript','on');
+fields.append('events','call_started');
+fields.append('events','call_ended');
+const saved = saveEquipment({action:'saveEquipment',...equipmentData(agentForm,settings.system,fields)}).system;
+const agent = saved.assistants.find(a=>a.name==='Test agent');
+assert.deepEqual(agent.events,['call_started','call_ended']);
+assert.equal(saved.policy.assistantId,agent.id);
+assert.equal(agent.transcript,true);
+assert.equal(agent.timeoutSeconds,3);
 assert.doesNotMatch(pages.profiles,/Add assistant|Answers unassigned calls|Edit name|Shared instructions/);
 assert.match(pages.profiles,/Assistant name.*Voice &amp; languages.*Greetings.*AI disclosure.*Instructions.*Save changes/s);
 assert.equal((pages.profiles.match(/Save changes/g)||[]).length,1);

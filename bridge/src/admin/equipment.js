@@ -1,4 +1,4 @@
-import { $, html, button, icon, input, select, link, modal, check, empty, values } from './view.js';
+import { $, html, button, icon, input, select, link, modal, check, empty } from './view.js';
 import { sections } from './labels.js';
 import { agentAccess } from './clients.js';
 import { countryOptions, multi, durationMenu, switchRow, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
@@ -352,8 +352,8 @@ const rowsFor = id=>[...document.querySelectorAll('#'+id+'-rows .entry')].map(en
   if (!/^\+[1-9]\d{0,14}$/.test(p)) throw new Error('Use a calling code or number prefix, such as +44.');
   return id === 'rates' ? p+':'+entry.querySelector('[name=price]').value : p;
 });
-export function equipmentData(form,system) {
-  const data = values(form);
+export function equipmentData(form,system,formData = new FormData(form)) {
+  const data = Object.fromEntries(formData);
   const {id,kind} = form.dataset;
   const patch = { id:id||undefined,collection:kind,revision:system.revision };
   if (kind==='screening') return {...patch,collection:'gateways',values:{screening:data.screening}};
@@ -362,7 +362,6 @@ export function equipmentData(form,system) {
   }};
   let fields;
   if (kind === 'gateways') {
-    const all = new FormData(form);
     fields = { name:data.name,kind:data.kind,username:data.username,
       incoming:!!data.incoming,screening:data.screening,outgoing:!!data.outgoing,notifications:data.assistantId!=='off',
       ...(form.elements.setupConfirmed && form.elements.setupConfirmed.checked !== lookup(system.gateways,id)?.setupConfirmed ? {setupConfirmed:!!data.setupConfirmed}:{}),
@@ -371,7 +370,7 @@ export function equipmentData(form,system) {
       currency:data.currency || null, deviceAddress:data.deviceAddress.trim() || null, ataIp:data.ataIp?.trim() || null,
       transport:data.transport || null, nationalPrefix:data.nationalPrefixMode==='override' ? data.nationalPrefix.trim() : null,
       internationalPrefix:data.internationalPrefix.trim() || null,
-      allow:all.getAll('allow'),block:all.getAll('block'),denied:rowsFor('denied'),rates:rowsFor('rates').join(','),
+      allow:formData.getAll('allow'),block:formData.getAll('block'),denied:rowsFor('denied'),rates:rowsFor('rates').join(','),
       limits:{defaultSeconds:+data.defaultSeconds,maxSeconds:+data.maxSeconds,ringSeconds:+data.ringSeconds,simultaneous:+data.simultaneous} };
   } else if (kind === 'extensions') {
     fields = {name:data.name,providerId:data.providerId,number:data.number,username:data.username || '',
@@ -383,7 +382,7 @@ export function equipmentData(form,system) {
     }
   } else if (kind === 'providers') fields = {...data,port:+data.port};
   else if (kind === 'assistants') {
-    fields = {name:data.name,kind:data.kind,auth:data.auth || 'none',transcript:!!data.transcript,events:all.getAll('events')};
+    fields = {name:data.name,kind:data.kind,auth:data.auth || 'none',transcript:!!data.transcript,events:formData.getAll('events')};
     patch.primary = !!data.webhook && !!data.primary;
     if (data.webhook) {
       fields.timeoutSeconds = +data.timeoutSeconds;
