@@ -142,13 +142,22 @@ before enabling call access. Asterisk accepts one registration per gateway.
    Gateway**, or enter the endpoint and pairing key manually on the phone.
    The code expires in five minutes and works once. It authorises just this
    gateway. Never send the QR or key to someone else.
-3. Check the server address on the phone, confirm pairing and allow the requested
-   phone and microphone permissions. Choose wireless debugging on the phone,
-   root or an existing Shizuku installation. For wireless setup, open Developer
-   options → Wireless debugging → Pair device with pairing code. Reply to the
-   gateway notification with the pairing port, a space and the six digits.
-   A reboot can require starting wireless debugging again. No computer is needed.
-4. Keep the app running with unrestricted battery use. **Android app online**
+3. Confirm the server address on the phone. Allow the requested phone,
+   microphone and notification permissions. The QR pairs the dashboard.
+   Android separately requires approval to start the helper that routes
+   cellular audio. This approval grants the app local debugging privileges.
+4. Tap **Open Wireless debugging** in the app. If Developer options opens,
+   switch on **Wireless debugging** for your trusted Wi-Fi network, then tap
+   the words **Wireless debugging** to open that page. Select **Pair device
+   with pairing code**. Leave the Android pairing window open.
+5. Swipe down from the top, expand **Pair this phone**, tap **Enter code** and
+   send the six digits. The app discovers the port and starts its bundled helper.
+   If discovery fails, include the pairing port, a space and the six digits.
+   Keep the code on the phone. Once **Call access started** appears you can
+   turn Wireless debugging off. After a reboot you may need to turn it on again.
+   No computer or separate app is needed. Root and an existing Shizuku service
+   are optional launch methods under **Gateway settings → Advanced call access**.
+6. Keep the app running with unrestricted battery use. **Android app online**
    means the phone is checking in. Check **Call access**, **Cellular** and
    **SIP** before relying on the line. Actual call audio depends on device firmware.
 
