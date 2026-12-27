@@ -83,23 +83,33 @@ export class Handoffs {
   }
 
   /** The owner's existing leg can become a handoff. Missing this call never interrupts the agent. */
-  async startListening(rt: Runtime): Promise<void> {
-    if (rt.ended || rt.ending || rt.outboundAnswer?.active || rt.handoff || rt.rec.calleeIsOwner || rt.rec.remoteParty === config.handoffTarget) return;
+  async startListening(rt: Runtime): Promise<'ringing' | 'listening'> {
+    if (!config.liveListen || !config.handoffTarget) throw new Error('Live listening is disabled.');
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
+    if (!this.host.ari.connected || !rt.bridgeId || !rt.mediaChannelId || rt.rec.status !== 'answered' ||
+        rt.ended || rt.ending || rt.aiDetached || rt.rec.voicemail || rt.rec.humanHandoffMode || rt.outboundAnswer?.active ||
+        rt.handoff || rt.rec.handoff || rt.rec.calleeIsOwner || rt.rec.remoteParty === config.handoffTarget) {
+      throw new Error('Live listening is unavailable for this call.');
+    }
+    if (rt.listenerRequested) throw new Error('A live-listening invitation was already sent for this call.');
+    rt.listenerRequested = true;
     const h: NonNullable<Runtime['handoff']> = { ownerChannelId: `listen-${rt.rec.id}`, listener: 'ringing' };
     rt.handoff = h;
     try {
       await this.dialOwner(rt);
     } catch {
       if (rt.handoff === h && h.listener === 'ringing') await this.dropListener(rt);
-      return;
+      throw new Error('Could not ring the listening phone.');
     }
     if (rt.ended || rt.handoff !== h || h.ownerGone) {
       await this.host.ari.hangup(h.ownerChannelId).catch(() => undefined);
+      throw new Error('The listening phone is no longer available for this call.');
     } else if (h.listener === 'ringing') {
       h.timer = setTimeout(() => {
         if (rt.handoff === h && h.listener === 'ringing') void this.dropListener(rt);
       }, (config.handoffRingSeconds + 5) * 1000);
     }
+    return h.listener === 'listening' ? 'listening' : 'ringing';
   }
 
   private async dropListener(rt: Runtime): Promise<void> {

@@ -175,6 +175,8 @@ export interface Runtime {
   drainWaiters: (() => void)[];
   ended: boolean;
   endedWebhookSent?: boolean;
+  listeningAgentId?: string;
+  listenerRequested?: boolean;
   handoff?: {
     ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number;
     ownerGone?: boolean; connecting?: boolean; callerHeld?: boolean;

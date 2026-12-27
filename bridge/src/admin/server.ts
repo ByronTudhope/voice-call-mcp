@@ -58,7 +58,9 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   const live = new WebSocketServer({ noServer: true, maxPayload: 128 });
   const streams = new Set<http.ServerResponse>();
   const expired = 'event: expired\ndata: sign-in\n\n';
+  let expiry: NodeJS.Timeout | undefined;
   function revoke() {
+    clearTimeout(expiry);
     session = '';
     for (const client of live.clients) client.close(4001, 'Sign in again');
     for (const stream of streams) stream.end(expired);
@@ -69,11 +71,17 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   const valid = (token?: string) => !!session && now() < until && token === 'voice_admin=' + session;
   const failures: number[] = [];
   const cookie = (id: string) => `voice_admin=${id}; HttpOnly; Path=/api; SameSite=Strict; Max-Age=${id ? lifetime / 1000 : 0}${proxy ? '; Secure' : ''}`;
+  function renew(res: http.ServerResponse) {
+    clearTimeout(expiry);
+    until = now() + lifetime;
+    res.setHeader('Set-Cookie', cookie(session));
+    res.setHeader('X-Session-Remaining', String(lifetime));
+    expiry = setTimeout(revoke, lifetime);
+  }
   function signIn(res: http.ServerResponse) {
     revoke();
     session = randomBytes(32).toString('hex');
-    until = now() + lifetime;
-    res.setHeader('Set-Cookie', cookie(session));
+    renew(res);
   }
   function currentVerifier() {
     const actual = readDashboardPassword(dir);
@@ -151,6 +159,12 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       }
       const token = tokenFor(req);
       if (!valid(token)) return send(401, { error: 'Please sign in.' });
+      // Only explicit user activity renews access. Polls and live streams cannot
+      // extend an unattended session.
+      if (input?.action === 'activity') {
+        renew(res);
+        return send(200, {});
+      }
       if (input?.action === 'changeAdminPassword') {
         if (!activeVerifier || !validDashboardPassword(input.current, activeVerifier)) {
           return send(400, { error: 'Incorrect current password.' });
@@ -166,10 +180,8 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         res.writeHead(200, { 'Content-Type':'text/event-stream', 'X-Accel-Buffering':'no' });
         res.write(': connected\n\n');
         streams.add(res);
-        const timer = setTimeout(() => res.end(expired), until - now());
         const heartbeat = setInterval(() => { if (!res.writableNeedDrain) res.write(': live\n\n'); }, 20_000);
         res.once('close', () => {
-          clearTimeout(timer);
           clearInterval(heartbeat);
           streams.delete(res);
         });
@@ -212,8 +224,6 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       return;
     }
     live.handleUpgrade(req, socket, head, ws => {
-      const timer = setTimeout(() => ws.close(4001), until - now());
-      ws.once('close', () => clearTimeout(timer));
       ws.on('error', () => ws.terminate());
       ws.on('message', () => ws.close(1008));
     });

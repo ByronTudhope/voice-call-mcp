@@ -49,6 +49,11 @@ export SIPERB_ENABLED="${SIPERB_ENABLED:-false}" ENABLE_REAL_WORLD_DIALLING="${E
 export ANDROID_GW_USERNAME="${ANDROID_GW_USERNAME:-android-gw}" HT813_GW_USERNAME="${HT813_GW_USERNAME:-ht813-gw}"
 export ANDROID_GW_ENDPOINT="${ANDROID_GW_ENDPOINT:-android-gw}" GW_DIAL_FORMAT="${GW_DIAL_FORMAT:-e164}"
 export SCREENED_RING_EXTENSION="${SCREENED_RING_EXTENSION:-}" ARI_USER="${ARI_USER:-grokbridge}"
+[[ "$ARI_USER" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo 'Invalid ARI user' >&2; exit 1; }
+case "$SCREENED_RING_EXTENSION" in
+  agent|voicemail|busy) SCREENED_RING_EXTENSION='' ;;
+  *) [[ "$SCREENED_RING_EXTENSION" =~ ^([0-9]{3,7})?$ ]] || { echo 'Invalid screening extension' >&2; exit 1; } ;;
+esac
 HOME_COUNTRY_CODE="$(printf '%s' "${HOME_COUNTRY_CODE:-}" | tr -cd '0-9')"
 export HOME_COUNTRY_CODE HOME_CC_LEN="${#HOME_COUNTRY_CODE}"
 # Dialplan regex for DENIED_PREFIXES (premium/short-code ranges refused when an owner device dials out).
@@ -63,6 +68,13 @@ fi
 for key in "${required[@]}"; do
   [ -n "${!key:-}" ] || { echo "render: $key is empty in $ENV_FILE - run ./scripts/init-env.sh or set it" >&2; exit 1; }
 done
+[[ "$HOST_LAN_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo 'Invalid PBX IPv4 address' >&2; exit 1; }
+IFS=. read -r -a host_octets <<< "$HOST_LAN_IP"
+for octet in "${host_octets[@]}"; do
+  [[ "$octet" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( octet <= 255 )) ||
+    { echo 'Invalid PBX IPv4 address' >&2; exit 1; }
+done
+(( host_octets[0] > 0 && host_octets[0] < 224 )) || { echo 'Invalid PBX IPv4 address' >&2; exit 1; }
 if [ -n "${PHONE_SYSTEM_REVISION:-}" ]; then
   mkdir -p "$OUT"
   chmod 700 "$OUT"

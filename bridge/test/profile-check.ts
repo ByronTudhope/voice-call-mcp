@@ -15,6 +15,7 @@ const providerId = view.library.accounts[0].id;
 for (const voice of ['eve','ara']) {
   view = editProfile({action:'saveProfile',collection:'presets',values:{
     name:voice,providerId,model:'grok-voice-latest',voice,hint:'en',interrupt:true,delay:2.5,
+    languageSettings:voice==='ara'?{inbound:'fr',outbound:'en',languages:['fr','en']}:null,
   }});
 }
 const presetId = view.library.presets[0].id;
@@ -32,6 +33,7 @@ const speech = resolveSpeech(undefined,studio.id)!;
 assert.equal(speech.xaiKey,account.key);
 assert.equal(speech.profile.standing,'Studio guidance');
 assert.equal(speech.voice,'ara');
+assert.equal(speech.languages.defaults.inbound,'fr');
 assert.equal(speech.greetings[0].text,'Welcome to Studio');
 assert.throws(()=>editProfile({action:'saveProfile',collection:'presets',id:presetId,revision:1,remove:true}),/another voice/);
 const add = (collection:'gateways'|'extensions',values:Record<string,unknown>,id?:string)=>{

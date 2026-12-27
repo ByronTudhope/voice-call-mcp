@@ -14,8 +14,8 @@ type Values = Record<string, string>;
 type Field = { key: string; label: string; choices?: string[]; platform?: string; secret?: boolean };
 export const fields: Field[] = [
   { key: 'platform', label: 'Installation', choices: ['Linux', 'Docker Desktop'] },
-  { key: 'HOST_LAN_IP', label: 'Linux PBX LAN IPv4 address', platform: 'Linux' },
-  { key: 'PBX_SSH_HOST', label: 'Linux PBX private SSH address', platform: 'Docker Desktop' },
+  { key: 'HOST_LAN_IP', label: 'Linux PBX IPv4 address', platform: 'Linux' },
+  { key: 'PBX_SSH_HOST', label: 'Linux PBX SSH IPv4 address', platform: 'Docker Desktop' },
   { key: 'PBX_SSH_USER', label: 'SSH forwarding user', platform: 'Docker Desktop' },
   { key: 'ARI_USER', label: 'Asterisk ARI user' },
   { key: 'ARI_PASSWORD', label: 'PBX ARI password', platform: 'Docker Desktop', secret: true },
@@ -36,7 +36,11 @@ const run = promisify(execFile);
 const enabled = (v: string) => /^(true|1|yes|on)$/i.test(v);
 const desktop = (env: Values, exists = true) =>
   !!env.PBX_SSH_HOST || (!exists && (process.platform === 'darwin' || !!process.env.WSL_DISTRO_NAME));
-const privateIp = (v: string) => isIPv4(v) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.)/.test(v);
+const pbxIpv4 = (address: string) => {
+  if (!isIPv4(address)) return false;
+  const firstOctet = Number(address.split('.')[0]);
+  return firstOctet > 0 && firstOctet < 224;
+};
 function composeFiles(env: Values, dashboardConfigured: boolean) {
   if (!desktop(env)) return [];
   const files = ['-f', 'docker-compose.yml', '-f', 'compose.desktop.yml'];
@@ -58,7 +62,7 @@ export async function portFree(port: number): Promise<boolean> {
 }
 
 function validate(env: Values) {
-  if (!privateIp(env.PBX_SSH_HOST || env.HOST_LAN_IP)) throw new Error('Use the private IPv4 address of the Linux PBX.');
+  if (!pbxIpv4(env.PBX_SSH_HOST || env.HOST_LAN_IP)) throw new Error('Enter a reachable IPv4 address for the Linux PBX.');
   if (desktop(env) && !/^[a-z_][a-z0-9_-]*$/i.test(env.PBX_SSH_USER)) throw new Error('Invalid SSH user.');
   if (!/^[a-z0-9_.-]+$/i.test(env.ARI_USER)) throw new Error('Invalid ARI user.');
   if (!/^\d{1,5}$/.test(env.MCP_LISTEN_PORT) || +env.MCP_LISTEN_PORT < 1024 || +env.MCP_LISTEN_PORT > 65535 ||
@@ -83,7 +87,7 @@ export class Setup {
   private load() {
     const exists = fs.existsSync(this.file);
     const original = exists ? readEnv(this.file) : {};
-    const env: Values = { PBX_SSH_USER: 'voice-tunnel', ...readEnv(this.file + '.example') };
+    const env = readEnv(this.file + '.example');
     const managed = new Set<string>();
     const dbPath = path.join(this.root, 'data', 'voice.sqlite');
     if (fs.existsSync(dbPath)) {
@@ -102,6 +106,8 @@ export class Setup {
       } finally { db.close(); }
     }
     for (const [key, value] of Object.entries(original)) if (!managed.has(key)) env[key] = value;
+    if (original.ARI_PASSWORD && original.ARI_USER === undefined) env.ARI_USER = 'grokbridge';
+    if (original.PBX_SSH_HOST && original.PBX_SSH_USER === undefined) env.PBX_SSH_USER = 'voice-tunnel';
     const dashboardVerifier = !!readDashboardPassword(path.dirname(dbPath));
     const dashboardConfigured = !!env.DASHBOARD_PASSWORD || dashboardVerifier;
     return { exists, original, env, managed, dashboardVerifier, dashboardConfigured };
@@ -110,12 +116,12 @@ export class Setup {
   private guide(env: Values, dashboardConfigured: boolean) {
     const compose = ['docker', 'compose', ...composeFiles(env, dashboardConfigured)].join(' ') + ' ';
     return [
-      desktop(env) ? 'Install Asterisk on private Linux. Match both PBX passwords. Follow docs/desktop.md to pin the SSH host key and install the forwarding key.'
+      desktop(env) ? 'Install Asterisk on Linux. Match the ARI account and both PBX passwords. Follow docs/desktop.md to pin the SSH host key and install the forwarding key.'
         : 'Run ./scripts/render-config.sh and install the files using docs/asterisk.md. Keep ARI on loopback.',
       'Start only after reviewing .env and installing the PBX. Do not restart during calls.',
       compose + (env.GROK_MODE === 'live' ? '' : '--profile mock ') + 'up -d --build',
       env.PHONE_SYSTEM_REVISION ? 'Register your phones using Settings → Extensions in the dashboard. Check phone status on Overview.' :
-        'Register extension 1001 on the Linux LAN address using SIP_1001_PASSWORD from the Linux PBX. Check registration below.',
+        'Register extension 1001 on the Linux PBX address using SIP_1001_PASSWORD. Check registration below.',
       'Connect your MCP client using Streamable HTTP at http://127.0.0.1:' + env.MCP_LISTEN_PORT +
         '/mcp. Issue a client token in Agent connections or use an active installation token. See docs/mcp.md.',
       ...(dashboardEnabled(env, dashboardConfigured) ? [(dashboardConfigured ? 'Sign in to' : 'Set your administrator password in') +

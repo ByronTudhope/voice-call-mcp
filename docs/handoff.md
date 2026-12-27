@@ -34,7 +34,7 @@ Run `docker compose up -d bridge` to apply the setting.
 
 ## Live listen
 
-Set `LIVE_LISTEN_ENABLED=true` to ring `HANDOFF_TARGET` when the voice agent starts an incoming or outgoing call.
+Set `LIVE_LISTEN_ENABLED=true` to allow a connected MCP assistant with call-control permission to invite you to an answered call. Ask it to use `listen_call` for that call. The bridge then rings `HANDOFF_TARGET` once.
 Choose a private extension that only you answer. Anyone who answers can listen, and can take over when transfers are enabled.
 Check the consent rules in your jurisdiction before using this feature.
 
@@ -112,7 +112,7 @@ sequenceDiagram
 - Monitored stops listening after `HANDOFF_MONITOR_MAX_SECONDS`; the call itself continues. While monitoring, the
   agent's audio is muted, anything it starts saying is cancelled and its tool calls are ignored. After the brief both
   voices are transcribed as one `caller` stream.
-- Once handed off, the call's duration limit no longer applies. The outcome is `handed_off`.
+- After a successful handoff the bridge clears its agent timer. Any PBX or gateway limit can still end the call. The outcome is `handed_off`.
 
 ## Progress
 

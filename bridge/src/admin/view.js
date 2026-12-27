@@ -88,7 +88,7 @@ export const tabs = (entries, current, action) => html`<div class="tabs">${Objec
 export function modal(title, body) {
   const dialog = $('#details');
   dialog.innerHTML = html`<div class="dialoghead"><h2>${title}</h2>${button('','close','','icon','close')}</div>
-    <section>${body}<p class="error" role="alert"></p></section>`;
+    <section><p class="form-error error" role="alert"></p>${body}</section>`;
   dialog.querySelector('button').ariaLabel = 'Close';
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;

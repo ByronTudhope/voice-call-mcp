@@ -433,3 +433,40 @@ dialog .buttons { padding-top:10px }
 #profilePrompt textarea { min-height:82px }
 #equipment details .line { padding:10px 0; gap:12px; overflow-wrap:anywhere }
 #equipment details .line strong { text-align:right }
+
+.overview .panel > .notice { margin:16px var(--pad) }
+.form-error:not(:empty), .savebar .error:not(:empty) {
+  border:1px solid #f3cbd3; border-radius:10px; background:#fff4f6; padding:11px 14px;
+  line-height:1.5; color:#96243d; font-weight:520; font-size:13px; scroll-margin:84px;
+}
+dialog input[aria-invalid=true] { border-color:#cc5269; box-shadow:0 0 0 3px #cf536715 }
+dialog section > .form-error:empty + * { margin-top:0 }
+
+.setup-help { padding:16px var(--pad) }
+.setup-help li, .pending-review li { margin-block:6px }
+.settings-layout .panelhead { flex-wrap:wrap }
+.settings-layout .tabs { flex-wrap:wrap }
+#instructions .panelhead > .picker { max-width:68% }
+
+.temporal-field { display:grid; gap:6px; min-width:0 }
+.temporal-field > label { cursor:pointer }
+.temporal-popover { padding:8px; overflow:auto; overscroll-behavior:contain }
+.picker-month { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 0 6px }
+.picker-month button { padding:6px; width:33px; height:33px; border-color:transparent }
+.picker-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; text-align:center }
+.picker-days small { align-self:center; font-size:11px }
+.picker-days button { min-height:32px; padding:3px; border:1px solid transparent; font-weight:460; font-variant-numeric:tabular-nums }
+.picker-days button[aria-current=date] { border-color:#c3b5ef }
+.picker-days button[aria-pressed=true] { background:var(--accent); color:white }
+.picker-days button:disabled { color:var(--muted); opacity:.45; background:transparent }
+.picker-manual { padding:8px 3px; gap:5px }
+.picker-manual.fields { gap:10px }
+.picker-manual input { font-variant-numeric:tabular-nums }
+.temporal-popover .picker-footer { align-items:center; padding:8px 3px 0 }
+.temporal-popover .temporal-error { padding:0 3px 8px }
+@media (max-width:760px) { .picker-manual input { font-size:16px } }
+
+.preset-row { padding-left:calc(var(--pad) + 30px); background:#fbfbfe }
+#instructions .tabs { gap:10px 20px }
+#instructions .tabs button { font-size:13px }
+#instructions .panelhead > div { min-width:0 }

@@ -5,6 +5,11 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Keep active dashboard sessions signed in and show validation errors beside the affected fields.
+- Group instructions, schedules, voicemail and voice settings under Settings. Save PBX changes for setup, accept reachable IPv4 addresses and avoid shared setup usernames.
+- Match inside or outside schedules by priority. Route unknown calls to voicemail or the assistant, select any free eligible gateway and override currency and domestic prefix per gateway.
+- Show Android and landline setup after saving. Allow a one-hour or unlimited system call cap and require a confirmed request for each listening invitation.
+
 - Start the [standard bridge](docs/local-dashboard.md) before adding a phone server. Create the
   first administrator password in the browser and import a previous installation into an empty
   data directory with `npm run import`.
@@ -37,7 +42,7 @@ minor versions may include breaking changes.
   extension, choose one in **Settings → Call transfers** before using transfers, live listening
   or ringing before voicemail.
 - Add or edit an expected call for an entire contact. The phrase is optional for manual requests.
-  The call database now uses schema 7. Automated return calls still require a phrase.
+  The call database now uses schema 8. Automated return calls still require a phrase.
 - Choose the date format, speaking voice and conversation languages in **Settings**.
   On Linux, private LAN access works on all channels with a password. The local minimum
   is 12 characters, or 16 with an HTTPS proxy. Every release channel uses the same first-time sign-in.

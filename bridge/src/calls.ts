@@ -14,8 +14,8 @@ import { Screening } from './screening.ts';
 import { CallStore } from './call-store.ts';
 import { maintenanceLocked } from './maintenance.ts';
 import { carrierEstimate } from './rates.ts';
-import { availableGateways, chooseGateway, screeningFor, type GatewayId, type Gateway } from './gateways.ts';
-import { assertHandoffModeAllowed, config, log, outboundHandoffDefault, transfersEnabled, type HandoffMode } from './config.ts';
+import { availableGateways, chooseGateway, gatewayCurrency, screeningFor, type GatewayId, type Gateway } from './gateways.ts';
+import { assertHandoffModeAllowed, callDurationLimit, config, log, maxTimerSeconds, outboundHandoffDefault, transfersEnabled, type HandoffMode } from './config.ts';
 import {
   BUSY_CAUSES, NOANSWER_CAUSES, TERMINAL, type Runtime, type CallStatus, type HandoffInfo,
   type CallDecision, type CallRecord, type OperatorQuestion, type InboundContext, type DefaultContext, type CallEvent,
@@ -145,11 +145,13 @@ function toolDefs(rt?: Runtime) {
 }
 
 /** Number as the gateway should dial it. e164 = unchanged. pstn (FXO landline): +<home CC>x -> national prefix + x, others -> international prefix + CC and number */
-export function gwDialString(e164: string, format = config.gwDialFormat): string {
+export function gwDialString(e164: string, format = config.gwDialFormat,
+  prefixes?:Pick<Gateway,'nationalPrefix'|'internationalPrefix'>): string {
   if (format !== 'pstn') return e164;
   const d = e164.replace(/^\+/, '');
   const cc = config.homeCountryCode;
-  return cc && d.startsWith(cc) ? config.pstnNationalPrefix + d.slice(cc.length) : config.pstnInternationalPrefix + d;
+  return cc && d.startsWith(cc) ? (prefixes?.nationalPrefix ?? config.pstnNationalPrefix) + d.slice(cc.length) :
+    (prefixes?.internationalPrefix ?? config.pstnInternationalPrefix) + d;
 }
 
 export { trunkCallerAllowed } from './screening.ts';
@@ -320,6 +322,9 @@ export class CallManager extends EventEmitter {
     if (this.stopping) throw new Error('Bridge is shutting down');
     if (p.confirm !== true) throw new Error(`Not dialled: set confirm=true only after ${config.ownerName} has approved this specific call.`);
     if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
+    if (p.maxDurationSec !== undefined && (!Number.isInteger(p.maxDurationSec) || p.maxDurationSec < 0 || p.maxDurationSec > maxTimerSeconds)) {
+      throw new Error(`Choose a whole number of seconds from 0 to ${maxTimerSeconds} for the call duration.`);
+    }
     const humanMode = p.handoffOnHuman;
     if (p.menuChoices && !humanMode) throw new Error('Menu choices require handoff_on_human.');
     if (humanMode !== undefined) {
@@ -348,16 +353,16 @@ export class CallManager extends EventEmitter {
       if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
       if (policy !== config.gateways) throw new Error('Gateway settings changed during setup.');
       if (this.stopping) throw new Error('Bridge is shutting down');
-      const idle = policy.mode === 'auto' || policy.managed ? available.filter(line => !this.gatewayBusy(line)) : available;
+      const idle = policy.mode !== 'fixed' || policy.managed ? available.filter(line => !this.gatewayBusy(line)) : available;
       const { line, rate, reason } = chooseGateway(dest, policy, idle);
       gateway = line.id;
       limits = line.limits;
       gatewayReason = reason;
-      carrierRate = { currency: config.gateways.currency, prefix: rate?.prefix ?? null, perMinute: rate?.perMinute ?? null };
+      carrierRate = { currency: gatewayCurrency(line,policy), prefix: rate?.prefix ?? null, perMinute: rate?.perMinute ?? null };
       // The private dialplan also counts simultaneous calls made by owner
       // phones or redirected before the bridge answers.
       endpoint = policy.managed ? `Local/${dest.slice(1)}@to-line-${line.id}/n` :
-        `PJSIP/${gwDialString(dest, line.dialFormat)}@${line.endpoint}`;
+        `PJSIP/${gwDialString(dest, line.dialFormat,line)}@${line.endpoint}`;
     } else throw new Error(`Invalid destination "${dest}". Use a local extension such as ${config.allowedExtensions[0] ?? '1001'}.`);
     if (humanMode && dest === config.handoffTarget) throw new Error('The destination is already the handoff phone.');
     if ((p.contextPack?.length ?? 0) + (p.conversationContext?.length ?? 0) > config.maxPackChars) throw new Error(`Context too large (max ${config.maxPackChars} characters in conversation_context + context_pack).`);
@@ -371,8 +376,8 @@ export class CallManager extends EventEmitter {
     const voicemail = p.outboundVoicemail && approveOutboundMessage(p.outboundVoicemail, gateway);
     if (p.greetingId !== undefined) greetingChoices(voice.greetings, 'outbound', language, p.greetingId);
     const contact = findContact(dest);
-    const maxDurationSec = Math.min(Math.max(30,p.maxDurationSec ?? limits?.defaultSeconds ?? config.defaultCallSeconds),
-      limits?.maxSeconds ?? config.maxCallSeconds, config.maxCallSeconds);
+    const maxDurationSec = callDurationLimit(p.maxDurationSec ?? limits?.defaultSeconds ?? config.defaultCallSeconds,
+      limits?.maxSeconds, config.maxCallSeconds);
     const rt = this.newRuntime({
       direction: 'outbound', gateway, gatewayReason, carrierRate, destination: dest, remoteParty: dest, objective: p.objective,
       language, greetingId: p.greetingId, humanHandoffMode: humanMode,
@@ -383,6 +388,7 @@ export class CallManager extends EventEmitter {
         ringSeconds:limits?.ringSeconds ?? config.ringTimeout, maxSeconds:maxDurationSec,
       }),
     }, p.callback, speech);
+    rt.listeningAgentId = p.agentId;
     rt.phoneMatch = contact;
     if (voicemail || humanMode) {
       if (humanMode) rt.humanHandoffCallbackNumber = voicemail?.callbackNumber ?? (gateway && config.outboundCallbackNumbers[gateway]);
@@ -914,10 +920,10 @@ export class CallManager extends EventEmitter {
           objective:'Ring the selected phone.',instructions:'',conversationContext:'',contextPack:'',contact:'',
           callerInfo:limited ? {known:false,isOwner:false,number} : callerInfo,
           contactId:limited ? undefined : match?.id,calleeIsOwner:!limited && callerInfo.isOwner,
-          maxDurationSec:line?.limits?.maxSeconds ?? config.maxCallSeconds,
+          maxDurationSec:callDurationLimit(line?.limits?.maxSeconds, config.maxCallSeconds),
           decision:this.decision(gateway,speech,rule.target,{
             route:action, ruleId, ruleName, fallback:rule.fallback, ringSeconds:rule.ringSeconds ?? 30,
-            maxSeconds:line?.limits?.maxSeconds ?? config.maxCallSeconds,
+            maxSeconds:callDurationLimit(line?.limits?.maxSeconds, config.maxCallSeconds),
             language:speech?.languages.defaults.inbound,
           }),
         },speech);
@@ -942,13 +948,26 @@ export class CallManager extends EventEmitter {
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
       return;
     }
-    const {screening,screenedTarget} = screeningFor(config,line);
-    if (trunk && screening && !callerInfo.trusted && !expectedCallback) {
+    const {screening,screenedTarget,unknownAction} = screeningFor(config,line);
+    const unknown = trunk && !callerInfo.trusted && !expectedCallback;
+    if (unknown && screening) {
       await this.screening.rejectScreenedCall(ch, from, source, scheduledReturn, line?.id, screenedTarget,pending?.record);
       return;
     }
-    const voicemail = route ? route === 'voicemail' : config.voicemailMode !== 'off';
-    if (!route && config.voicemailMode === 'unavailable' && !afterRing) {
+    if (unknown && unknownAction) route = unknownAction;
+    if (route === 'voicemail' && !config.voicemailEnabled) {
+      if (pending) {
+        pending.record.status = 'rejected';
+        pending.record.endReason = 'voicemail_disabled';
+        pending.record.endedAt = nowIso();
+        this.records.persist(pending.record,true);
+        this.emitEvent({ type:'call_ended',call_id:pending.record.id,status:'rejected',end_reason:'voicemail_disabled' });
+      }
+      await this.ari.hangup(ch.id,'busy').catch(() => undefined);
+      return;
+    }
+    const voicemail = config.voicemailEnabled && (route ? route === 'voicemail' : config.voicemailMode !== 'off');
+    if (!route && voicemail && config.voicemailMode === 'unavailable' && !afterRing) {
       // Asterisk rings the owner before we answer or open a voice session.
       // Only validated digits and a fixed route label enter the dialplan.
       const route = [config.handoffTarget, config.voicemailRingSeconds, trunk ? routeSource : 'internal'].join('*');
@@ -962,8 +981,8 @@ export class CallManager extends EventEmitter {
       await this.ari.hangup(ch.id,'busy').catch(()=>undefined);
       return;
     }
-    const maxDurationSec = Math.min(voicemail ? config.voicemailMaxSeconds : line?.limits?.defaultSeconds ?? config.defaultCallSeconds,
-      line?.limits?.maxSeconds ?? config.maxCallSeconds,config.maxCallSeconds);
+    const maxDurationSec = callDurationLimit(voicemail ? config.voicemailMaxSeconds : line?.limits?.defaultSeconds ?? config.defaultCallSeconds,
+      line?.limits?.maxSeconds, config.maxCallSeconds);
     const rt = this.newRuntime({
       direction: 'inbound', gateway:pending?.record.gateway ?? line?.id,
       destination:pending?.record.destination ?? (afterRing ? config.callerIdNum : ch.dialplan?.exten ?? config.callerIdNum), remoteParty: from,
@@ -1001,7 +1020,8 @@ export class CallManager extends EventEmitter {
       rt.answerWait = undefined;
       if (rt.abandoned || rt.ended) return; // caller hung up while ringing; already cleaned up
     }
-    if (trunk && config.inboundScreening && !callerInfo.trusted && expectedCallback && !this.hasActiveCallback(callerInfo.number)) {
+    if (trunk && (screening || unknownAction === 'voicemail') && !callerInfo.trusted &&
+        expectedCallback && !this.hasActiveCallback(callerInfo.number)) {
       rt.rec.status = 'rejected';
       rt.rec.endReason = 'callback_unavailable';
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
@@ -1051,14 +1071,14 @@ export class CallManager extends EventEmitter {
         rec.endReason ??= 'voicemail_greeting_timeout';
         void this.hangupCaller(rt);
       }, 60_000));
-    } else {
-      // Duration limits
-      const warnAt = Math.max(10, rec.maxDurationSec - 20) * 1000;
-      rt.timers.push(setTimeout(() => {
-        if (rt.ended || rt.rec.handoff?.state === 'connected') return;
-        this.operatorMessage(rt, 'You have about 20 seconds left on this call. Wrap up politely now, say goodbye, then call end_call.');
-        this.requestResponse(rt);
-      }, warnAt));
+    } else if (rec.maxDurationSec > 0) {
+      if (rec.maxDurationSec > 20) {
+        rt.timers.push(setTimeout(() => {
+          if (rt.ended || rt.rec.handoff?.state === 'connected') return;
+          this.operatorMessage(rt, 'You have about 20 seconds left on this call. Wrap up politely now, say goodbye, then call end_call.');
+          this.requestResponse(rt);
+        }, (rec.maxDurationSec - 20) * 1000));
+      }
       rt.timers.push(setTimeout(() => {
         if (rt.ended || rt.rec.handoff?.state === 'connected') return;
         rec.endReason ??= 'max_duration';
@@ -1196,7 +1216,6 @@ export class CallManager extends EventEmitter {
         this.requestResponse(rt);
       }
     }
-    if (config.liveListen && !rt.rec.humanHandoffMode) void this.handoffs.startListening(rt);
   }
 
   private sessionConfig(rt: Runtime) {
@@ -1501,6 +1520,14 @@ export class CallManager extends EventEmitter {
     if (!rt) throw new Error(`Call ${callId} is not active.`);
     if (rt.rec.voicemail) throw new Error('This call is taking a voicemail.');
     return this.handoffs.handoff(rt, p);
+  }
+
+  async listen(callId: string, confirm: boolean, agentId?: string) {
+    if (!confirm) throw new Error('Set confirm=true only after the owner asks to listen to this call.');
+    const rt = this.calls.get(callId);
+    const assigned = rt?.listeningAgentId ?? rt?.speech?.profile.agentId;
+    if (!rt || (assigned && assigned !== agentId)) throw new Error('This call is unavailable to this client.');
+    return this.handoffs.startListening(rt);
   }
 
   // ---- DTMF from the caller (buffered like xAI's SIP path) ----------------

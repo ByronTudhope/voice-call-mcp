@@ -27,7 +27,7 @@ the dashboard pauses edits until the bridge is ready.
 
 ## Access
 
-One administrator session lasts 30 minutes. Signing in replaces the previous session. Sign out on shared
+Sessions expire after 30 minutes without interaction. Typing, tapping or scrolling renews the session. Background updates do not. Signing in replaces the previous session. Sign out on shared
 devices. Anyone with the password can see call content and edit routing. Keep this port private.
 Changing the password ends the current session. The private `access.sqlite` database contains
 the password and client token verifiers and stays outside ordinary configuration exports.
@@ -67,18 +67,18 @@ then accepts only that origin and sets a secure cookie. Forward WebSocket upgrad
 
 The first start with the dashboard enabled imports the current trusted list and existing
 prompt files into SQLite. Changes to those source files subsequently have no effect on
-the imported records. Manage access in **Contacts** and prompts in **Instructions**.
+the imported records. Manage access in **Contacts** and prompts under **Settings → Assistant settings**.
 Review old entries before upgrading. Keep your installation files private.
 
-- **Schedules** stores named hours. Add weekdays, specific dates or several periods for a split shift.
+- **Settings → Schedules** stores named hours. Add weekdays, specific dates or several periods for a split shift.
   **Use in routing** links a schedule to a gateway. Edits affect every linked rule.
 - **Call routing → Incoming** lets you choose a gateway, set regular answering and add rules for
   saved schedules. Ring a specific extension, choose what happens if nobody answers, or go straight
-  to the assistant or voicemail. Under **Edit screening**, use the shared setting or choose a phone
+  to the assistant or voicemail. Under **Edit screening**, use the shared setting or choose a phone, assistant, voicemail
   or busy signal for unknown callers on that gateway. Screening runs before the assistant or voicemail
   answers. A rule that rings a phone still rings it first. Test a caller type against a schedule or a date in the configured
-  time zone. Individual dates take priority over date ranges, then weekly hours.
-- **Call routing → Outgoing** selects a gateway or compares prices on available gateways. Test a
+  time zone. Choose inside or outside the hours on each rule. Higher priority wins. Ties favor individual dates, then date ranges, then weekly hours.
+- **Call routing → Outgoing** uses a specific gateway, any free eligible gateway or the lowest available price. Test a
   number without placing a call. If external calling is off, the test assumes the configured
   outgoing gateways are available. Each gateway has its own limits, prices and restrictions.
 - **Settings → Gateways** connects Android phones and landline adapters. Give each a name and a
@@ -92,7 +92,7 @@ Review old entries before upgrading. Keep your installation files private.
   events to at most one connection. Sharing transcripts is a separate choice per connection.
 - **Settings → Dashboard** follows your browser’s date and time preferences unless you choose
   a region. Date entry controls follow the browser or operating system.
-- **Instructions** separates answering guidance, standing instructions, operator replies
+- **Settings → Assistant settings** separates answering guidance, standing instructions, operator replies
   and the advanced conversation template. Keep private background out of global instructions.
 - **Settings** groups controls by task. Use search to find advanced settings.
   See [how changes take effect](dashboard-settings.md).

@@ -10,6 +10,6 @@ ${RESTRICTIONS}
  same => n,Set(NUM=+\${EXTEN})
  same => n,ExecIf($["${FORMAT}" = "pstn"]?Set(NUM=${INTERNATIONAL}\${EXTEN}))
  same => n,ExecIf($["${FORMAT}" = "pstn" & "${COUNTRY}" != "" & "\${EXTEN:0:${LENGTH}}" = "${COUNTRY}"]?Set(NUM=${NATIONAL}\${EXTEN:${LENGTH}}))
- same => n,Dial(PJSIP/\${NUM}@${ENDPOINT},${TIMEOUT},S(${DURATION}))
+ same => n,Dial(PJSIP/\${NUM}@${ENDPOINT},${TIMEOUT}${DURATION})
  same => n,Hangup()
  same => n(refuse),Busy(5)

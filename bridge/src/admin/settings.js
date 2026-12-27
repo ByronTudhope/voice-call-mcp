@@ -27,15 +27,15 @@ const meta = (settings, key) => settings.fields.find(f => f.key === key);
 const get = (settings, key) => meta(settings,key).value;
 const fieldsFor = section => sections[section] || lineSections[section];
 
-export function notices(settings) {
-  if (!settings.restart) return '';
+export function notices(settings, serverPage = false) {
+  if (!settings.restart || (settings.firstSetup && !serverPage && !settings.preferences)) return '';
   const pending = settings.fields.filter(f => f.pending);
   const preferences = pending.filter(field => !field.deployment).map(field => names[field.key]).join(' · ');
   const {system,plan} = settings;
   const missing = system.unlinked ?? [];
   const incomplete = system.pending && (system.incomplete?.length || missing.length);
-  return html`<details class="pending-review" ${incomplete?'open':''}><summary>${incomplete ? 'Finish setup before installing' : settings.apply ? 'Pending changes' : 'Waiting for calls to finish'} (${pending.length + Number(settings.system.pending)})</summary>
-    ${settings.apply ? html`<p><strong>Installation</strong></p><ul>
+  return html`<details class="pending-review" ${incomplete?'open':''}><summary>${incomplete ? 'Finish phone setup' : settings.firstSetup && settings.apply ? 'Saved for phone setup' : settings.apply ? 'Review server changes' : 'Waiting for calls to finish'} (${pending.length + Number(settings.system.pending)})</summary>
+    ${settings.apply ? html`<p>${settings.firstSetup ? 'These settings will be used when you set up the phone server.' : 'These settings take effect after the server is updated.'}</p><ul>
       ${pending.filter(field => field.deployment && (!field.undoFields || field.undoFields[0] === field.key)).map(field => html`<li>${(field.undoFields || [field.key]).map(key=>names[key]).join(' + ')}
         ${field.undo ? html`<button type="button" class="link" data-do="discardPendingSetting" data-id="${field.key}"
           aria-label="Undo ${(field.undoFields || [field.key]).map(key=>names[key]).join(' and ')}">Undo</button>` : ''}</li>`)}
@@ -95,9 +95,10 @@ function choicesFor(f,settings) {
   if (key === 'VOICE_PROVIDER') return settings.voiceProviders.map(p=>[p.id,p.name]);
   if (key === 'MCP_CARRIER_CURRENCY') return Intl.supportedValuesOf('currency').map(t=>[t,t]);
   if (key.endsWith('_VOICE_LANGUAGE') || key === 'GROK_LANGUAGE_HINT') return languageOptions(value);
-  if (key === 'VOICEMAIL_MODE') return [['off','Assistant'],['always','Voicemail'],['unavailable','Ring me, then voicemail']];
+  if (key === 'VOICEMAIL_MODE') return [['off','Only when a rule selects voicemail'],['always','Answer with voicemail'],['unavailable','Ring my phone first']];
   if (['HANDOFF_TARGET','SCREENED_RING_EXTENSION'].includes(key)) {
-    return [['',key === 'HANDOFF_TARGET' ? 'No transfer phone' : 'Busy signal'],...extensionChoices(settings,value)];
+    if (key === 'HANDOFF_TARGET') return [['','No transfer phone'],...extensionChoices(settings,value)];
+    return [['','Busy signal'],['agent','Assistant'],['voicemail','Voicemail'],...extensionChoices(settings,/^\d+$/.test(value)?value:'')];
   }
   return f.options?.map(id=>[id,choices[id] || human(id)]);
 }
@@ -137,7 +138,7 @@ function field(f,settings) {
     control = html`<div class="with-unit"><input name="${key}" data-scale="${scale}" type="number" value="${Number(value)/scale}"
       min="${key === 'CALL_WEBHOOK_TIMEOUT_MS' ? 0.001 : 0}" step="any" required><span>${scale===60000?'min':'seconds'}</span></div>`;
   } else if (key.endsWith('_SECONDS')) {
-    control = durationControl(key,value,minutes.includes(key));
+    control = durationControl(key,value,minutes.includes(key),key==='MAX_CALL_SECONDS');
   } else if (key === 'VOICE_PROVIDER' && list.length === 1) {
     control = html`<strong class="provider-name">${icon('activity')}${list[0][1]}</strong>`;
   } else if (list) {
@@ -151,7 +152,7 @@ function field(f,settings) {
     const placeholder = f.configured ? 'Saved · type to replace' : key === 'DASHBOARD_PASSWORD' ?
       'Set a password' : key.endsWith('_URL') ? 'Built-in address' : 'Not set';
     if (key === 'DASHBOARD_PASSWORD' && get(settings,'DASHBOARD_ORIGIN')) hint = 'Use 16 or more characters with an HTTPS proxy.';
-    control = html`<input name="${key}" type="password" placeholder="${placeholder}" autocomplete="new-password">
+    control = html`<input name="${key}" type="${key.endsWith('_URL')?'url':'password'}" placeholder="${placeholder}" autocomplete="new-password">
       ${f.configured && key === 'XAI_API_KEY' ? check('Remove saved key','clear_' + key,false) : ''}`;
   } else {
     const numeric = /(_PORT|_CHARS|^MAX_CONCURRENT_CALLS)$|^COST_/.test(key);
@@ -165,7 +166,7 @@ function field(f,settings) {
   const reset = !secret && !toggle && fallback && fallback.length < 65 && !['OWNER_NAME','AGENT_NAME','VOICE_GREETINGS',
     'HANDOFF_TARGET','HANDOFF_ALLOWED_MODES','DENIED_PREFIXES','VOICE_LANGUAGES','VOICE_PROVIDER','AI_CALLER_ID_NAME'].includes(key);
   return html`<div class="setting ${toggle?'toggle':''}" data-key="${key}">
-    <div><label id="label-${key}" for="field-${key}">${label} ${f.pending ? html`<span class="pending">Pending</span>`:''}</label>
+    <div><label id="label-${key}" for="field-${key}">${label} ${f.pending && !settings.firstSetup ? html`<span class="pending">${f.deployment?'Saved for setup':'On next call'}</span>`:''}</label>
       ${hint ? html`<small id="hint-${key}">${hint}</small>`:''}
       ${reset ? html`<small class="default" ${value===f.fallback?'hidden':''}>${button('Reset to '+fallback,'resetField',key,'link')}</small>`:''}
     </div><div class="control">${control}</div></div>`;
@@ -200,7 +201,7 @@ export function formChanges(form) {
     else if (key === 'UPDATE_MAINTENANCE_WINDOW') value = data.get('start') || data.get('end') ? data.get('start') + '-' + data.get('end') : '';
     else if (control?.dataset.scale) value = String(Math.round(Number(value)*Number(control.dataset.scale)));
     else if (control.type === 'checkbox') value = String(control.checked);
-    else if (control.type === 'password') {
+    else if (control.type === 'password' || control.type === 'url') {
       if (data.get('clear_' + key)) value = '';
       else if (!value) continue;
     }
@@ -255,9 +256,11 @@ export function dependencies() {
   }
   show('INBOUND_DISCLOSURE_TEXT',field('DISCLOSURE_GREETING')?.querySelector('input').checked);
   show('DISCLOSURE_TEXT',field('DISCLOSURE_GREETING')?.querySelector('input').checked);
-  show('VOICEMAIL_GREETING',value('VOICEMAIL_MODE') !== 'off');
-  show('VOICEMAIL_RING_SECONDS',value('VOICEMAIL_MODE') === 'unavailable');
-  show('VOICEMAIL_MAX_SECONDS',value('VOICEMAIL_MODE') !== 'off');
+  const voicemail = field('VOICEMAIL_ENABLED')?.querySelector('input')?.checked;
+  show('VOICEMAIL_MODE',voicemail);
+  show('VOICEMAIL_GREETING',voicemail);
+  show('VOICEMAIL_RING_SECONDS',voicemail && value('VOICEMAIL_MODE') === 'unavailable');
+  show('VOICEMAIL_MAX_SECONDS',voicemail);
   show('SCREENED_RING_EXTENSION',field('INBOUND_SCREENING')?.querySelector('input').checked);
   show('UPDATE_MAINTENANCE_WINDOW',field('UPDATE_AUTO_INSTALL')?.querySelector('input').checked);
 }
@@ -268,6 +271,8 @@ export function settingsForm(settings, section, search = '') {
   const advancedOpen = search && advanced.split(' ').some(k => match(k, search));
   return html`<form id="settings" class="panel">
     <div class="panelhead"><h2>${heading}</h2>${section === 'updates' ? button('Check for updates','checkUpdates','','','refresh') : ''}</div>
+    ${section==='provider' && settings.fields.some(f=>f.deployment && ['GROK_MODE','XAI_API_KEY'].includes(f.key)) ?
+      html`<div class="line"><span>Saved voice changes</span>${button('Use for new calls','saveVoice')}</div>`:''}
     ${render(main)}
     ${advanced ? html`<details class="advanced" ${advancedOpen ? 'open' : ''}><summary>Advanced</summary>${render(advanced)}</details>` : ''}
     <div class="savebar"><span class="error" role="alert"></span><button class="primary" disabled>Save changes</button></div>
@@ -277,13 +282,13 @@ export function settingsForm(settings, section, search = '') {
 function match(key,query) {
   return [names[key],key,hints[key]].join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }
-const parents = {voice:'profiles',greetings:'profiles',disclosure:'profiles',provider:'accounts',outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
+const parents = {assistant:'profiles',prompts:'profiles',presets:'accounts',voice:'accounts',greetings:'profiles',disclosure:'profiles',provider:'accounts',outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
 export function sectionMenu(current,query = '') {
   const selected = parents[current] || current;
   const item = id=>{
     const [label,glyph,main,advanced] = fieldsFor(id);
     const synonyms = {gateways:'android landline gateway rates costs calling limits',extensions:'phones siperb extension',
-      assistants:'notifications webhook openclaw dots hermes',providers:'siperb',voice:'language'};
+      assistants:'notifications webhook openclaw dots hermes',profiles:'instructions assistant name guidance',accounts:'languages voice presets',providers:'siperb',voice:'language'};
     const matches = (main + ' ' + advanced).split(' ').filter(k=>k && match(k,query));
     if (query && !matches.length && ![label,synonyms[id]].join(' ').toLowerCase().includes(query.toLowerCase())) return [];
     return html`<button type="button" data-do="section" data-id="${id}" class="nav ${id === selected?'current':''}" aria-pressed="${id === selected}">
@@ -301,12 +306,16 @@ export function sectionMenu(current,query = '') {
 
 export function settingsPage(settings,current,search = '') {
   const parent = parents[current];
-  const panel = ['profiles','presets','accounts'].includes(current) ? libraryPanel(settings,current) :
+  const panel = current==='schedules' ? html`<div class="panel"><div class="panelhead"><h2>Schedules</h2>${button('New schedule','schedule','','primary','add')}</div></div><div id="scheduleList" class="stack"></div>` :
+    current==='prompts' ? html`<div id="instructions" class="stack"></div>` :
+    ['profiles','presets','accounts'].includes(current) ? libraryPanel(settings,current) :
     current==='retention' ? retentionPanel(settings.retention) :
     ['gateways','extensions','providers','assistants'].includes(current) ? equipmentPanel(settings,current) : settingsForm(settings,current,search);
-  return html`${notices(settings)}<div class="settings-layout">
+  return html`${notices(settings,current==='phones')}<div class="settings-layout">
     <div class="settings-menu">${finder('fieldSearch','Find a setting',search)}<div id="sections">${sectionMenu(current,search)}</div></div>
     <div class="stack">${parent ? link('← '+sections[parent][0],'section',parent):''}${panel}
+      ${current==='provider'?html`<section class="panel"><div class="line">${link('Voice & languages','section','voice')}</div></section>`:''}
+      ${current==='phones' && !settings.apply ? html`<details class="panel setup-help"><summary>How to connect Asterisk</summary><ol>${settings.notices.map(t=>html`<li>${t}</li>`)}</ol></details>` : ''}
       ${current==='dashboard'?passwordSection():current==='assistants'?clientsSection(settings):''}
     </div></div>`;
 }

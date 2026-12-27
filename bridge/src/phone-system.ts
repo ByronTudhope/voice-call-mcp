@@ -15,16 +15,25 @@ const number = z.string().regex(/^[1-9]\d{2,5}$/).refine(v => v !== '600');
 const username = z.string().regex(/^[A-Za-z0-9_.+-]{1,80}$/);
 const password = z.string().regex(/^[a-zA-Z0-9_@+.,:%=/-]{0,160}$/);
 const countries = z.array(z.string().refine(code => /^\+\d+$/.test(code) && countryCodes.has(code.slice(1)))).max(240);
+const currencies = new Set(Intl.supportedValuesOf('currency'));
+const deviceHost = z.string().trim().max(253).refine(value => {
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(value) || /^(localhost(?:\..*)?|127\.|0\.0\.0\.0)/i.test(value)) return false;
+  return !/^[\d.]+$/.test(value) || z.ipv4().safeParse(value).success;
+});
 const gateway = z.strictObject({
   id, name, kind:z.enum(['android','landline']),
   endpoint:z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,48}$/), username, password,
   incoming:z.boolean(), outgoing:z.boolean(), profileId:optionalId.optional(), setupFingerprint:z.string().max(64).optional(),
-  screening:z.union([z.enum(['shared','busy']),number]).optional(),
+  screening:z.union([z.enum(['shared','busy','agent','voicemail']),number]).optional(),
   dialFormat:z.enum(['e164','pstn']), callback:z.string().regex(/^(?:\+[1-9]\d{7,14})?$/),
+  currency:z.string().refine(value=>currencies.has(value)).optional(),
+  nationalPrefix:z.string().regex(/^\d{0,5}$/).optional(), internationalPrefix:z.string().regex(/^\d{1,5}$/).optional(),
+  deviceAddress:deviceHost.optional(), ataIp:z.ipv4().refine(value=>!value.startsWith('127.') && value !== '0.0.0.0').optional(),
+  transport:z.enum(['udp','tcp']).optional(),
   allow:countries, block:countries, denied:z.array(z.string().regex(/^\+[1-9]\d{0,14}$/)).max(150),
   rates:z.string().max(30000), assistantId:optionalId, notifications:z.boolean().default(true),
   limits:z.strictObject({
-    defaultSeconds:z.int().min(1).max(2147483), maxSeconds:z.int().min(1).max(2147483),
+    defaultSeconds:z.int().min(1).max(2147483), maxSeconds:z.int().min(0).max(2147483).default(3600),
     simultaneous:z.int().min(1).max(128), ringSeconds:z.int().min(1).max(3600),
   }),
 });
@@ -48,7 +57,7 @@ const assistant = z.strictObject({
   timeoutSeconds:z.int().min(1).max(25).optional(),
 });
 const policy = z.strictObject({
-  mode:z.enum(['fixed','auto']), fixed:optionalId, fallback:optionalId, assistantId:optionalId,
+  mode:z.enum(['fixed','auto','any']), fixed:optionalId, fallback:optionalId, assistantId:optionalId,
 });
 export const profileSchema = z.strictObject({
   gateways:z.array(gateway).max(64), extensions:z.array(extension).max(150),
@@ -68,6 +77,9 @@ export function validateSystem(input:unknown, draft = false): PhoneSystem {
       password:'Enter a phone password using letters, digits or _ @ + . , : % = / -',
       username:'Use letters, digits or + . _ - in the username.', endpoint:'Start the sign-in name with a letter. Use letters, digits, dots, dashes or underscores.',
       callback:'Include the country code starting with +.', url:'Enter an HTTP or HTTPS address without credentials.',
+      currency:'Choose a supported currency.', deviceAddress:'Enter an address the gateway can reach, without a scheme or port.',
+      ataIp:'Enter the adapter’s LAN IPv4 address.', nationalPrefix:'Enter up to five digits for the domestic prefix.',
+      internationalPrefix:'Enter one to five digits for the international prefix.',
       simultaneous:'Choose between 1 and 128 simultaneous calls.', ringSeconds:'Choose a ring time between 1 and 3,600 seconds.',
     };
     throw new Error(Object.hasOwn(fields,key) ? fields[key] : 'Check the phone settings and try again.');
@@ -92,10 +104,11 @@ export function validateSystem(input:unknown, draft = false): PhoneSystem {
     throw new Error('This assistant is still assigned. Change the assignment first.');
   }
   for (const g of gateways) {
-    if (g.screening && !['shared','busy'].includes(g.screening) && !extensions.some(e=>e.number === g.screening)) {
+    if (g.screening && !['shared','busy','agent','voicemail'].includes(g.screening) && !extensions.some(e=>e.number === g.screening)) {
       throw new Error('This gateway needs a phone for unknown callers. Change its screening settings first.');
     }
-    if (g.limits.defaultSeconds > g.limits.maxSeconds) throw new Error('The starting time limit cannot exceed the maximum.');
+    if (g.ataIp && g.kind !== 'landline') throw new Error('The ATA address belongs to a landline gateway.');
+    if (g.limits.maxSeconds && g.limits.defaultSeconds > g.limits.maxSeconds) throw new Error('The starting time limit cannot exceed the maximum.');
     if (g.block.some(code => g.allow.includes(code))) throw new Error('Remove calling codes that are both allowed and blocked.');
     readRates(g.rates,'gateway prices');
   }
@@ -114,8 +127,10 @@ export function managedGateways(profile:PhoneSystem, currency:string):GatewayCon
   if (!Intl.supportedValuesOf('currency').includes(currency)) throw new Error('Invalid MCP_CARRIER_CURRENCY');
   const { mode, fixed, fallback } = profile.policy;
   return { managed:true, mode, fixed, fallback:fallback || undefined, currency,
-    lines:profile.gateways.map(({id,name,kind,endpoint,incoming,outgoing,screening,dialFormat,allow,block,denied,rates,limits,assistantId}) =>
-      ({id,name,kind,endpoint,incoming,screening,enabled:outgoing,dialFormat,allow,block,denied,rates:readRates(rates,'gateway prices'),limits,assistantId})),
+    lines:profile.gateways.map(({id,name,kind,endpoint,incoming,outgoing,screening,dialFormat,allow,block,denied,rates,limits,assistantId,
+      currency,nationalPrefix,internationalPrefix}) =>
+      ({id,name,kind,endpoint,incoming,screening,enabled:outgoing,dialFormat,allow,block,denied,rates:readRates(rates,'gateway prices'),limits,assistantId,
+        currency,nationalPrefix,internationalPrefix})),
   };
 }
 
@@ -156,7 +171,7 @@ export function legacySystem(env:NodeJS.ProcessEnv, names:Record<string,string>)
       incoming:on(env[prefix+'ENABLED']), outgoing:line.enabled && on(env.ANDROID_GW_ENABLED),
       callback:clean(env[key+'CALLBACK_NUMBER']), dialFormat:line.dialFormat, allow:line.allow, block:line.block,
       denied:[], rates:env[key+'RATES'] || '', assistantId:'', notifications:true,
-      limits:{ defaultSeconds:Number(env.DEFAULT_CALL_SECONDS || 300), maxSeconds:Number(env.MAX_CALL_SECONDS || 900),
+      limits:{ defaultSeconds:Number(env.DEFAULT_CALL_SECONDS || 300), maxSeconds:Number(env.MAX_CALL_SECONDS || 3600),
         simultaneous:1, ringSeconds:Number(env.RING_TIMEOUT_SECONDS || 30) },
     });
   }

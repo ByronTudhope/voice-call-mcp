@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
 import type { Ari } from '../src/ari.ts';
-import { previewSchedule, readSchedule } from '../src/schedules.ts';
+import { previewLocal, previewSchedule, readSchedule } from '../src/schedules.ts';
 import { testDataDir } from './test-data.ts';
 
 const base = { line: 'android', name: 'Office', route: 'direct', target: '1005' };
@@ -31,11 +31,34 @@ assert.throws(() => parse(holiday, { ...holiday, date: '2026-12-28', through: '2
 for (const patch of [{ target: '1002' }, { days: [0] }, { date: '2026-03-32' }, { route: 'ring-first' }, { start: '24:00' }]) {
   assert.throws(() => parse({ ...night, ...patch }));
 }
+const schedules = [
+  {id:'week',name:'Office hours',periods:[{days:[1],start:'22:00',end:'02:00'},{days:[3],start:'09:00',end:'17:00'}]},
+  {id:'holiday',name:'Holiday',periods:[{date:'2026-12-28'}]},
+  {id:'second',name:'Second window',periods:[{days:[1],start:'21:00',end:'23:00'}]},
+];
+const first = {line:'android',scheduleId:'week',route:'direct',target:'1005'};
+const outside = {line:'android',scheduleId:'week',scheduleMatch:'outside',route:'voicemail'};
+const dated = {line:'android',scheduleId:'holiday',route:'agent'};
+const second = {line:'android',scheduleId:'second',route:'voicemail'};
+const plan = (...rules:unknown[]) => readSchedule(JSON.stringify({schedules,rules}));
+const match = (rules:ReturnType<typeof plan>, local:string) => previewLocal(rules,'android',local,'UTC');
+const inverse = plan(first,outside);
+assert.equal(match(inverse,'2026-12-28T21:59').ordinary,'voicemail');
+assert.equal(match(inverse,'2026-12-28T22:00').ordinary,'direct');
+assert.equal(match(inverse,'2026-12-29T01:59').ordinary,'direct');
+assert.equal(match(inverse,'2026-12-29T02:00').rule?.ruleId,'android/week/outside');
+assert.equal(match(inverse,'2026-12-30T11:00').ordinary,'direct');
+assert.equal(match(plan(first,dated),'2026-12-28T22:30').ordinary,'agent');
+assert.equal(match(plan({...first,priority:10},dated),'2026-12-28T22:30').ordinary,'direct');
+assert.equal(match(plan(first,second),'2026-12-28T22:30').ordinary,'direct');
+assert.equal(match(plan(second,first),'2026-12-28T22:30').ordinary,'voicemail');
+assert.throws(() => plan(first,{...first,scheduleMatch:'inside'}),/already/);
 
 Object.assign(process.env, { DATA_DIR: testDataDir(), CALL_WEBHOOK_URL: '', INBOUND_SCREENING: 'true',
   VOICEMAIL_RING_SECONDS: '0', INBOUND_ANSWER_DELAY_MS: '0', SCREENED_RING_EXTENSION: '1005' });
 const { CallManager } = await import('../src/calls.ts');
 const { config } = await import('../src/config.ts');
+const { screeningFor } = await import('../src/gateways.ts');
 const { closeStore, database, saveSetting } = await import('../src/store.ts');
 saveSetting('INBOUND_SCHEDULE', JSON.stringify(rules));
 assert.throws(() => saveSetting('INBOUND_SCHEDULE', 'invalid'));
@@ -76,6 +99,29 @@ assert.equal((await inbound('scheduled-ring', 'voicemail'))[0], 'answer');
 assert.equal([...calls.calls.values()].at(-1)?.rec.voicemail, true);
 assert.equal((await inbound('scheduled-ring', 'agent'))[0], 'answer');
 assert.equal([...calls.calls.values()].at(-1)?.rec.voicemail, undefined);
+expected = false;
+config.inboundSchedule = [];
+config.unknownCallerAction = 'voicemail';
+assert.equal((await inbound('from-android-gw'))[0], 'answer');
+assert.equal([...calls.calls.values()].at(-1)?.rec.voicemail, true);
+config.voicemailEnabled = false;
+assert.deepEqual(await inbound('from-android-gw'), ['hangup']);
+config.unknownCallerAction = 'agent';
+assert.equal((await inbound('from-android-gw'))[0], 'answer');
+assert.equal([...calls.calls.values()].at(-1)?.rec.voicemail, undefined);
+config.unknownCallerAction = 'voicemail';
+config.inboundSchedule = parse({ ...daily, route:'ring-first', fallback:'agent' });
+assert.deepEqual(await inbound('from-android-gw'), ['scheduled-ring:1005*30*cellular*agent']);
+assert.deepEqual(await inbound('scheduled-ring','agent'), ['hangup']);
+const defaultLine = config.gateways.lines[0];
+assert.equal(screeningFor(config,{...defaultLine,screening:'agent'}).unknownAction,'agent');
+assert.equal(screeningFor(config,{...defaultLine,screening:'shared'}).unknownAction,'voicemail');
+assert.equal(screeningFor(config,{...defaultLine,screening:'busy'}).screening,true);
+saveSetting('INBOUND_SCHEDULE', JSON.stringify({schedules,rules:[first,{...outside,priority:15}]}));
+const recordedRules = database().prepare('SELECT id,schedule_match,priority FROM incoming_rules ORDER BY id').all();
+assert.deepEqual(recordedRules.map(row=>[row.id,row.schedule_match,row.priority]),[
+  ['android/week','inside',0],['android/week/outside','outside',15],
+]);
 await calls.shutdown();
 closeStore();
 console.log('PASS schedules, DST, callback priority and screened fallbacks');

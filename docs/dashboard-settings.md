@@ -4,6 +4,10 @@ Choose one section in **Settings**. Search includes advanced controls and techni
 Use **Reset** to restore the value shown on that control. Save applies
 only the fields you edited. Keep secret inputs empty to leave credentials unchanged.
 
+## First phone setup
+
+Choose **Phone server/PBX** and enter the Asterisk address and account. Save phone settings as you go. When ready, open the setup summary on that page and follow its installation steps. Device setup shows the address the phone can reach. Use **Settings → Schedules** to define hours and **Call routing** to set priority or match outside those hours.
+
 ## Preferences
 
 The dashboard stores bridge preferences in `data/voice.sqlite`. This includes names, voice,
@@ -19,13 +23,13 @@ The overview shows active routing. The simulator includes saved changes awaiting
 
 ## Assistants and voice accounts
 
-Under **Voice providers**, add the account and choose Test or Live. A live account needs its own key.
+Under **Voice providers**, choose an account to edit its voices and languages. Test or Live mode and the API key take effect for new calls without reinstalling the phone server. A live account needs its own key.
 Use **Voice presets** to save a voice, model, language hint, interruption behavior and greeting delay.
 Several assistants can share a preset. The editor names the affected assistants before you save.
 Provider keys are stored in the private `voice-keys.sqlite` file, separately from call history.
 
 In **Assistant profiles**, choose a preset or use the existing shared voice. Choose the connected agent
-and event recipient independently. Under **Instructions**, select the name of the assistant to edit.
+and event recipient independently. Under **Assistant settings**, select the name of the assistant to edit.
 Each call takes a snapshot of its profile when it starts. Owner background is restricted to outgoing
 calls explicitly identified as calls to the owner.
 
@@ -44,12 +48,29 @@ An unrestricted extension allowlist becomes individual permissions on imported e
 Gateways, SIP providers, extensions, assistant connections and outgoing policies are versioned
 in `data/phone-system.sqlite`. It contains private account credentials. Keep the file owner-only
 (mode 600) and out of exports. Repair or remove unfinished accounts before installation.
-Select **Device setup** next to a gateway to see its registration and forwarding values.
-The device still needs to be configured by hand. A password, destination or address change invalidates
-the confirmation. Registration is reported separately in Overview.
+Save a gateway or select **Device setup** next to it to see the registration and forwarding values.
+Enter them by hand in Voice SIP Agent on Android or in **FXO Port** on a landline adapter.
+An ATA address helps you find its settings page. Use the SIP server address that reaches Asterisk
+from the device’s network. If the host is configured for loopback only, enter a reachable address.
+A password, destination, address or transport change invalidates setup confirmation.
+Overview reports registration separately.
+
+**Allow incoming calls** controls whether the gateway accepts calls from its connected line.
+It can ring an extension, answer unknown callers using the assistant, send them to enabled voicemail
+or return busy. **Allow outgoing calls** controls whether the same gateway can carry calls out.
+The system must also permit external calling. Use **Associated phone number** for the number a person
+can call back. **Select agent** chooses the notification recipient for the line. Calls without a line or
+profile assignment use the shared recipient if one is selected.
+
+Gateways inherit the system currency and dialling prefixes until you override them. **Lowest available price**
+compares only prices in the same currency. When available prices use different currencies, it uses an eligible
+preferred gateway or asks you to choose one. **Any free gateway** uses a permitted online gateway with
+capacity and tries the preferred gateway first when available. Extensions dialling externally through the PBX
+directly use the preferred gateway.
 
 Changing a provider’s address, adapter or port clears the passwords of its linked extensions in the draft.
-A new assistant URL needs its own credentials.
+A new agent notification URL needs its own credentials. Leave the URL field empty when retaining
+the saved address. When adding an extension, leave its number empty to assign the next unused number.
 
 A saved draft can be simulated. The bridge and renderer use only the version selected by
 `PHONE_SYSTEM_REVISION` in the host environment. Leave this value to the installer.

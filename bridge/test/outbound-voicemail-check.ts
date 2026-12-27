@@ -210,7 +210,9 @@ try {
     f.transcript('Hello?');
     await sleep(420);
     assert.equal(f.rec.outboundVoicemail?.reason, 'human_answer');
-    assert.equal(f.ari.originated.length, 2, 'owner listen begins only after a likely human answer');
+    assert.equal(f.ari.originated.length, 1, 'a human answer does not ring the listening phone');
+    assert.equal(await f.calls.listen(f.rec.id, true), 'ringing');
+    assert.equal(f.ari.originated.length, 2);
     assert.equal(force(f.speaker())[0]?.item?.content[0].text, config.disclosure);
     await f.calls.shutdown();
   }

@@ -10,6 +10,9 @@ export interface Gateway {
   incoming?: boolean;
   screening?: string;
   assistantId?: string;
+  currency?: string;
+  nationalPrefix?: string;
+  internationalPrefix?: string;
   denied?: string[];
   limits?: { defaultSeconds:number; maxSeconds:number; simultaneous:number; ringSeconds:number };
   enabled: boolean;
@@ -20,10 +23,10 @@ export interface Gateway {
   rates: Rate[];
 }
 
-// An individual gateway can send unknown callers to a phone or reject
-// them. Only the shared policy can allow them through to the assistant.
-export function screeningFor(policy:{ inboundScreening:boolean; screenedRingExtension:string }, line?:Gateway) {
+export function screeningFor(policy:{ inboundScreening:boolean; screenedRingExtension:string; unknownCallerAction?:'agent'|'voicemail' }, line?:Gateway) {
   const choice = line?.screening;
+  const action = !choice || choice === 'shared' ? policy.unknownCallerAction : choice;
+  if (action === 'agent' || action === 'voicemail') return { screening:false,screenedTarget:'',unknownAction:action };
   if (!choice || choice === 'shared') return { screening:policy.inboundScreening, screenedTarget:policy.screenedRingExtension };
   return { screening:true, screenedTarget:choice === 'busy' ? '' : choice };
 }
@@ -58,7 +61,7 @@ function countries(value: string | undefined, key: string): string[] {
 
 export interface GatewayConfig {
   managed?: boolean;
-  mode: 'fixed' | 'auto';
+  mode: 'fixed' | 'auto' | 'any';
   fixed: GatewayId;
   fallback?: GatewayId;
   currency: string;
@@ -67,7 +70,7 @@ export interface GatewayConfig {
 
 export function readGateways(env: NodeJS.ProcessEnv): GatewayConfig {
   const mode = env.MCP_GATEWAY_MODE || 'fixed';
-  if (mode !== 'auto' && mode !== 'fixed') throw new Error('Invalid MCP_GATEWAY_MODE');
+  if (mode !== 'auto' && mode !== 'fixed' && mode !== 'any') throw new Error('Invalid MCP_GATEWAY_MODE');
   const fallback = env.MCP_GATEWAY_FALLBACK || undefined;
   if (fallback !== undefined && fallback !== 'android' && fallback !== 'landline') throw new Error('Invalid MCP_GATEWAY_FALLBACK');
   const currency = env.MCP_CARRIER_CURRENCY || 'USD';
@@ -135,8 +138,10 @@ export function fixedGateway(e164: string, policy: Policy): Gateway {
 export interface GatewayChoice {
   line: Gateway;
   rate?: Rate;
-  reason: 'fixed' | 'lowest_rate' | 'primary_tie' | 'unpriced_fallback';
+  reason: 'fixed' | 'lowest_rate' | 'primary_tie' | 'unpriced_fallback' | 'any_available' | 'preferred_currency';
 }
+
+export const gatewayCurrency = (line:Gateway, config:GatewayConfig) => line.currency ?? config.currency;
 
 export async function availableGateways(
   e164: string, policy: Policy, ari: Pick<Ari, 'connected' | 'endpoint'>,
@@ -160,12 +165,21 @@ export function chooseGateway(e164: string, gateways: GatewayConfig, available: 
   const { mode, fixed, fallback } = gateways;
   if (!available.length) throw new Error('No permitted gateway is online and idle.');
   if (mode === 'fixed') return { line: available[0], rate: lookupRate(available[0], e164), reason: 'fixed' };
+  if (mode === 'any') {
+    const line = available.find(candidate=>candidate.id === fixed) ?? available[0];
+    return { line,rate:lookupRate(line,e164),reason:'any_available' };
+  }
 
   const priced = available.flatMap(line => {
     const rate = lookupRate(line, e164);
     return rate ? [{ line, rate }] : [];
   });
   if (priced.length) {
+    if (new Set(priced.map(p=>gatewayCurrency(p.line,gateways))).size > 1) {
+      const preferred = priced.find(p=>p.line.id===fixed);
+      if (!preferred) throw new Error('Available prices use different currencies. Choose a preferred gateway or allow any free gateway.');
+      return { ...preferred,reason:'preferred_currency' };
+    }
     const lowest = Math.min(...priced.map(p => p.rate.perMinute));
     const best = priced.filter(p => p.rate.perMinute === lowest);
     const choice = best.find(p => p.line.id === fixed) ?? best[0];

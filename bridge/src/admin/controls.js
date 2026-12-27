@@ -30,10 +30,13 @@ export function unknownCallerAction(settings,mode = 'shared') {
   const get = key => settings.fields.find(f=>f.key===key).value;
   const shared = mode === 'shared';
   if (shared && get('INBOUND_SCREENING')!=='true') return 'Same as trusted callers';
-  const number = shared ? get('SCREENED_RING_EXTENSION') : mode;
-  if (!number || number==='busy') return 'Busy signal';
-  const phone = settings.system.extensions.find(e=>e.number===number);
-  return 'Ring ' + (phone ? phone.name+' ('+number+')' : 'extension '+number);
+  const choice = shared ? get('SCREENED_RING_EXTENSION') : mode;
+  if (!choice || choice==='busy') return 'Busy signal';
+  if (choice==='agent') return 'Assistant';
+  if (choice==='voicemail') return settings.fields.some(f=>f.key==='VOICEMAIL_ENABLED' && f.value==='false') ?
+    'Busy signal · Voicemail off' : 'Voicemail';
+  const phone = settings.system.extensions.find(e=>e.number===choice);
+  return 'Ring ' + (phone ? phone.name+' ('+choice+')' : 'extension '+choice);
 }
 
 export const lengthText = value => {
@@ -42,12 +45,13 @@ export const lengthText = value => {
   return [minutes && (minutes + (minutes === 1 ? ' minute' : ' minutes')),
     (seconds || !minutes) && (seconds + (seconds === 1 ? ' second' : ' seconds'))].filter(Boolean).join(' ');
 };
-export function durationOptions(value,minutes = false) {
+export function durationOptions(value,minutes = false,unlimited = false) {
   const choices = minutes ? [1,2,3,5,10,15,20,30,45,60,90,120,180].map(n=>n*60) : [5,10,15,20,25,30,40,45,60,90,120,180];
-  return [...new Set([...choices,+value])].sort((a,b)=>a-b).map(t=>[String(t),lengthText(t)]);
+  if (unlimited) choices.unshift(0);
+  return [...new Set([...choices,+value])].sort((a,b)=>a-b).map(t=>[String(t),unlimited && t === 0 ? 'No limit' : lengthText(t)]);
 }
-export const durationMenu = (label,name,value,minutes = false) => select(label,name,durationOptions(value,minutes),String(value));
-export const durationControl = (key,value,minutes) => html`<select name="${key}">${options(durationOptions(value,minutes),value)}</select>`;
+export const durationMenu = (label,name,value,minutes = false,unlimited = false) => select(label,name,durationOptions(value,minutes,unlimited),String(value));
+export const durationControl = (key,value,minutes,unlimited = false) => html`<select name="${key}">${options(durationOptions(value,minutes,unlimited),value)}</select>`;
 
 export function switchRow(label,name,checked,hint) {
   return html`<label class="switch-row"><span>${label}${hint ? html`<small>${hint}</small>`:''}</span>

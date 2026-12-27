@@ -13,15 +13,13 @@ function fatal(msg: string, code = 78): never {
   process.exit(code);
 }
 
-if (config.mode === 'live' && !config.xaiKey) {
-  fatal('GROK_MODE=live but XAI_API_KEY is not set. Add it to .env (./scripts/set-xai-key.sh), or set GROK_MODE=mock to test without it.');
-}
 // A first installation can configure the phone server from the dashboard.
 // A partially configured media connection must never accept calls.
 const phoneReady = !!config.ariPassword && !!config.mediaPassword;
 if (!!config.ariPassword !== !!config.mediaPassword) fatal('Configure both phone server and media passwords.');
 if (config.mcpToken && config.mcpToken.length < 32) fatal('MCP_TOKEN is too short. Run ./scripts/init-env.sh.');
 try { database(); recoverCallbacks(); } catch (e: any) { fatal(e.message); }
+if (config.mode==='live' && !config.xaiKey) fatal('Add the live voice API key or select Test in Voice providers.');
 log('main', 'Starting Voice Calls');
 const ari = new Ari(config.ariUrl, config.ariUser, config.ariPassword, config.ariApp);
 const calls = new CallManager(ari);

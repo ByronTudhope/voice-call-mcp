@@ -11,7 +11,7 @@ import { listContacts, listSuggestions, saveContact, removeDashboardContact, edi
 import { expectationSchema, expectCall, listCallbacks } from '../callbacks.ts';
 import { legacySystem } from '../phone-system.ts';
 import { previewLocal, previewSchedule } from '../schedules.ts';
-import { availableGateways, chooseGateway, permitsNumber, screeningFor } from '../gateways.ts';
+import { gatewayCurrency, availableGateways, chooseGateway, permitsNumber, screeningFor } from '../gateways.ts';
 import { carrierEstimate, lookupRate } from '../rates.ts';
 import { libraryEdit, selectedProfile, voiceLibrary } from '../profiles.ts';
 import { equipmentEdit } from './equipment.ts';
@@ -50,7 +50,7 @@ function routeView(current: typeof config, line:string, date:Date|string) {
   const assistant = selectedProfile(current.system,line,preview.rule?.profileId);
   return {
     ...preview,
-    voicemail: current.voicemailMode, target: current.handoffTarget, seconds: current.voicemailRingSeconds,
+    voicemailEnabled: current.voicemailEnabled, voicemail: current.voicemailMode, target: current.handoffTarget, seconds: current.voicemailRingSeconds,
     ...screeningFor(current,current.gateways.lines.find(g=>g.id===line)), agent: assistant?.name ?? current.agentName,
   };
 }
@@ -235,7 +235,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
         const { lines, currency, mode, fixed } = draft.gateways;
         const outgoing = lines.filter(line=>line.enabled);
         const permitted = outgoing.filter(line=>permitsNumber(line,data.destination));
-        const prices = outgoing.map(line=>({id:line.id,allowed:permitted.includes(line),rate:lookupRate(line,data.destination)}));
+        const prices = outgoing.map(line=>({id:line.id,currency:gatewayCurrency(line,draft.gateways),allowed:permitted.includes(line),rate:lookupRate(line,data.destination)}));
         const candidates = mode === 'fixed' ? permitted.filter(line=>line.id === fixed) : permitted;
         if (!candidates.length) {
           const reason = !outgoing.length ? 'No gateways have outgoing calls enabled.' :
@@ -250,8 +250,11 @@ export function adminApi(calls: CallManager, ari: Ari) {
           const available = preview ? candidates : await availableGateways(data.destination, draft, ari);
           if (!available.length) return { prices,currency,reason:'The selected gateways are busy or offline.' };
           const { line, reason } = chooseGateway(data.destination, draft.gateways, available);
-          return { prices, currency, selected: line.id, reason, preview };
+          return { prices, currency:gatewayCurrency(line,draft.gateways), selected: line.id, reason, preview };
         } catch {
+          if (mode === 'auto' && new Set(prices.filter(p=>p.allowed && p.rate).map(p=>p.currency)).size>1) {
+            return {prices,currency,reason:'Prices use different currencies. Choose a preferred gateway or use any free gateway.'};
+          }
           return { prices, currency, reason: preview ? 'Add a matching price or choose a backup gateway.' :
             'No available gateway matches. Check registrations, prices and your backup gateway.' };
         }

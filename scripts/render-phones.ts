@@ -14,6 +14,11 @@ const digits = (n:number) => {
   if (!Number.isSafeInteger(n) || n < 1 || n > 2147483) throw new Error('Check the calling limits.');
   return String(n);
 };
+const callDuration = (line:number, system:number) => {
+  const limits = [line,system].map(value=>value === 0 ? Infinity : Number(digits(value)));
+  const duration = Math.min(...limits);
+  return Number.isFinite(duration) ? duration : 0;
+};
 const credential = (value:string) => safe(value,/^[a-zA-Z0-9_@+.,:%=/-]{1,160}$/);
 const extension = (value:string) => safe(value,/^[1-9]\d{2,5}$/);
 const label = (value:string) => safe(value,/^[a-z][a-z0-9-]{0,50}$/);
@@ -49,7 +54,9 @@ function render(system:PhoneSystem, out:string, revision:string) {
     DENIED_PREFIXES_RE:safe(env.DENIED_PREFIXES_RE,/^[1-9]\d{0,14}(?:\|[1-9]\d{0,14})*$/),
   };
   const enabled = env.ENABLE_REAL_WORLD_DIALLING === 'true';
-  const sharedScreening = safe(env.SCREENED_RING_EXTENSION || '',/^(?:\d{3,7})?$/);
+  const screeningExtension = (value = '') => ['agent','voicemail','busy'].includes(value) ? '' :
+    safe(value,/^(?:\d{3,7})?$/);
+  const sharedScreening = screeningExtension(env.SCREENED_RING_EXTENSION);
   const providerAccounts = system.extensions.filter(e=>e.providerId);
   if (providerAccounts.length) pjsip.push(part('tls',{HOST_LAN_IP:host}));
   for (const phone of system.extensions) {
@@ -83,16 +90,17 @@ function render(system:PhoneSystem, out:string, revision:string) {
   for (const gateway of system.gateways) {
     if (gateway.incoming !== true && gateway.outgoing !== true) continue;
     const id = label(gateway.id);
+    const duration = callDuration(gateway.limits.maxSeconds, Number(env.MAX_CALL_SECONDS || 3600));
     const fields = {ENDPOINT:safe(gateway.endpoint,/^[a-zA-Z][a-zA-Z0-9_.-]{0,48}$/),USERNAME:safe(gateway.username)};
     pjsip.push(part('local',{ ...fields, PASSWORD:credential(gateway.password),CONTEXT:'from-line-' + id,
       MEDIA_ADDRESS:host, IDENTITY:'trust_id_inbound=yes\nidentify_by=username,auth_username',
       EXPIRY:gateway.kind === 'landline' ? 'default_expiration=120\nmaximum_expiration=180' : '',
     }));
     const target = !gateway.screening || gateway.screening === 'shared' ? sharedScreening :
-      gateway.screening === 'busy' ? '' : extension(gateway.screening);
+      screeningExtension(gateway.screening);
     if (target && !system.extensions.some(phone => phone.number === target)) throw new Error('Choose a screening extension.');
     routes.push(part('incoming',{ ID:id,USERNAME:fields.USERNAME,SCREENED_TARGET:target,LIMIT:digits(gateway.limits.simultaneous),
-      INCOMING:String(gateway.incoming === true),DURATION:digits(Math.min(gateway.limits.maxSeconds, Number(env.MAX_CALL_SECONDS || 900))) }));
+      INCOMING:String(gateway.incoming === true),DURATION:String(duration) }));
     if (!enabled || gateway.outgoing !== true) continue;
     const allow = gateway.allow.map(prefix);
     const blocked = [...gateway.block,...gateway.denied].map(prefix);
@@ -101,8 +109,10 @@ function render(system:PhoneSystem, out:string, revision:string) {
       ...(blocked.length ? [` same => n,GotoIf(\${REGEX("^(${blocked.join('|')})" \${EXTEN})}?refuse)`] : []),
     ];
     routes.push(part('outgoing',{...dial, ...fields, ID:id,FORMAT:gateway.dialFormat==='pstn'?'pstn':'e164',
+      INTERNATIONAL:safe(gateway.internationalPrefix ?? dial.INTERNATIONAL,/^\d{1,5}$/),
+      NATIONAL:safe(gateway.nationalPrefix ?? dial.NATIONAL,/^\d{0,5}$/),
       LIMIT:digits(gateway.limits.simultaneous),TIMEOUT:digits(gateway.limits.ringSeconds),
-      DURATION:digits(Math.min(gateway.limits.maxSeconds, Number(env.MAX_CALL_SECONDS || 900))),RESTRICTIONS:restrictions.join('\n')}));
+      DURATION:duration ? ',S(' + duration + ')' : '',RESTRICTIONS:restrictions.join('\n')}));
   }
 
   const selected = system.gateways.find(g=>g.id === system.policy.fixed && g.outgoing === true);

@@ -8,7 +8,7 @@ import { readGreetings } from './greetings.ts';
 // Only bridge preferences can come from SQLite. Keep deployment, credentials,
 // dialling permissions and features requiring explicit opt-in in the environment.
 export const settingKeys = new Set([
-  'VOICE_PROVIDER', 'DASHBOARD_DATE_FORMAT', 'VOICEMAIL_MODE', 'HANDOFF_TARGET', 'LIVE_LISTEN_TAKEOVER_KEY',
+  'PBX_TYPE', 'GROK_MODE', 'VOICEMAIL_ENABLED', 'VOICE_PROVIDER', 'DASHBOARD_DATE_FORMAT', 'VOICEMAIL_MODE', 'HANDOFF_TARGET', 'LIVE_LISTEN_TAKEOVER_KEY',
   'MCP_ANDROID_CALLBACK_NUMBER', 'MCP_LANDLINE_CALLBACK_NUMBER',
   'MCP_ANDROID_RATES', 'MCP_LANDLINE_RATES', 'MCP_CARRIER_CURRENCY',
   'INBOUND_SCHEDULE', 'GROK_MODEL', 'GROK_VOICE', 'GROK_LANGUAGE_HINT', 'GROK_TOOL_FORMAT', 'OUTBOUND_GREET_WAIT_MS',
@@ -27,6 +27,11 @@ const bool = (v: string | undefined, d = false) => (v === undefined || v === '' 
 const int = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Math.trunc(Number(v)) : d);
 const num = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Number(v) : d);
 const str = (v: string | undefined, d: string) => (v === undefined || v === '' ? d : v);
+export const maxTimerSeconds = 2147483;
+export function callDurationLimit(...limits: (number | undefined)[]): number {
+  const finite = limits.filter((value): value is number => value !== undefined && value > 0);
+  return finite.length ? Math.min(...finite) : 0;
+}
 const TRANSFER_MODES = ['warm', 'cold', 'monitored'] as const;
 export type HandoffMode = 'off' | (typeof TRANSFER_MODES)[number];
 const handoffMode = (v: string | undefined): HandoffMode =>
@@ -101,6 +106,7 @@ export const parseConfig = (env: NodeJS.ProcessEnv, system:PhoneSystem | undefin
   inboundSchedule: readSchedule(env.INBOUND_SCHEDULE,system,draft),
   inboundScreening: bool(env.INBOUND_SCREENING || env.INBOUND_LANDLINE_SCREENING, true),
   // Both gateways share a fallback extension. Empty means 486 Busy.
+  unknownCallerAction: !bool(env.INBOUND_SCREENING || env.INBOUND_LANDLINE_SCREENING,true) ? undefined : env.SCREENED_RING_EXTENSION === 'voicemail' ? 'voicemail' as const : env.SCREENED_RING_EXTENSION === 'agent' ? 'agent' as const : undefined,
   screenedRingExtension: (() => { const s = str(env.SCREENED_RING_EXTENSION, '').trim(); return /^\d{3,7}$/.test(s) ? s : ''; })(),
   callerIdName: str(env.AI_CALLER_ID_NAME, str(env.AGENT_NAME, 'Ava')),
   callerIdNum: system?.serviceNumber || str(env.AI_CALLER_ID_NUM, '1002'),
@@ -110,11 +116,12 @@ export const parseConfig = (env: NodeJS.ProcessEnv, system:PhoneSystem | undefin
   disclosure: str(env.DISCLOSURE_TEXT, "Hi, this is an AI assistant. Just so you know, I'm an automated AI voice and this call is transcribed."),
   inboundDisclosure: str(env.INBOUND_DISCLOSURE_TEXT, "Hi, you've reached an AI assistant. I'm an automated AI voice and this call is transcribed."),
   defaultCallSeconds: int(env.DEFAULT_CALL_SECONDS, 300),
-  maxCallSeconds: int(env.MAX_CALL_SECONDS, 900),
+  maxCallSeconds: int(env.MAX_CALL_SECONDS, 3600),
   ringTimeout: int(env.RING_TIMEOUT_SECONDS, 30),
   // Inbound calls ring this long (ARI ringing indication) before the bridge answers. 0 = answer immediately.
   inboundAnswerDelayMs: Math.max(0, int(env.INBOUND_ANSWER_DELAY_MS, 5000)),
-  voicemailMode: str(env.VOICEMAIL_MODE, 'off').trim().toLowerCase(),
+  voicemailEnabled: bool(env.VOICEMAIL_ENABLED,true),
+  voicemailMode: bool(env.VOICEMAIL_ENABLED,true) ? str(env.VOICEMAIL_MODE, 'off').trim().toLowerCase() : 'off',
   voicemailGreeting: str(env.VOICEMAIL_GREETING, 'Please leave your name, number and a message.').trim(),
   voicemailRingSeconds: int(env.VOICEMAIL_RING_SECONDS, 20),
   voicemailMaxSeconds: int(env.VOICEMAIL_MAX_SECONDS, 45),
@@ -159,8 +166,9 @@ export function loadedPreference(key: string): string | undefined {
   return settingKeys.has(key) ? env[key] : undefined;
 }
 
-export function applySettings(saved: Record<string, string>, managed: string[] = []): void {
+export function applySettings(saved: Record<string, string>, managed: string[] = [], voiceKey?:string): void {
   const effective = { ...process.env };
+  if (voiceKey !== undefined) effective.XAI_API_KEY = voiceKey;
   for (const [key, value] of Object.entries(saved)) {
     if (!settingKeys.has(key)) throw new Error('Unsupported stored setting');
     if (managed.includes(key) || effective[key] === undefined) effective[key] = value;
@@ -172,7 +180,7 @@ export function applySettings(saved: Record<string, string>, managed: string[] =
 }
 
 export const realWorldEnabled = () => (config.gateways.managed || config.androidGwEnabled) && config.realWorldDialling
-  && config.gateways.lines.some(line => line.enabled && (config.gateways.mode === 'auto' || line.id === config.gateways.fixed));
+  && config.gateways.lines.some(line => line.enabled && (config.gateways.mode !== 'fixed' || line.id === config.gateways.fixed));
 
 export const transfersEnabled = () => !!config.handoffTarget && config.handoffAllowedModes.length > 0;
 
@@ -190,12 +198,13 @@ export function outboundHandoffDefault(): HandoffMode {
 
 export function validateConfig(values = env, current = config, draft = false): void {
   const env = values, config = current;
+  if (env.PBX_TYPE && env.PBX_TYPE !== 'asterisk') throw new Error('Choose a supported phone server.');
   if (!isVoiceProvider(config.voiceProvider)) throw new Error('Choose an installed voice provider.');
   if (requestedHandoffModes(env)?.some(mode => !TRANSFER_MODES.some(valid => valid === mode))) {
     throw new Error('Invalid HANDOFF_ALLOWED_MODES: use warm, cold, monitored, or off by itself');
   }
   for (const key of ['ANDROID_GW_ENABLED', 'ENABLE_REAL_WORLD_DIALLING', 'INBOUND_SCREENING', 'INBOUND_LANDLINE_SCREENING', 'SIPERB_ENABLED',
-    'LIVE_LISTEN_ENABLED', 'HANDOFF_CONNECT_TONE', 'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
+    'VOICEMAIL_ENABLED', 'LIVE_LISTEN_ENABLED', 'HANDOFF_CONNECT_TONE', 'DISCLOSURE_GREETING', 'CALL_ENDED_WEBHOOK', 'BARGE_IN_SEND_CANCEL']) {
     if (env[key] && !/^(1|0|true|false|yes|no|on|off)$/i.test(env[key])) throw new Error('Invalid ' + key);
   }
   if (!/^[0-9*#]$/.test(config.takeoverKey)) throw new Error('Invalid LIVE_LISTEN_TAKEOVER_KEY');
@@ -227,8 +236,9 @@ export function validateConfig(values = env, current = config, draft = false): v
     'CALL_WEBHOOK_TIMEOUT_MS', 'MAX_CONCURRENT_CALLS', 'INBOUND_ANSWER_DELAY_MS']) {
     if (!env[key]) continue;
     const value = Number(env[key]);
-    const min = key === 'INBOUND_ANSWER_DELAY_MS' || (key === 'VOICEMAIL_RING_SECONDS' && config.voicemailMode !== 'unavailable') ? 0 : 1;
-    const max = key.endsWith('_MS') ? 2147483647 : 2147483;
+    const min = key === 'MAX_CALL_SECONDS' || key === 'INBOUND_ANSWER_DELAY_MS' ||
+      (key === 'VOICEMAIL_RING_SECONDS' && config.voicemailMode !== 'unavailable') ? 0 : 1;
+    const max = key.endsWith('_MS') ? 2147483647 : maxTimerSeconds;
     if (!Number.isInteger(value) || value < min || value > max) throw new Error('Invalid ' + key);
   }
 }

@@ -41,7 +41,8 @@ export function callDetails({ call, gatewayName, carrier, questions, party, legs
     ${info('Objective', call.objective)}${info('Summary', call.summary)}
     ${info('Outcome', human(call.outcome || call.endReason))}
     ${info(call.direction === 'inbound' ? 'Incoming gateway' : 'Outgoing gateway', [lineName(call.gateway,gatewayName),
-      ({fixed:'Preferred gateway',lowest_rate:'Lowest price',primary_tie:'Preferred at this price',unpriced_fallback:'No price available'})[call.gatewayReason]].filter(Boolean).join(' · '))}
+      ({fixed:'Preferred gateway',lowest_rate:'Lowest price',primary_tie:'Preferred at this price',unpriced_fallback:'No price available',
+        any_available:'Free gateway',preferred_currency:'Preferred gateway for mixed currencies'})[call.gatewayReason]].filter(Boolean).join(' · '))}
     ${info('Outbound voicemail', call.outboundVoicemail && [call.outboundVoicemail.state, call.outboundVoicemail.reason].filter(Boolean).map(human).join(' · '))}
     ${info('Transfer when someone answers', human(call.humanHandoffMode))}
     ${info('Transfer', call.handoff && [human(call.handoff.mode), human(call.handoff.state), call.handoff.failedReason].filter(Boolean).join(' · '))}

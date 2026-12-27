@@ -21,8 +21,8 @@ export const periodText = p=>{
   return dates + ' · ' + hours;
 };
 export const scheduleText = item => item?.periods.map(periodText).join(' / ') || '';
-const usage = (settings,id)=>settings.plan.rules.filter(r=>r.scheduleId===id)
-  .map(r=>settings.system.gateways.find(g=>g.id===r.line)?.name || 'Unconnected gateway');
+const usage = (settings,id)=>[...new Set(settings.plan.rules.filter(r=>r.scheduleId===id)
+  .map(r=>settings.system.gateways.find(g=>g.id===r.line)?.name || 'Unconnected gateway'))];
 
 export function calendarPage(settings) {
   const zone = settings.fields.find(f=>f.key==='OWNER_TIMEZONE').value;
@@ -38,7 +38,7 @@ export function calendarPage(settings) {
         <div>${s.periods.map(p=>html`<div class="period">${periodText(p)}</div>`)}</div>
       </div>
       <div class="foot"><small>${usedBy.length ? 'Used by '+usedBy.join(', ') : 'Not assigned'}</small>
-        ${settings.system.gateways.some(g=>g.incoming && !settings.plan.rules.some(r=>r.scheduleId===s.id && r.line===g.id)) ?
+        ${settings.system.gateways.some(g=>g.incoming && settings.plan.rules.filter(r=>r.scheduleId===s.id && r.line===g.id).length < 2) ?
           link('Use in routing','assignSchedule',s.id) : link('View routing','page','routing')}</div>
     </section>`;
   });

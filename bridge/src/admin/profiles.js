@@ -1,7 +1,7 @@
 import { $, html, button, link, input, select, modal, empty, values, textArea, human, icon } from './view.js';
 import { multi, switchRow } from './controls.js';
 
-const titles = {accounts:'Voice providers',presets:'Voice presets',profiles:'Assistant profiles'};
+const titles = {accounts:'Voice providers',presets:'Voice presets',profiles:'Assistant settings'};
 const singular = {accounts:'account',presets:'preset',profiles:'assistant'};
 const glyphs = {accounts:'link',presets:'activity',profiles:'contacts'};
 const get = (settings,key) => settings.fields.find(f=>f.key===key)?.value;
@@ -41,28 +41,34 @@ export function libraryPanel(settings,collection) {
     profiles:'Choose who answers each line. Each assistant has its own voice, instructions and greetings.',
   };
   const active = settings.library.profiles.find(r=>r.shared);
+  const shared = get(settings,'AGENT_NAME');
+  const service = settings.voiceProviders.find(v=>v.id===get(settings,'VOICE_PROVIDER'))?.name;
+  const voice = r=>html`<div class="line preset-row"><span>${link(r.name,'library','presets:'+r.id)}
+    <small>${human(r.voice)} · ${r.languageSettings ? [r.languageSettings.inbound,r.languageSettings.outbound].map(v=>lang.of(v)).join(' / '):'Assistant languages'}</small></span>
+    ${button('Edit voice','library','presets:'+r.id)}</div>`;
   return html`<section class="panel"><div class="panelhead"><h2>${titles[collection]}</h2>
     ${blocked?button('Add account','library','accounts','primary','add'):button('Add '+singular[collection],'library',collection,'primary','add')}</div>
-    ${!rows.length ? empty(guide[collection]) : rows.map(r=>{
+    ${collection==='accounts' ? html`<div class="line"><div><strong>${service}</strong>
+        <small>Shared voice · ${get(settings,'GROK_MODE')==='live'?'Live':'Test'}</small></div>
+        ${button('Edit account','section','provider')}</div>
+        <div class="line preset-row"><div>${link('Voice & languages','section','voice')}
+          <small>${human(get(settings,'GROK_VOICE'))}</small></div>${button('Edit voice','section','voice')}</div>`:''}
+    ${collection==='profiles' ? html`<div class="line"><div><strong>${shared}</strong>
+      <small>${active?'Shared instructions':'Answers unassigned calls'}</small></div>
+      <div class="row wrap">${link('Instructions','profileInstructions','')}${button('Edit name','section','assistant')}</div></div>
+      <div class="foot row wrap">${link('Greetings','section','greetings')}${link('AI disclosure','section','disclosure')}${link('Voice providers','section','accounts')}</div>` : ''}
+    ${!rows.length && collection==='presets' ? empty(guide[collection]) : rows.map(r=>{
       const used = dependencies(settings,collection,r.id);
       return html`<div class="line equipment-row"><div class="row"><span class="phone-icon">${icon(glyphs[collection])}</span>
         <div>${link(r.name,'library',collection+':'+r.id)}<small>${summary(settings,collection,r)}</small>
-        ${used.length?html`<small>Used by ${used.join(', ')}</small>`:''}</div></div>
+        ${used.length && collection!=='accounts'?html`<small>Used by ${used.join(', ')}</small>`:''}</div></div>
         <div class="row wrap">${collection==='profiles'?link('Instructions','profileInstructions',r.id):''}
-          ${button('Edit','library',collection+':'+r.id)}</div></div>`;
+          ${collection==='accounts'?link('Add voice','library','presets::'+r.id):''}
+          ${button('Edit','library',collection+':'+r.id)}</div></div>
+        ${collection==='accounts'?settings.library.presets.filter(p=>p.providerId===r.id).map(voice):''}`;
     })}
-    ${collection==='profiles'?html`<div class="foot">${link('Assign to a line','page','routing')}</div>`:
-      html`<div class="foot">${collection==='accounts'?link('Manage voice presets','section','presets'):link('Manage assistants','section','profiles')}</div>`}
-  </section>
-  ${collection==='profiles'?html`<section class="panel"><div class="line"><div><strong>When no assistant is selected</strong>
-    <small>${active?.name || get(settings,'AGENT_NAME')} answers</small></div>
-    ${active?button('Edit','library','profiles:'+active.id):link('Edit shared settings','section','voice')}</div>
-    <details class="advanced"><summary>Shared settings</summary><div class="padded row wrap">
-      ${link('Name','section','identity')}${link('Voice & languages','section','voice')}${link('Greetings','section','greetings')}${link('AI disclosure','section','disclosure')}
-    </div></details></section>`:''}
-  ${collection==='accounts'?html`<section class="panel"><div class="line"><div><strong>Shared voice service</strong>
-    <small>${settings.voiceProviders.find(v=>v.id===get(settings,'VOICE_PROVIDER'))?.name} · ${get(settings,'GROK_MODE')==='live'?'Live':'Test'}</small>
-    </div>${button('Edit','section','provider')}</div></section>`:''}`;
+    ${collection==='profiles'?html`<div class="foot">${link('Assign to a line','page','routing')}</div>`:''}
+  </section>`;
 }
 
 function accountFields(settings,r) {
@@ -81,11 +87,19 @@ function presetFields(settings,r,languages) {
   return html`${input('Preset name','name',r.name,'text',true)}
     ${select('Voice account','providerId',choices(settings.library.accounts),r.providerId)}
     ${select('Voice','voice',voices,r.voice||'eve')}
+    ${switchRow('Set languages for this voice','setLanguages',r.languageSettings!=null || !r.id,
+      'When off, each assistant uses its own language settings.')}
+    <div class="stack compact" id="presetLanguages" ${!r.languageSettings && r.id?'hidden':''}>
+      <div class="fields">${select('Incoming calls','inbound',languages,r.languageSettings?.inbound || get(settings,'INBOUND_VOICE_LANGUAGE'))}
+        ${select('Outgoing calls','outbound',languages,r.languageSettings?.outbound || get(settings,'OUTBOUND_VOICE_LANGUAGE'))}</div>
+      <label>Conversation languages${multi('languages',languages,r.languageSettings?.languages||[],'Any language','Conversation languages')}</label>
+    </div>
     <details><summary>Advanced</summary><div class="stack compact">
     ${input('Model','model',r.model||'grok-voice-latest','text',true)}
     ${select('Speech recognition language','hint',languages,r.hint||'en')}
     ${switchRow('Stop speaking when interrupted','interrupt',r.interrupt)}
-    <label>Wait for a greeting in seconds<input type="number" name="delay" min="0" max="120" step="0.01" value="${r.delay??2.5}" required></label>
+    <label>Outgoing greeting delay (seconds)<input type="number" name="delay" min="0" max="120" step="0.01" value="${r.delay??2.5}" required></label>
+    <small>On outgoing calls the assistant waits for the person to say hello, then speaks. If they stay silent, it speaks after this delay.</small>
     </div></details>`;
 }
 export function openingRow(languages,g={}) {
@@ -102,10 +116,10 @@ function profileFields(settings,r,languages) {
   const presetNames = settings.library.presets.map(p=>[p.id,p.name,byId(settings.library.accounts,p.providerId)?.name]);
   return html`${input('Name callers hear','name',r.name,'text',true)}
     ${select('Voice preset','presetId',[['','Shared voice · '+human(get(settings,'GROK_VOICE'))],...presetNames],r.presetId)}
-    ${!presetNames.length?html`<small>You can add a reusable voice under Voice presets.</small>`:''}
+    <small id="languageSource" hidden>Languages are set in Voice providers for this voice.</small>
     ${switchRow('Available for calls','enabled',r.enabled??true)}
     ${switchRow('Use when no assistant is selected','shared',r.shared)}
-    <details><summary>Languages</summary><div class="stack compact"><div class="fields">
+    <details id="assistantLanguages"><summary>Languages</summary><div class="stack compact"><div class="fields">
       ${select('When answering','inbound',languages,r.inbound||get(settings,'INBOUND_VOICE_LANGUAGE'))}
       ${select('When calling','outbound',languages,r.outbound||get(settings,'OUTBOUND_VOICE_LANGUAGE'))}</div>
       <label>Conversation languages${multi('languages',languages,r.languages||[],'Any language','Conversation languages')}</label></div>
@@ -132,8 +146,8 @@ export function instructionFields(r) {
   return purposes.map(([key,label])=>textArea(label,key,r[key],3));
 }
 export function profileEditor(settings,token,languages) {
-  const [collection,id] = token.split(':');
-  const r = id ? byId(settings.library[collection],id) : {};
+  const [collection,id,providerId] = token.split(':');
+  const r = id ? byId(settings.library[collection],id) : {providerId};
   const used = id ? dependencies(settings,collection,id) : [];
   modal((id?'Edit ':'Add ')+singular[collection],html`<form class="stack" id="library" data-kind="${collection}" data-id="${id}">
     ${used.length?html`<p class="notice">Changes also affect ${used.join(', ')}.</p>`:''}
@@ -141,6 +155,19 @@ export function profileEditor(settings,token,languages) {
     <div class="buttons">${id?button('Delete','deleteProfile',token,'danger'):button('Cancel','close')}
     <button class="primary">${id?'Save changes':'Add '+singular[collection]}</button></div>
   </form>`);
+  const form = $('#library');
+  if (collection==='presets') form.elements.setLanguages.onchange = () => {
+    $('#presetLanguages').hidden = !form.elements.setLanguages.checked;
+  };
+  if (collection==='profiles') {
+    const updateLanguages = () => {
+      const custom = !!byId(settings.library.presets,form.elements.presetId.value)?.languageSettings;
+      $('#assistantLanguages').hidden = custom;
+      $('#languageSource').hidden = !custom;
+    };
+    form.elements.presetId.onchange = updateLanguages;
+    updateLanguages();
+  }
 }
 export function libraryData(form,library) {
   const {kind:collection,id} = form.dataset;
@@ -149,7 +176,11 @@ export function libraryData(form,library) {
   const all = new FormData(form);
   let result;
   if (collection==='accounts') result = {...data,minute:Number(data.minute),item:Number(data.item)};
-  if (collection==='presets') result = {...data,interrupt:!!data.interrupt,delay:Number(data.delay)};
+  if (collection==='presets') {
+    const {inbound,outbound,languages,setLanguages,...preset} = data;
+    result = {...preset,interrupt:!!data.interrupt,delay:Number(data.delay),
+      languageSettings:setLanguages ? {inbound,outbound,languages:all.getAll('languages')}:null};
+  }
   if (collection==='profiles') {
     const {id:ignore,revision,...previous} = row || {};
     if (form.id==='profilePrompt') result = {...previous,...data};

@@ -77,8 +77,14 @@ assert.match(await read(),/^event: expired/);
 assert((await reader.read()).done);
 assert.equal((await events()).status,401);
 cookie = (await post('login', { password })).headers.get('set-cookie')!.split(';')[0];
-now += 30 * 60_000;
+now += 29 * 60_000;
+const renewed = await post('activity');
+assert.match(renewed.headers.get('set-cookie')!, /Max-Age=1800/);
+now += 2 * 60_000;
+assert.equal((await post('status')).status,200);
+now += 28 * 60_000;
 assert.equal((await events()).status,401);
+assert.equal((await post('activity')).status,401);
 await new Promise<void>(resolve => dev.close(() => resolve()));
 assert.throws(() => startDashboard(manager, ari, { DASHBOARD_PASSWORD: password, MCP_TOKEN: password }));
 // Simulate the loopback hop after HTTPS termination at the private proxy.

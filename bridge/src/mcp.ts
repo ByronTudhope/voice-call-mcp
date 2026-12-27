@@ -3,7 +3,7 @@ import http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { config, log, outboundHandoffDefault, realWorldEnabled, transfersEnabled } from './config.ts';
+import { config, log, maxTimerSeconds, outboundHandoffDefault, realWorldEnabled, transfersEnabled } from './config.ts';
 import type { CallManager } from './calls.ts';
 import { callbackSchema, listCallbacks } from './callbacks.ts';
 import { MENU_LABEL } from './answer-detector.ts';
@@ -62,7 +62,8 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal, al
       contact: z.string().optional().describe('APPROVED contact details the voice agent may give when explicitly asked, e.g. "Phone: +1...; Email: ...; Surname: ...". She gives one item at a time, only on request, with no ask_operator round trip. Needed for bookings. Include only what you are happy to share with this callee.'),
       context_pack: z.string().optional().describe('PRIVATE reference for THIS call, loaded into the voice session from the start. Include ONLY what the objective needs (minimum necessary: e.g. just the one fact or time slot, not a full calendar or message). The agent is told never to recite it, but anything you put here can leak, so keep it minimal. Up to ~200k chars.'),
       callback: callbackSchema.optional().describe('Only with explicit authorisation, allow this exact number to call back about the task. Supply minimum permitted context and a distinctive phrase to check before resuming.'),
-      maximum_duration: z.number().int().optional().describe(`Seconds, default ${config.defaultCallSeconds}, max ${config.maxCallSeconds}`),
+      maximum_duration: z.number().int().min(0).max(maxTimerSeconds).optional()
+        .describe(`Seconds; omit to use the gateway default or ${config.defaultCallSeconds} seconds. Use 0 to request no per-call limit. Installation and gateway limits still apply.`),
       outbound_voicemail: z.object({
         name: z.string().trim().min(1).max(64),
         reason: z.string().trim().min(1).max(180),
@@ -153,6 +154,12 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal, al
       },
     }, wrap(async (a: any) => { const h = await calls.handoff(a.call_id, { mode: a.mode, brief: a.brief }); return { call_id: a.call_id, handoff: h }; }));
   }
+
+  if (allowed('calls:control') && config.liveListen && config.handoffTarget) s.registerTool('listen_call', {
+    title: 'Invite the owner to listen on mute',
+    description: 'Ring the configured private phone once for an answered call, only after the owner explicitly asks to listen to that call. The owner starts muted and the voice conversation continues.',
+    inputSchema: { call_id: z.string(), confirm: z.boolean().describe('Must be true after the owner asks to listen to this specific call.') },
+  }, wrap(async (a: any) => ({ call_id: a.call_id, status: await calls.listen(a.call_id, a.confirm, agentId) })));
 
   if (allowed('calls:control')) s.registerTool('send_dtmf', {
     title: 'Press keypad keys on the call',

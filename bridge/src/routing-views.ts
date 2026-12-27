@@ -38,6 +38,13 @@ export function createRoutingViews(db: DatabaseSync): void {
     CREATE VIEW schedule_weekdays AS
       SELECT p.state,p.schedule_id,p.position,CAST(day.value AS INTEGER) AS weekday
       FROM schedule_periods p,json_each(p.weekdays) day;
+  `);
+  updateIncomingRulesView(db);
+}
+
+export function updateIncomingRulesView(db: DatabaseSync): void {
+  db.exec(`
+    DROP VIEW IF EXISTS incoming_rules;
     CREATE VIEW incoming_rules AS
       WITH actions AS (
         SELECT p.state,nullif(json_extract(r.value,'$.scheduleId'),'') AS schedule_id,r.value AS rule
@@ -46,11 +53,14 @@ export function createRoutingViews(db: DatabaseSync): void {
         SELECT p.state,'schedule-' || (r.key + 1),r.value
         FROM route_plans p,json_each(p.plan) r WHERE json_type(p.plan)='array'
       )
-      SELECT state,json_extract(rule,'$.line') || '/' || coalesce(schedule_id,'') AS id,
+      SELECT state,json_extract(rule,'$.line') || '/' || coalesce(schedule_id,'') ||
+        CASE WHEN json_extract(rule,'$.scheduleMatch')='outside' THEN '/outside' ELSE '' END AS id,
         json_extract(rule,'$.line') AS line_id,schedule_id,json_extract(rule,'$.route') AS action,
         json_extract(rule,'$.target') AS target_number,json_extract(rule,'$.profileId') AS assistant_id,
         json_extract(rule,'$.ringSeconds') AS ring_s,json_extract(rule,'$.fallback') AS no_answer,
-        coalesce(json_extract(rule,'$.callbackPriority'),0) AS expected_first
+        coalesce(json_extract(rule,'$.callbackPriority'),0) AS expected_first,
+        CASE WHEN schedule_id IS NOT NULL THEN coalesce(json_extract(rule,'$.scheduleMatch'),'inside') END AS schedule_match,
+        coalesce(json_extract(rule,'$.priority'),0) AS priority
       FROM actions;
   `);
 }

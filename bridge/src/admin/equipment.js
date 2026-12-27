@@ -5,7 +5,7 @@ import { countryOptions, multi, durationMenu, switchRow, lengthText, gatewayLabe
 const titles = {gateways:'gateway',extensions:'extension',providers:'SIP provider',assistants:'agent connection'};
 const kinds = {android:'Android',landline:'Landline',siperb:'Siperb',sip:'SIP over TLS'};
 const lookup = (rows,id) => rows.find(r=>r.id===id);
-const prefix = (settings,key) => settings.fields.find(f=>f.key === key).value;
+const prefix = (settings,key) => settings.fields.find(f=>f.key === key)?.value;
 const badges = gateway=>html`<div class="badges">
   ${gateway.incoming ? html`<span>${icon('inbound')}Incoming</span>` : ''}
   ${gateway.outgoing ? html`<span>${icon('outbound')}Outgoing</span>` : ''}
@@ -55,7 +55,8 @@ export function equipmentPanel(settings,kind) {
   ${kind === 'extensions' ? html`<div class="panel"><div class="line"><div><strong>Call the assistant</strong><small>Dial ${system.serviceNumber} from an internal phone</small></div>
     ${button('Edit','equipment','serviceNumber')}</div></div>` : ''}
   ${kind === 'assistants' ? html`<section class="panel">
-    ${list.length ? html`<div class="line"><div><strong>Calls without an assignment</strong><small>${lookup(list,policy.assistantId)?.name || 'No notifications'}</small></div>
+    ${list.length ? html`<div class="line"><div><strong>Calls without an assignment</strong><small>${lookup(list,policy.assistantId)?.name || 'No notifications'}</small>
+      <small>Applies to calls that follow the shared setting and have no agent selected on their assistant profile.</small></div>
       ${button('Edit','equipment','recipient')}</div>
       <div class="foot">${link('Choose recipients by gateway','section','gateways')}</div>` : ''}
     <div class="line"><div><strong>Service limits</strong><small>Reply time, request limits and private listener</small></div>
@@ -63,9 +64,9 @@ export function equipmentPanel(settings,kind) {
 }
 
 function password(row,key='password',label='Password') {
-  const saved = key === 'password' ? row.hasPassword : key === 'url' ? row.hasAddress : row.hasSecret;
+  const saved = key === 'password' ? row.hasPassword : row.hasSecret;
   return html`<label>${label}<input type="password" name="${key}" autocomplete="new-password"
-    data-saved="${saved?'yes':'no'}" ${!saved && key !== 'secret'?'required':''} placeholder="${saved?'Saved · type to replace':key==='url'?'https://…':''}"></label>`;
+    data-saved="${saved?'yes':'no'}" ${!saved && key !== 'secret'?'required':''} placeholder="${saved?'Saved · type to replace':''}"></label>`;
 }
 
 function prefixItem(number = '',price) {
@@ -81,20 +82,22 @@ export function insertPrefix(kind) {
 }
 
 function callLimits(settings,row) {
-  const limits = row.limits || {defaultSeconds:prefix(settings,'DEFAULT_CALL_SECONDS'),maxSeconds:prefix(settings,'MAX_CALL_SECONDS'),
-    simultaneous:1,ringSeconds:prefix(settings,'RING_TIMEOUT_SECONDS')};
-  const ceiling = +prefix(settings,'MAX_CALL_SECONDS');
+  const initial = Number(prefix(settings,'DEFAULT_CALL_SECONDS') ?? 300);
+  const limits = row.limits || { defaultSeconds:Math.min(initial || 300,3600),maxSeconds:3600,
+    simultaneous:1,ringSeconds:prefix(settings,'RING_TIMEOUT_SECONDS') ?? 30 };
+  const ceiling = Number(prefix(settings,'MAX_CALL_SECONDS') ?? 3600);
   return html`<div class="fields">
-    ${durationMenu('Starting time limit','defaultSeconds',limits.defaultSeconds,true)}
-    ${durationMenu('Maximum call length','maxSeconds',limits.maxSeconds,true)}
+    ${durationMenu('Default call length','defaultSeconds',limits.defaultSeconds,true)}
+    ${durationMenu('Maximum call length','maxSeconds',limits.maxSeconds,true,true)}
     ${durationMenu('Wait for an answer','ringSeconds',limits.ringSeconds)}
     <label>Simultaneous calls<input name="simultaneous" type="number" value="${limits.simultaneous}" required min="1" max="128"></label>
-  </div><small>Calls use the starting limit unless the assistant requests a different length. The system maximum is ${lengthText(ceiling)}.</small>`;
+  </div><small>Outgoing calls use the default length when the agent specifies no duration. The maximum applies in both directions. ${ceiling ? 'The system maximum is '+lengthText(ceiling)+'.' : 'There is no system-wide maximum.'}</small>`;
 }
 
 function screeningOptions(settings,row) {
   const choices = [
-    ['shared','Shared setting · '+unknownCallerAction(settings)],['busy','Busy signal'],
+    ['shared','Shared setting · '+unknownCallerAction(settings)],['busy','Busy signal'],['agent','Answer with the assistant'],
+    ['voicemail','Send to voicemail'],
     ...settings.system.extensions.map(e=>[e.number,'Ring '+e.name+' ('+e.number+')']),
   ];
   return select('Unknown callers','screening',choices,row.screening || 'shared');
@@ -104,60 +107,93 @@ function gatewayFields(settings,row,focus) {
   const system = settings.system;
   const editing = !!row.id;
   const countries = countryOptions(settings,true);
+  const systemCurrency = prefix(settings,'MCP_CARRIER_CURRENCY') || 'USD';
   const rates = row.rates?.split(',').filter(Boolean) || [];
   return html`<div class="fields">
     ${input('Gateway name','name',row.name,'text',true)}
     ${select('Type','kind',[['android','Android'],['landline','Landline']],row.kind)}
   </div>
   <div class="stack compact">
-    ${switchRow('Incoming calls','incoming',row.incoming ?? true)}
+    ${switchRow('Allow incoming calls','incoming',row.incoming ?? true)}
     <div id="unknownCallers">${screeningOptions(settings,row)}</div>
-    ${switchRow('Outgoing calls','outgoing',row.outgoing)}
+    ${switchRow('Allow outgoing calls','outgoing',row.outgoing)}
   </div>
-  ${system.assistants.length || row.notifications===false ? select('Send notifications to','assistantId',assistantChoices(system,true),row.notifications===false ? 'off':row.assistantId):''}
+  ${input('Associated phone number (optional)','callback',row.callback,'tel')}
+  <small>The number people can call back on this line, including its country code. Outgoing calls still use the number provided by the carrier.</small>
+  ${select('Select agent','assistantId',assistantChoices(system,true),row.notifications===false ? 'off':row.assistantId)}
   ${settings.library?.profiles.length ? select('Assistant on this line','profileId', [['','Use shared assistant'],...settings.library.profiles.filter(a=>a.enabled).map(a=>[a.id,a.name])],row.profileId):''}
   <details ${!editing ? 'open':''}><summary>Gateway sign-in</summary>
     <div class="fields">${input('Username','username',row.username,'text',true)}${password(row)}</div>
     ${button('Generate password','generatePassword','','link')}
     <small id="generatedNote" hidden>Copy this password to the device before saving. You won’t see it again.</small>
   </details>
-  ${editing ? deviceSetup(settings,row,focus) : ''}
+  <details ${!editing?'open':''}><summary>Device connection</summary>
+    ${input('SIP server address for this device (optional)','deviceAddress',row.deviceAddress)}
+    <small>Use a hostname or address the device can reach. Leave blank to use the phone server address.</small>
+    ${select('SIP transport','transport',[['','Automatic for device type'],['tcp','TCP'],['udp','UDP']],row.transport || '')}
+    <div id="ataAddress" ${row.kind==='landline'?'':'hidden'}>
+      ${input('ATA IP address (optional)','ataIp',row.ataIp)}
+      <small>Enter the adapter’s LAN address to locate its FXO settings page.</small>
+    </div>
+    <small id="androidTransport" ${row.kind==='landline'?'hidden':''}>TCP is recommended for Android to avoid SIP packet fragmentation.</small>
+  </details>
   <details ${focus==='limits'?'open':''}><summary>Calling limits</summary>${callLimits(settings,row)}</details>
   <details ${focus==='rates'?'open':''}><summary>Outgoing numbers & prices</summary>
-    ${input('Return phone number (optional)','callback',row.callback,'tel')}
     <label>Allow calls to${multi('allow',countries,row.allow||[],'All countries','Allow calls to')}</label>
     <label>Block calls to${multi('block',countries,row.block||[],'None','Block calls to')}</label>
     <div class="stack compact" id="denied-rows">${(row.denied || []).map(n=>prefixItem(n))}</div>
     ${button('Block a number prefix','addPrefix','denied','link','add')}
-    <h3>Rates in ${prefix(settings,'MCP_CARRIER_CURRENCY')}</h3>
+    ${select('Rate currency','currency',[['','Use system currency · '+systemCurrency],...Intl.supportedValuesOf('currency').map(code=>[code,code])],row.currency || '')}
+    <h3 id="gatewayRateHeading" data-currency="${systemCurrency}">Rates in ${row.currency || systemCurrency}</h3>
     <div class="stack compact" id="rates-rows">${rates.map(pair=>prefixItem(...pair.trim().split(':')))}</div>
     ${button('Add rate','addPrefix','rates','link','add')}
   </details>
   <details><summary>Advanced</summary>
     ${select('Send numbers as','dialFormat',[['e164','International (+ and country code)'],['pstn','National or international prefix']],row.dialFormat)}
+    <div id="gatewayPrefixes" class="stack compact">
+      ${select('Domestic prefix','nationalPrefixMode',[['inherit','Use system prefix · '+(prefix(settings,'PSTN_NATIONAL_PREFIX') || 'none')],['override','Enter a prefix for this gateway']],row.nationalPrefix===undefined ? 'inherit':'override')}
+      <div id="gatewayNationalPrefix">${input('Domestic prefix override','nationalPrefix',row.nationalPrefix)}
+        <small>Leave this empty to send domestic numbers without a prefix.</small></div>
+      ${input('International prefix override (optional)','internationalPrefix',row.internationalPrefix)}
+      <small>Leave the international prefix blank to use the system prefix (${prefix(settings,'PSTN_INTERNATIONAL_PREFIX') || '00'}).</small>
+    </div>
   </details>`;
 }
 
-function deviceSetup(settings,row,focus) {
-  const host = prefix(settings,'HOST_LAN_IP');
+function deviceSetup(settings,row) {
+  const host = row.setupAddress;
   const landline = row.kind==='landline';
   const fields = [
-    ['SIP server',host || 'Set the phone server address first'],
-    ['Port','5070'],['Transport',landline ? 'UDP' : 'TCP or UDP'],
+    ['SIP server',host || 'Enter a reachable address below'],
+    ['Port','5070'],['Transport',(row.transport || (landline ? 'udp':'tcp')).toUpperCase()],
     ['User ID',row.username],['Authentication ID',row.username],
-    ['Forward incoming calls to',settings.system.serviceNumber],['Audio codec','PCMU (G.711 μ-law) or PCMA'],
+    ...(row.incoming ? [['Forward incoming calls to',settings.system.serviceNumber]] : []),['Audio codec','PCMU (G.711 μ-law) or PCMA'],
   ];
-  return html`<details ${focus==='setup'?'open':''}><summary>Device setup</summary>
-    <p>${landline?'On the HT813, open FXO Port and enable registration. Enter the forwarding extension under Unconditional Call Forward to VoIP.':'On the Android gateway, add a SIP account. Turn on registration and forward incoming mobile calls to the extension below.'}</p>
+  const steps = landline ? [
+    'Connect the FXO port to the landline socket and the WAN port to your network.',
+    'Open the adapter’s web settings, choose FXO Port, and enable SIP registration.',
+    'Enter the SIP server, transport and sign-in below. Set caller ID detection for your country.',
+    ...(row.incoming ? ['Enter the forwarding extension under Unconditional Call Forward to VoIP.'] : []),
+  ] : [
+    'On the Android phone, start Shizuku and grant access in Voice SIP Agent under Health.',
+    'Allow the requested phone and microphone permissions. Give Shizuku and Voice SIP Agent unrestricted battery access.',
+    'Enter the SIP address, port, transport and sign-in in Settings, then tap Save & apply.',
+    ...(row.incoming ? ['Set the cellular inbound target to the extension below, then turn on Take over calls.'] : []),
+    'Restart Shizuku after each phone reboot.',
+  ];
+  return html`
+    ${landline && row.ataIp ? html`<p>ATA IP address <strong>${row.ataIp}</strong></p>` : ''}
+    <ol>${steps.map(step=>html`<li>${step}</li>`)}</ol>
     ${fields.map(([key,val])=>html`<div class="line"><span>${key}</span><strong>${val}</strong></div>`)}
+    ${!host ? input('SIP server address for this device','deviceAddress',row.deviceAddress,'text',true) : ''}
     <small>Use the password you set in Gateway sign-in. Change it there if you need a new one.</small>
-    ${host?switchRow('I entered these settings on the device','setupConfirmed',row.setupConfirmed):link('Set phone server address','goSettings','phones')}
-  </details>`;
+    ${switchRow('I entered these settings on the device','setupConfirmed',row.setupConfirmed)}`;
 }
 
 function extensionFields(system,row) {
   return html`<div class="fields">${input('Phone name','name',row.name,'text',true)}
-    ${input('Extension','number',row.number,'tel',true)}</div>
+    ${input('Extension','number',row.number ?? system.nextExtensionNumber,'tel',!!row.id)}</div>
+    <small>Use 3–6 digits. Leave the number blank when adding a phone to assign the next available extension.</small>
     ${select('SIP provider','providerId',[['','Local phone server'],...system.providers.map(p=>[p.id,p.name])],row.providerId)}
     <div id="providerUser">${input('Account username','username',row.username,'text',true)}</div>
     ${password(row)}
@@ -185,7 +221,8 @@ function providerFields(row) {
 function assistantFields(system,row) {
   return html`<div class="fields">${input('Connection name','name',row.name,'text',true)}
       ${select('Type','kind',Object.entries(system.assistantTypes),row.kind || 'webhook')}</div>
-    ${password(row,'url','Notification URL')}
+    <label>Notification URL<input type="url" name="url" ${row.hasAddress?'':'required'}
+      placeholder="${row.hasAddress?'Saved · type to replace':'https://…'}"></label>
 
     <div class="fields">
       ${select('Authentication','auth',[['hmac','Sign each request'],['bearer','Access token'],['none','No authentication']],row.auth)}
@@ -198,19 +235,24 @@ function assistantFields(system,row) {
       'No notifications','Events')}</label>
     <label>Delivery timeout in seconds<input type="number" min="1" max="25" name="timeoutSeconds" value="${row.timeoutSeconds ?? 3}" required></label>
     ${switchRow('Send transcripts after calls','transcript',row.transcript)}
-    ${switchRow('Use for unassigned calls','primary',!!row.id && row.id===system.policy.assistantId)}
+    ${switchRow('Use for unassigned calls','primary',!!row.id && row.id===system.policy.assistantId,
+      'Send events here when the gateway follows the shared setting and the assistant profile has no agent selected.')}
   `;
 }
 
 function policyFields(system) {
   const gateways = system.gateways.filter(g=>g.outgoing).map(g=>[g.id,g.name,gatewayLabel(g)]);
   const p = system.policy;
-  return html`${select('Choose a gateway','mode',[['fixed','Always use one gateway'],['auto','Lowest available price']],p.mode)}
+  return html`${select('Choose a gateway','mode',[['fixed','Always use one gateway'],['any','Any free gateway'],['auto','Lowest available price']],p.mode)}
     ${select('Preferred gateway','fixed',[['','No preferred gateway'],...gateways],p.fixed)}
     <div id="autoFields" class="stack compact">
       ${select('When no price matches','fallback',[['','Do not call'],...gateways],p.fallback)}
-      <small>The preferred gateway wins a price tie. Phones that can dial out use that gateway directly.</small>
-    </div>`;
+      <small>The preferred gateway wins a tie and is used when prices are in different currencies.</small>
+    </div>
+    <div id="anyGatewayHelp">
+      <small>Uses a permitted, online gateway with capacity. The preferred gateway is tried first if selected.</small>
+    </div>
+    <small>Extensions that dial outside the system directly use the preferred gateway.</small>`;
 }
 
 export function equipmentEditor(settings,token) {
@@ -226,6 +268,12 @@ export function equipmentEditor(settings,token) {
   }
   const row = id ? lookup(system[kind],id) : {};
   if (!row) throw new Error('This entry is no longer available.');
+  if (kind === 'gateways' && focus === 'setup' && row.id) {
+    return modal('Set up '+row.name,html`<form id="equipment" data-setup="true" data-kind="gateways" data-id="${row.id}" class="stack">
+      ${deviceSetup(settings,row)}
+      <div class="buttons">${button('Close','close')}<button class="primary">Save setup</button></div>
+    </form>`);
+  }
   const titlesByType = {policy:'Outgoing routing',serviceNumber:'Assistant extension',recipient:'Call notifications'};
   const title = titlesByType[kind] || (row.id ? 'Edit ' : 'Add ')+titles[kind];
   const fields = {
@@ -246,6 +294,7 @@ export function equipmentEditor(settings,token) {
 
 export function equipmentFields(changed) {
   const form = $('#equipment');
+  if (!form) return;
   const f = form.elements;
   if (f.incoming) $('#unknownCallers').hidden = !f.incoming.checked;
   if (f.providerId) {
@@ -257,7 +306,10 @@ export function equipmentFields(changed) {
     }
     $('#localPhone').hidden = !!f.providerId.value;
   }
-  if (f.mode) $('#autoFields').hidden = f.mode.value !== 'auto';
+  if (f.mode) {
+    $('#autoFields').hidden = f.mode.value !== 'auto';
+    $('#anyGatewayHelp').hidden = f.mode.value !== 'any';
+  }
   if (f.auth) {
     const original = Array.from(f.auth.options).find(o=>o.defaultSelected)?.value;
     const hidden = f.secret.disabled = $('#credential').hidden = f.auth.value === 'none';
@@ -267,6 +319,14 @@ export function equipmentFields(changed) {
   }
   if (f.dialFormat && changed === f.kind && !form.dataset.id) {
     f.dialFormat.value = f.kind.value === 'landline' ? 'pstn':'e164';
+  }
+  if (f.ataIp) {
+    f.ataIp.disabled = $('#ataAddress').hidden = f.kind.value !== 'landline';
+    $('#androidTransport').hidden = f.kind.value === 'landline';
+    $('#gatewayPrefixes').hidden = f.dialFormat.value !== 'pstn';
+    f.nationalPrefix.disabled = $('#gatewayNationalPrefix').hidden = f.nationalPrefixMode.value !== 'override';
+    const heading = $('#gatewayRateHeading');
+    heading.textContent = 'Rates in ' + (f.currency.value || heading.dataset.currency);
   }
 }
 
@@ -280,6 +340,9 @@ export function equipmentData(form,system) {
   const {id,kind} = form.dataset;
   const patch = { id:id||undefined,collection:kind,revision:system.revision };
   if (kind==='screening') return {...patch,collection:'gateways',values:{screening:data.screening}};
+  if (form.dataset.setup === 'true') return {...patch,values:{
+    setupConfirmed:!!data.setupConfirmed,...(data.deviceAddress ? {deviceAddress:data.deviceAddress.trim()} : {}),
+  }};
   let fields;
   if (kind === 'gateways') {
     const all = new FormData(form);
@@ -289,6 +352,9 @@ export function equipmentData(form,system) {
       ...(form.elements.setupConfirmed && form.elements.setupConfirmed.checked !== lookup(system.gateways,id)?.setupConfirmed ? {setupConfirmed:!!data.setupConfirmed}:{}),
       assistantId:data.assistantId==='off'?'':data.assistantId || '',
       dialFormat:data.dialFormat,callback:data.callback.replace(/[ ().-]/g,''),
+      currency:data.currency || null, deviceAddress:data.deviceAddress.trim() || null, ataIp:data.ataIp?.trim() || null,
+      transport:data.transport || null, nationalPrefix:data.nationalPrefixMode==='override' ? data.nationalPrefix.trim() : null,
+      internationalPrefix:data.internationalPrefix.trim() || null,
       allow:all.getAll('allow'),block:all.getAll('block'),denied:rowsFor('denied'),rates:rowsFor('rates').join(','),
       limits:{defaultSeconds:+data.defaultSeconds,maxSeconds:+data.maxSeconds,ringSeconds:+data.ringSeconds,simultaneous:+data.simultaneous} };
   } else if (kind === 'extensions') {

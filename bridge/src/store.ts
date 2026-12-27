@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { applySettings, config, log, settingKeys } from './config.ts';
 import { importLegacy, ImportError, readSource, type Source } from './migration.ts';
 import { createHistory, pruneHistory } from './history-schema.ts';
-import { createRoutingViews } from './routing-views.ts';
+import { attachKeys, sharedVoiceKey } from './voice-keys.ts';
+import { createRoutingViews, updateIncomingRulesView } from './routing-views.ts';
 import { createVoiceLibrary } from './profile-schema.ts';
 import { directoryKey, migrateDirectory, readDirectory, writeDirectory } from './directory-store.ts';
 
@@ -34,6 +35,10 @@ const migrations = [
   migrateDirectory,
   (db: DatabaseSync) => db.exec('ALTER TABLE contact_suggestions ADD COLUMN stale INTEGER NOT NULL DEFAULT 0 CHECK(stale IN (0,1))'),
   createRoutingViews,
+  (db: DatabaseSync) => {
+    updateIncomingRulesView(db);
+    db.exec('ALTER TABLE voice_presets ADD COLUMN language_settings TEXT CHECK(language_settings IS NULL OR json_valid(language_settings))');
+  },
 ];
 let connection: DatabaseSync | undefined;
 let retentionTimer: NodeJS.Timeout | undefined;
@@ -68,7 +73,7 @@ export function migrate(db: DatabaseSync): void {
     }
     const saved = db.prepare('SELECT key, value FROM settings').all();
     const managed = db.prepare("SELECT value FROM documents WHERE key = 'dashboard-keys'").get();
-    applySettings(Object.fromEntries(saved.map(({ key, value }) => [key, value])), JSON.parse(String(managed?.value ?? '[]')));
+    applySettings(Object.fromEntries(saved.map(({ key, value }) => [key, value])), JSON.parse(String(managed?.value ?? '[]')),sharedVoiceKey(db));
   });
 }
 
@@ -82,6 +87,7 @@ export function database(): DatabaseSync {
     fs.closeSync(fs.openSync(file, 'a', 0o600));
     db = new DatabaseSync(file);
     db.exec('PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON');
+    if (fs.existsSync(path.join(config.dataDir,'voice-keys.sqlite'))) attachKeys(db,config.dataDir);
     migrate(db);
     atomic(db, pruneHistory);
     fs.rmSync(report, { force: true });

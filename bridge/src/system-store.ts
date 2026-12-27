@@ -37,7 +37,7 @@ export function unlinkedRoutes(profile:PhoneSystem, env:NodeJS.ProcessEnv) {
   const rules:{line:string;target?:string}[] = Array.isArray(plan) ? plan : plan.rules;
   return [
     ...(missing(env.HANDOFF_TARGET) ? ['HANDOFF_TARGET'] : []),
-    ...(missing(env.SCREENED_RING_EXTENSION) ? ['SCREENED_RING_EXTENSION'] : []),
+    ...(/^\d+$/.test(env.SCREENED_RING_EXTENSION || '') && missing(env.SCREENED_RING_EXTENSION) ? ['SCREENED_RING_EXTENSION'] : []),
     ...(rules.some(r=>missingRule(profile,r)) ? ['INBOUND_SCHEDULE'] : []),
   ];
 }

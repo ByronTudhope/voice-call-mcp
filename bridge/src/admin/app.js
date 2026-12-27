@@ -12,7 +12,7 @@ import { clientEditor, passwordEditor, showClientToken } from './clients.js';
 installPickers();
 const pages = {
   overview: 'Overview', calls: 'Call history', tasks: 'Expected calls', contacts: 'Contacts',
-  routing: 'Call routing', schedules: 'Schedules', prompts: 'Instructions', settings: 'Settings',
+  routing: 'Call routing', settings: 'Settings',
 };
 const subtitles = {
   tasks:'Let a contact or number through screening for a limited time.',
@@ -25,6 +25,15 @@ let settings, book, promptData, lastStatus, noticeTimer, sessionTimer, socket, r
 let signed = false, revision = 0, dirty = false, fieldSearch = '', filterSeq = 0, previewSeq = 0, firstSignIn = false;
 let requests = new AbortController();
 let streaming = false;
+let lastActivity = 0;
+function activity(event) {
+  if (!signed || document.hidden || !event.isTrusted || Date.now() - lastActivity < 30_000) return;
+  lastActivity = Date.now();
+  void api('activity').catch(() => { lastActivity = 0; });
+}
+for (const name of ['keydown','input','pointerdown','wheel','touchmove']) {
+  document.addEventListener(name,activity,{capture:true,passive:true});
+}
 const initialQuery = () => ({ offset:0, recent:false, search:'', direction:'', gateway:'', status:'', sort:'createdAt', ascending:false });
 let query = initialQuery();
 
@@ -98,7 +107,10 @@ async function api(action, data = {}) {
   const remaining = response.headers.get('X-Session-Remaining');
   if (remaining && signed) {
     clearTimeout(sessionTimer);
-    sessionTimer = setTimeout(signOut, Number(remaining));
+    // Recheck the cookie on expiry. Another tab may have extended it.
+    sessionTimer = setTimeout(() => api('status').catch(e => {
+      if (signed && e.name !== 'AbortError') signOut();
+    }), Number(remaining)+50);
   }
   return body;
 }
@@ -115,8 +127,18 @@ function notify(text, error = false) {
 function report(error) {
   if (error.name === 'AbortError') return;
   if (!signed) $('#loginError').textContent = error.message;
-  else if (details.open) $('#details .error').textContent = error.message;
-  else if ($('#settings .error')) $('#settings .error').textContent = error.message;
+  else if (details.open || $('#settings .error')) {
+    const box = details.open ? $('#details .form-error') : $('#settings .error');
+    if (!box) return notify(error.message,true);
+    box.textContent = error.message;
+    const field = details.open && /sign-in name|username/i.test(error.message) ? $('#details [name=username]') : null;
+    if (field) {
+      field.closest('label').after(box);
+      field.setAttribute('aria-invalid','true');
+      field.focus({preventScroll:true});
+    }
+    box.scrollIntoView({block:'center',behavior:'instant'});
+  }
   else notify(error.message, true);
 }
 
@@ -181,7 +203,7 @@ function overview(s) {
       <section class="panel"><div class="panelhead"><h2>Recent calls</h2>${link('View all','page','calls')}</div>${callTable(s.recent)}</section>
       <section class="panel"><div class="panelhead"><h2>${s.draftRoutes?'Draft routes':'Answering now'}</h2>${link('Edit routing','page','routing')}</div>
         ${!s.routes.length ? empty('No incoming gateways enabled.') : s.routes.map(route => ({ ...route, phones:{...s.deviceNames,...s.phoneNames} })).map(r => html`<div class="line"><div>${link(r.name || human(r.line),'gatewayRouting',r.line)}<small>${r.rule?.name || 'Regular hours'}</small></div>
-          <div class="answer">${routeName(r)}${r.screening && routeName(r,'unknown') !== routeName(r) ? html`<small>Unknown callers · ${routeName(r,'unknown')}</small>` : ''}
+          <div class="answer">${routeName(r)}${(r.screening || r.unknownAction) && routeName(r,'unknown') !== routeName(r) ? html`<small>Unknown callers · ${routeName(r,'unknown')}</small>` : ''}
             ${routeName(r,'expected') !== routeName(r) ? html`<small>Expected calls · ${routeName(r,'expected')}</small>` : ''}</div></div>`)}
       </section></div>
       <div class="stack"><section class="panel"><div class="panelhead"><h2>Phones</h2>
@@ -281,6 +303,10 @@ function connect() {
 }
 
 function promptEditor() {
+  const mount = $('#instructions');
+  if (!mount) return;
+  mount.innerHTML = html`<div class="panel"><div class="panelhead"><h2>Instructions</h2><div id="instructionSelect"></div></div></div><div class="stack" id="instructionBody"></div>`;
+  const actions = $('#instructionSelect'), content = $('#instructionBody');
   const rows = promptData.library?.profiles || [];
   const current = rows.find(r=>r.id===instructionProfile);
   if (!current) instructionProfile = '';
@@ -341,6 +367,7 @@ function discard() {
 
 async function navigate(next, force = false, filters = {}) {
   if (!force && !discard()) return;
+  if (next==='schedules' || next==='prompts') { section=next; next='settings'; }
   const current = ++revision;
   dirty = false;
   details.close();
@@ -366,17 +393,13 @@ async function navigate(next, force = false, filters = {}) {
     return refresh();
   }
   if (page === 'calls') return searchCalls();
-  if (page === 'schedules') actions.innerHTML = button('New schedule','schedule','','primary','add');
-  const data = await api(['routing','schedules'].includes(page) ? 'settings' : page);
+  const data = await api(page==='routing' ? 'settings' : page);
   if (current !== revision) return;
   if (page === 'tasks') renderLive(content, tasks(data));
   else if (page === 'contacts') {
     book = data;
     actions.innerHTML = button('Add contact','newContact','','primary','add');
     content.innerHTML = directory(book);
-  } else if (page === 'prompts') {
-    promptData = data;
-    promptEditor();
   } else {
     settings = data;
     return showSettings();
@@ -387,7 +410,15 @@ async function showSettings() {
   dirty = false;
   dateStyle(settings.fields.find(f=>f.key==='DASHBOARD_DATE_FORMAT').value);
   content.innerHTML = page === 'settings' ? settingsPage(settings,section,fieldSearch) :
-    page === 'schedules' ? calendarPage(settings) : routing(settings,routeTab,selectedLine);
+    routing(settings,routeTab,selectedLine);
+  if ($('#scheduleList')) $('#scheduleList').innerHTML = calendarPage({...settings,restart:false});
+  if ($('#instructions')) {
+    const target = $('#instructions');
+    const result = await api('prompts');
+    if (!target.isConnected) return;
+    promptData = result;
+    promptEditor();
+  }
   prepareFields(page === 'settings' ? fieldSearch : '');
   if ($('#previewSchedule')) await preview();
 }
@@ -416,17 +447,19 @@ async function preview() {
   const form = $('#previewSchedule');
   if (!form) return;
   const line = form.dataset.line;
-  const {caller,scheduleId} = values(form);
+  const {caller,ruleIndex} = values(form);
   const at = form.elements.at.value;
-  form.elements.at.disabled = form.elements.at.closest('label').hidden = !!scheduleId;
+  form.elements.at.disabled = form.elements.at.closest('label').hidden = !!ruleIndex;
   const seq = ++previewSeq;
   if (!form.checkValidity()) { $('#preview').replaceChildren(); return; }
-  const p = await api('schedule',{line,local:scheduleId?undefined:at,changes:{}});
+  const p = await api('schedule',{line,local:ruleIndex?undefined:at,changes:{}});
   if (seq !== previewSeq || !form.isConnected) return;
-  if (scheduleId) {
-    const rule = settings.plan.rules.find(r=>r.line===line && r.scheduleId===scheduleId);
+  if (ruleIndex) {
+    const rule = settings.plan.rules[Number(ruleIndex)];
+    if (!rule || rule.line !== line) return;
+    const {scheduleId} = rule;
     p.agent = assistantName(settings,line,rule);
-    p.rule = {...rule,name:settings.plan.schedules.find(s=>s.id===scheduleId).name};
+    p.rule = {...rule,name:(settings.plan.schedules.find(s=>s.id===scheduleId)?.name || 'Regular hours')};
     p.ordinary = rule.route;
     p.callback = rule.callbackPriority ? 'agent' : rule.route;
     p.local = '';
@@ -437,15 +470,20 @@ async function preview() {
 
 async function saveEquipment(change) {
   const current = revision;
+  const setup = $('#equipment')?.dataset.kind==='gateways' && !change.remove && !$('#equipment')?.dataset.setup;
+  const existing = settings.system.gateways.map(g=>g.id);
   const result = await api('saveEquipment',change);
   if (current !== revision) return;
   settings = result;
   details.close();
   if (page === 'overview') {
     section = change.collection === 'gateways' ? 'gateways' : 'extensions';
-    return navigate('settings',true);
+    await navigate('settings',true);
+  } else await showSettings();
+  if (setup) {
+    const id = change.id || result.system.gateways.find(g=>!existing.includes(g.id))?.id;
+    if (id) return equipmentEditor(settings,'gateways:'+id+':setup');
   }
-  await showSettings();
   notify('Saved.');
 }
 
@@ -528,6 +566,13 @@ async function action(name,id,target) {
       if (matchMedia('(max-width: 760px)').matches) $('.settings-layout > .stack, .split')?.scrollIntoView({block:'start'});
       else window.scrollTo(0,0);
       return;
+    case 'saveVoice': {
+      if (!discard()) return;
+      const mode = settings.fields.find(f=>f.key==='GROK_MODE').value;
+      settings = await api('saveSettings',{changes:{GROK_MODE:mode},previous:{GROK_MODE:mode}});
+      await showSettings();
+      return notify('Voice settings saved.');
+    }
     case 'discardPendingSetting': {
       if (!discard()) return;
       const current = revision;
@@ -636,7 +681,7 @@ async function action(name,id,target) {
     case 'promptTab':
     case 'routingTab':
       if (!discard()) return;
-      if (name === 'promptTab') promptTab = id;
+      if (name === 'promptTab') { promptTab = id; dirty=false; return promptEditor(); }
       else routeTab = id;
       return navigate(page,true);
     case 'profileInstructions':
@@ -689,8 +734,10 @@ async function action(name,id,target) {
       return calendarEditor(settings,'',true);
     case 'resumeRule': return ruleEditor(settings,continueRule.index,continueRule.draft);
     case 'assignSchedule': {
-      const gateway = settings.system.gateways.find(g=>g.incoming && !settings.plan.rules.some(r=>r.line===g.id && r.scheduleId===id));
-      return ruleEditor(settings,'',{line:gateway.id,scheduleId:id});
+      const gateway = settings.system.gateways.find(g=>g.incoming && settings.plan.rules.filter(r=>r.line===g.id && r.scheduleId===id).length<2);
+      if (!gateway) return navigate('routing');
+      const opposite = settings.plan.rules.some(r=>r.line===gateway.id && r.scheduleId===id && r.scheduleMatch!=='outside');
+      return ruleEditor(settings,'',{line:gateway.id,scheduleId:id,scheduleMatch:opposite?'outside':'inside'});
     }
     case 'addHours':
       $('#periods').insertAdjacentHTML('beforeend',periodRow());
@@ -762,12 +809,13 @@ async function submit(form) {
       return notify('Instructions saved.');
     case 'profilePrompt':
     case 'library': {
-      const change = libraryData(form,page==='prompts'?promptData.library:settings.library);
+      const change = libraryData(form,form.id==='profilePrompt'?promptData.library:settings.library);
       const result = await api('saveProfile',change);
       if (!form.isConnected) return;
       details.close();
       dirty = false;
-      if (page==='prompts') {
+      if (form.id==='profilePrompt') {
+        settings.library = result.library;
         promptData.library = result.library;
         promptEditor();
       } else {
@@ -789,12 +837,12 @@ async function submit(form) {
       const changes = {};
       const lineName = id=>settings.system.gateways.find(g=>g.id===id)?.name || 'Gateway';
       const result = await api('rates',{ destination:data.destination.replace(/[ ().-]/g,''), changes });
-      const reason = { fixed:'Preferred gateway',lowest_rate:'Lowest price',primary_tie:'Preferred at this price',unpriced_fallback:'Backup gateway' };
+      const reason = { any_available:'First available gateway',preferred_currency:'Preferred gateway · different currencies',fixed:'Preferred gateway',lowest_rate:'Lowest price',primary_tie:'Preferred at this price',unpriced_fallback:'Backup gateway' };
       if (form.isConnected && data.destination === form.elements.destination.value) $('#preview').innerHTML = html`<div class="route-result">${icon('routing')}
         <div><strong>${result.selected ? 'Would use '+lineName(result.selected) : result.reason}</strong>
         ${result.selected ? html`<small>${reason[result.reason]}${result.preview ? ' · Assuming all gateways are available':''}</small>` : ''}</div></div>
         ${result.prices.map(p => html`<div class="price"><strong>${lineName(p.id)}</strong><span>${!p.allowed ? 'Number blocked' :
-          p.rate ? result.currency + ' ' + p.rate.perMinute + ' per minute' : 'No matching price'}</span></div>`)}`;
+          p.rate ? (p.currency || result.currency) + ' ' + p.rate.perMinute + ' per minute' : 'No matching price'}</span></div>`)}`;
       return;
     }
     case 'previewSchedule': return preview();
@@ -826,6 +874,11 @@ async function submit(form) {
 }
 
 document.addEventListener('input', ({target}) => {
+  if (details.open && target.closest('form')) {
+    const alert = $('#details .form-error');
+    if (alert) alert.textContent = '';
+    target.removeAttribute('aria-invalid');
+  }
   if (target.closest('#search')) {
     query.search = $('#callSearch').value;
     query.recent = !!$('#search [name=period]').value;
@@ -917,6 +970,7 @@ window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh().catch(report); });
 async function openWorkspace() {
   signed = true;
+  lastActivity = 0;
   $('#signin').hidden = true;
   $('#login').reset();
   $('#shell').hidden = false;

@@ -51,10 +51,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else fail++; console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); };
 
-async function setup(handoff?: HandoffMode) {
+async function setup(handoff?: HandoffMode, agentId?: string) {
   const ari = new FakeAri();
   const calls = new CallManager(ari as any);
-  const rec = await calls.makeCall({ destination: '1001', objective: 'test', confirm: true, handoff });
+  const rec = await calls.makeCall({ destination: '1001', objective: 'test', confirm: true, handoff, agentId });
   ari.emit('event', { type: 'StasisStart', args: ['outbound', rec.id], channel: { id: `out-${rec.id}` } });
   await sleep(50);
   return { ari, calls, rec, rt: (calls as any).calls.get(rec.id) };
@@ -167,16 +167,21 @@ const playbacks = (ari: FakeAri) => ari.log.filter(entry => entry.includes('/pla
   ok(rt.ended && rec.status === 'completed', 'reconnect cleans up a missing caller channel'); }
 
 // A listener joins muted. Only that handset can take over, even with agent handoff off.
+config.liveListen = true;
 for (const action of ['leave', 'key', 'warm']) {
-  const { ari, calls, rec, rt } = await setup(action === 'warm' ? 'warm' : 'off');
+  const { ari, calls, rec, rt } = await setup(action === 'warm' ? 'warm' : 'off', 'assigned-agent');
   const handoffs = (calls as any).handoffs;
-  await handoffs.startListening(rt);
+  assert(!ari.log.some(l => l.startsWith('originate Local/')));
+  await assert.rejects(calls.listen(rec.id, false, 'assigned-agent'), /confirm=true/);
+  await assert.rejects(calls.listen(rec.id, true, 'other-agent'), /unavailable/);
+  assert.equal(await calls.listen(rec.id, true, 'assigned-agent'), 'ringing');
   const id = ownerId(rt);
   await (calls as any).onAri({ type: 'StasisStart', args: ['handoff', rec.id], channel: { id } });
   ok(ari.log.includes(`add ${rec.id} ${id} muted`) && !rec.handoff, 'listening starts muted without a transfer');
   if (action === 'leave') {
     await (calls as any).onAri({ type: 'StasisEnd', channel: { id } });
     ok(!rt.handoff && !rt.ended && !rt.muted, 'listener can leave the agent talking');
+    await assert.rejects(calls.listen(rec.id, true, 'assigned-agent'), /already sent/);
   } else {
     if (action === 'key') {
       const press = (id: string, digit: string) => (calls as any).onAri({ type: 'ChannelDtmfReceived', channel: { id }, digit });
@@ -198,6 +203,7 @@ for (const action of ['leave', 'key', 'warm']) {
   }
   await calls.shutdown();
 }
+config.liveListen = false;
 
 // Private audio must never reach the waiting caller when Asterisk cannot mute.
 { const { ari, calls, rec, rt } = await setup('warm');
@@ -274,6 +280,7 @@ for (const action of ['leave', 'key', 'warm']) {
   const request = { destination: '1001', objective: 'test policy', confirm: true };
   const makeCall = (handoff?: HandoffMode) => rpc('tools/call', { name: 'make_call', arguments: { ...request, handoff } });
   const handoffCall = (call_id: string, mode?: HandoffMode) => rpc('tools/call', { name: 'handoff_call', arguments: { call_id, mode } });
+  const listenCall = (call_id: string, confirm: boolean) => rpc('tools/call', { name: 'listen_call', arguments: { call_id, confirm } });
   const refused = (reply: any) => !!reply.error || !!reply.result?.isError;
   const finishCall = async (callId: string) => {
     const channelId = calls.calls.get(callId)!.callerChannelId;
@@ -293,6 +300,7 @@ for (const action of ['leave', 'key', 'warm']) {
     config.handoffInboundMode = 'cold';
     config.inboundAnswerDelayMs = 0;
     const partial = (await rpc('tools/list')).result.tools;
+    assert(!partial.some((t: any) => t.name === 'listen_call'));
     assert.deepEqual(partial.find((t: any) => t.name === 'make_call').inputSchema.properties.handoff.enum, ['off', 'warm', 'monitored']);
     assert.deepEqual(partial.find((t: any) => t.name === 'handoff_call').inputSchema.properties.mode.enum, ['warm', 'monitored']);
     await assert.rejects(calls.makeCall({ ...request, handoff: 'cold' }), /HANDOFF_ALLOWED_MODES/);
@@ -355,7 +363,10 @@ for (const action of ['leave', 'key', 'warm']) {
     assert.equal(ari.log.length, 0);
     assert.equal(rt.rec.handoff, undefined);
 
-    await handoffs.startListening(rt);
+    config.liveListen = true;
+    assert((await rpc('tools/list')).result.tools.some((t: any) => t.name === 'listen_call'));
+    assert(refused(await listenCall(rt.rec.id, false)));
+    assert(!refused(await listenCall(rt.rec.id, true)));
     const id = ownerId(rt);
     await (calls as any).onAri({ type: 'StasisStart', args: ['handoff', rt.rec.id], channel: { id } });
     assert(ari.log.includes(`add ${rt.rec.id} ${id} muted`));
@@ -372,6 +383,7 @@ for (const action of ['leave', 'key', 'warm']) {
     assert.deepEqual(ari.log, [`route voicemail-ring ${config.handoffTarget}*${config.voicemailRingSeconds}*internal`]);
     ok(true, 'handoff policy gates MCP, voice tools and keypad while preserving muted listening and inbound routing');
   } finally {
+    config.liveListen = false;
     await calls.shutdown();
     await new Promise<void>(resolve => mcp.close(() => resolve()));
   }

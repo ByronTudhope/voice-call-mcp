@@ -61,7 +61,7 @@ exten => s,1,ExecIf($["\${CALLERID(num)}" = "${ANDROID_GW_USERNAME}"]?Set(CALLER
 ; Inbound landline calls from the HT813 (FXO) go to the bridge, INBOUND ONLY. The HT813 puts the detected
 ; caller ID in the From user; with no caller ID it sends the trunk user name (or nothing): treat that as anonymous.
 ; With INBOUND_SCREENING enabled, the agent answers callers in trusted-callers.json.
-; Unknown/withheld callers are not answered; if SCREENED_RING_EXTENSION is set they continue to [screened-ring],
+; The bridge applies the unknown-caller policy. A configured phone uses [screened-ring],
 ; otherwise they get 486 Busy.
 exten => _X.,1,ExecIf($["\${CALLERID(num)}" = "${HT813_GW_USERNAME}" | "\${CALLERID(num)}" = ""]?Set(CALLERID(num)=anonymous))
  same => n,Stasis(grok-bridge,inbound,\${CALLERID(num)},landline)

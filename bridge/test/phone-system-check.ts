@@ -18,7 +18,7 @@ const file = path.join(root,'.env');
 const env = {
   HOST_LAN_IP:'127.0.0.2', GROK_MODE:'mock', ARI_PASSWORD:'synthetic-ari', MEDIA_WS_PASSWORD:'synthetic-media',
   ENABLE_REAL_WORLD_DIALLING:'true', ANDROID_GW_ENABLED:'false', INBOUND_ANSWER_DELAY_MS:'0',
-  INBOUND_SCREENING:'true', MAX_CONCURRENT_CALLS:'5', HOME_COUNTRY_CODE:'44', VOICEMAIL_RING_SECONDS:'0',
+  INBOUND_SCREENING:'true', MAX_CONCURRENT_CALLS:'5', MAX_CALL_SECONDS:'0', HOME_COUNTRY_CODE:'44', VOICEMAIL_RING_SECONDS:'0',
 };
 const initialEnv = Object.entries(env).map(([key,value])=>key+'='+value).join('\n')+'\n';
 fs.writeFileSync(file,initialEnv,{mode:0o600});
@@ -102,8 +102,9 @@ assert.throws(()=>update('assistants',{auth:'bearer'},work.id),/access token/);
 const limits = {defaultSeconds:120,maxSeconds:180,ringSeconds:12,simultaneous:1};
 const common = {kind:'landline',password:'synthetic-phone',incoming:true,outgoing:true,callback:'+14155550101',allow:['+1','+44'],
   block:['+33'],denied:['+1444'],dialFormat:'pstn',rates:'1:0.02,44:0.03',assistantId:work.id,limits};
-update('gateways',{...common,name:'Desk',username:'desk-gw'});
-update('gateways',{...common,name:'Studio',username:'studio-gw',outgoing:false});
+update('gateways',{...common,name:'Desk',username:'desk-gw',currency:'GBP',nationalPrefix:'',internationalPrefix:'011',
+  deviceAddress:'192.0.2.22',ataIp:'192.0.2.23',transport:'udp'});
+update('gateways',{...common,name:'Studio',username:'studio-gw',outgoing:false,limits:{...limits,maxSeconds:0}});
 update('gateways',{...common,name:'Business',kind:'android',username:'business-gw',incoming:false});
 update('gateways',{...common,name:'Personal',kind:'android',username:'personal-gw',outgoing:false,assistantId:'',notifications:false});
 const [desk,studio,business,personal] = view.system.gateways;
@@ -151,6 +152,9 @@ Object.assign(process.env,readEnv(file));
 database();
 view = settingsView();
 assert(!view.system.pending && !view.restart && realWorldEnabled());
+assert.equal(view.system.gateways[0].setupAddress,'192.0.2.22');
+assert.equal(view.system.gateways[0].ataIp,'192.0.2.23');
+assert.equal(view.system.gateways[0].nationalPrefix,'');
 assert.equal(config.handoffTarget,'');
 assert.equal(config.callerIdNum,'3200');
 assert.equal(config.inboundSchedule.length,5);
@@ -181,6 +185,8 @@ assert(sip.includes('[3100]') && sip.includes('['+mobile+']') && !sip.includes('
 assert(sip.includes('context=from-line-'+desk.id) && sip.includes('context=from-line-'+studio.id));
 assert(dial.includes('exten => 3101,1,') && dial.includes('exten => 3200,1,') && !dial.includes('exten => 1006,'));
 assert(dial.includes('@desk-gw,12,S(180)') && dial.includes('^(33|1444)'));
+assert.match(dial,/Set\(NUM=011\$\{EXTEN\}\)/);
+assert.match(dial.split('[from-line-'+studio.id+']')[1].split('\n[')[0],/TIMEOUT\(absolute\)=0/);
 assert(!dial.includes('to-line-'+studio.id));
 assert(dial.includes('to-line-'+business.id));
 assert(dial.includes('Goto(to-line-'+desk.id+','));
@@ -223,6 +229,7 @@ try {
   const first = await manager.makeCall({destination,confirm:true,objective:'Test',maxDurationSec:900});
   assert.equal(first.maxDurationSec,180);
   assert.equal(first.gateway,desk.id);
+  assert.equal(first.carrierRate?.currency,'GBP');
   assert.equal(first.decision?.gatewayName,'Desk');
   assert.equal(first.decision?.recipientId,work.id);
   assert.equal(database().prepare("SELECT rate_micros FROM call_costs WHERE call_id=? AND kind='carrier'").get(first.id)?.rate_micros,20000);

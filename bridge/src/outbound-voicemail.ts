@@ -86,6 +86,7 @@ export class OutboundAnswer {
 
   answered(): void {
     const wait = this.rt.rec.humanHandoffMode ? this.rt.rec.maxDurationSec * 1000 : LISTEN_MS;
+    if (wait === 0) return;
     this.listenUntil ??= Date.now() + wait;
     this.deadline = setTimeout(() => {
       this.finish('skipped', this.detector.kind === 'voicemail' ? 'no_recording_cue' : 'answer_uncertain');

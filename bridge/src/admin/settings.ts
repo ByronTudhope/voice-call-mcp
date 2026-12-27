@@ -1,3 +1,4 @@
+import { attachKeys, sharedVoiceKey } from '../voice-keys.ts';
 import { voiceLibrary, saveProfile, selectedProfile } from '../profiles.ts';
 import { retentionPolicy } from './history.ts';
 import { countryRegions } from '../gateways.ts';
@@ -19,16 +20,16 @@ const preferences = (): Record<string, string> => Object.fromEntries(
 
 const builtIn = parseConfig({});
 const defaults: Record<string, string> = {
-  COMPOSE_PROJECT_NAME: 'mcp-voice-calls', DASHBOARD_PORT: '8789', PBX_SSH_USER: 'voice-tunnel',
-  UPDATE_TRACK: 'stable', ARI_USER: 'grokbridge', MEDIA_LISTEN_HOST: '127.0.0.1', MEDIA_PORT: '9099',
+  COMPOSE_PROJECT_NAME: 'mcp-voice-calls', DASHBOARD_PORT: '8789',
+  UPDATE_TRACK: 'stable', MEDIA_LISTEN_HOST: '127.0.0.1', MEDIA_PORT: '9099',
   GROK_MODEL: 'grok-voice-latest', GROK_VOICE: 'eve', GROK_LANGUAGE_HINT: 'en', OUTBOUND_GREET_WAIT_MS: '2500',
   INBOUND_VOICE_LANGUAGE: 'en', OUTBOUND_VOICE_LANGUAGE: 'en', VOICE_GREETINGS: '[]', INBOUND_SCHEDULE: '[]',
   OWNER_NAME: 'the owner', AGENT_NAME: 'Ava', OWNER_TIMEZONE: 'UTC', AI_CALLER_ID_NUM: '1002',
   ALLOWED_EXTENSIONS: '1001', DENIED_PREFIXES: '+1900,+1976,+449,+4470,+971900,+881,+882,+883,+979',
-  MAX_CONCURRENT_CALLS: '2', DEFAULT_CALL_SECONDS: '300', MAX_CALL_SECONDS: '900', RING_TIMEOUT_SECONDS: '30',
+  MAX_CONCURRENT_CALLS: '2', DEFAULT_CALL_SECONDS: '300', MAX_CALL_SECONDS: '3600', RING_TIMEOUT_SECONDS: '30',
   INBOUND_ANSWER_DELAY_MS: '5000', COST_PER_MINUTE_USD: '0.08', COST_PER_TEXT_ITEM_USD: '0.004',
   DISCLOSURE_TEXT: builtIn.disclosure, INBOUND_DISCLOSURE_TEXT: builtIn.inboundDisclosure, VOICEMAIL_GREETING: builtIn.voicemailGreeting,
-  INBOUND_SCREENING: 'true', VOICEMAIL_RING_SECONDS: '20', VOICEMAIL_MAX_SECONDS: '45',
+  VOICEMAIL_ENABLED:'true', INBOUND_SCREENING: 'true', VOICEMAIL_RING_SECONDS: '20', VOICEMAIL_MAX_SECONDS: '45',
   LIVE_LISTEN_TAKEOVER_KEY: '*', HANDOFF_ALLOWED_MODES: 'warm,cold,monitored', HANDOFF_TARGET: '',
   HANDOFF_CONNECT_TONE: 'true', HANDOFF_RING_SECONDS: '30', HANDOFF_BRIEF_MAX_SECONDS: '30', HANDOFF_MONITOR_MAX_SECONDS: '3600',
   MCP_LISTEN_HOST: '127.0.0.1', MCP_LISTEN_PORT: '8790', WAIT_DEFAULT_SECONDS: '20', WAIT_MAX_SECONDS: '25',
@@ -50,6 +51,7 @@ const undoVersion = (key:string,draft:Draft,env:NodeJS.ProcessEnv) => createHmac
 
 function effective(saved: Record<string, string>) {
   const env = { ...saved, ...process.env };
+  env.XAI_API_KEY = sharedVoiceKey(database()) ?? process.env.XAI_API_KEY;
   for (const key of managedKeys()) if (settingKeys.has(key) && key in saved) env[key] = saved[key];
   return env;
 }
@@ -64,7 +66,7 @@ export function settingsView() {
     const { key, options } = field;
     const live = env[key] ?? (key === 'INBOUND_SCREENING' ? env.INBOUND_LANDLINE_SCREENING : undefined);
     const source = managed.includes(key) ? 'sqlite' : process.env[key] !== undefined ? 'environment' : saved[key] !== undefined ? 'sqlite' : 'default';
-    const pending = key in changes || (settingKeys.has(key) && live !== loadedPreference(key));
+    const pending = key in changes || (key==='XAI_API_KEY' ? (live??'')!==config.xaiKey : settingKeys.has(key) && live !== loadedPreference(key));
     const raw = changes[key] ?? live ?? saved[key];
     const fallback = defaults[key] ?? (options?.[0] === 'true' ? 'false' : options?.[0] ?? '');
     let value = raw ?? fallback;
@@ -77,13 +79,16 @@ export function settingsView() {
   const apply = system.pending || Object.keys(changes).length > 0;
   const restart = system.pending || rows.some(f => f.pending);
   const pbx = system.pending || rows.some(f => f.pending && f.pbx);
-  const preferencesPending = rows.some(f => f.pending && settingKeys.has(f.key) && !(f.key in changes));
+  const preferencesPending = rows.some(f => f.pending && (settingKeys.has(f.key) || f.key==='XAI_API_KEY') && !(f.key in changes));
   const notices: string[] = [];
-  if (apply) notices.push('Apply the changes on the server.');
-  if (pbx) notices.push('Reload the phone system.');
-  if (preferencesPending) notices.push('Apply your preferences when all calls have finished, or restart the call service when idle.');
+  if (apply || !config.ariPassword) {
+    notices.push('When calls have finished, run node scripts/apply-dashboard.ts in the installation folder on the bridge host.');
+    if (pbx || !config.ariPassword) notices.push('Run ./scripts/render-config.sh, install the generated files on Asterisk and reload its configuration.');
+    notices.push('Restart the bridge and check Phones in Overview.');
+  }
+  if (preferencesPending) notices.push('Apply preferences once calls have finished.');
   const plan = readPlan(changes.INBOUND_SCHEDULE ?? env.INBOUND_SCHEDULE);
-  return { fields: rows, system, plan, library:voiceLibrary(), retention:retentionPolicy(), voiceProviders, countryRegions, desktop:env.DASHBOARD_DESKTOP === 'true', apply, restart, pbx, notices, preferences: preferencesPending };
+  return { firstSetup:!config.ariPassword && !config.system, fields: rows, system, plan, library:voiceLibrary(), retention:retentionPolicy(), voiceProviders, countryRegions, desktop:env.DASHBOARD_DESKTOP === 'true', apply, restart, pbx, notices, preferences: preferencesPending };
 }
 
 function validateDraft(changes: Record<string, string>, saved: Record<string, string>, staged: Record<string, string> = {}, preview = false, useDraft = preview) {
@@ -116,6 +121,9 @@ function stageSettings(changes: Record<string, string>) {
   const saved = preferences();
   const previous = pendingDraft();
   const active = effective(saved);
+  if (changes.ARI_PASSWORD && !active.ARI_PASSWORD && !(changes.ARI_USER || previous.changes.ARI_USER || active.ARI_USER)) {
+    throw new Error('Enter the phone control username.');
+  }
   const phones = equipment({...active,...previous.changes});
   if ((active.PHONE_SYSTEM_REVISION || phones.pending) && Object.keys(changes).some(key =>
     /^(?:AI_CALLER_ID_NUM|ALLOWED_EXTENSIONS|CALL_WEBHOOK_(?:URL|SECRET|AUTH)|CALL_ENDED_WEBHOOK|GW_DIAL_FORMAT|SIP_.*|SIPERB_.*|ANDROID_GW_.*|HT813_GW_.*|MCP_(?:ANDROID|LANDLINE)_.*|MCP_GATEWAY(?:_.*)?)$/.test(key))) {
@@ -144,6 +152,10 @@ function stageSettings(changes: Record<string, string>) {
         draft.changes[key] = value;
         draft.expected[key] ??= fingerprint(active[key]);
       }
+    } else if (key==='XAI_API_KEY') {
+      database().prepare("INSERT OR REPLACE INTO voice_keys.credentials VALUES ('shared','shared',?)").run(value);
+      delete draft.changes[key];
+      delete draft.expected[key];
     } else if (settingKeys.has(key)) {
       prefs[key] = value;
       managed.add(key);
@@ -200,6 +212,7 @@ export function saveSettings(changes: Record<string, string>, previousSchedule?:
   if (changes.INBOUND_SCHEDULE) {
     for (const rule of readPlan(changes.INBOUND_SCHEDULE).rules) if (rule.profileId) selectedProfile(undefined,undefined,rule.profileId);
   }
+  if ('XAI_API_KEY' in changes) attachKeys(database(),config.dataDir);
   if ('COMPOSE_PROJECT_NAME' in changes) throw new Error('The installation name is managed by the host.');
   return updateDraft(() => {
     if (previous) {
@@ -213,6 +226,12 @@ export function saveSettings(changes: Record<string, string>, previousSchedule?:
     if (previousSchedule !== undefined && 'INBOUND_SCHEDULE' in changes &&
         previousSchedule !== (pendingDraft().changes.INBOUND_SCHEDULE || effective(preferences()).INBOUND_SCHEDULE || '[]')) {
       throw new Error('Another edit changed your schedules. Reopen this page to review the new hours.');
+    }
+    if ('XAI_API_KEY' in changes || 'GROK_MODE' in changes) {
+      const pending = pendingDraft().changes;
+      if (pending.XAI_REALTIME_URL || changes.XAI_REALTIME_URL) throw new Error('Finish the voice service address change before replacing its credentials.');
+      changes = {...Object.fromEntries(Object.entries(pending).filter(([k])=>k==='GROK_MODE' || k==='XAI_API_KEY')),...changes};
+      if ('XAI_API_KEY' in changes) attachKeys(database(),config.dataDir);
     }
     return stageSettings(changes);
   });
@@ -276,6 +295,6 @@ function updateDraft(write: () => Draft) {
 }
 
 export function activatePreferences() {
-  applySettings(preferences(), managedKeys());
+  applySettings(preferences(), managedKeys(),sharedVoiceKey(database()));
   return settingsView();
 }

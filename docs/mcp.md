@@ -50,7 +50,7 @@ rate and total. Free rates return zero. Older calls without a saved rate snapsho
   objective needs.
 - `contact`: approved contact details the agent may give, one item at a time, only when asked.
 - `callee_is_owner`: `true` only when calling the owner. This includes the standing profile in the voice session. The flag cannot verify who answers.
-- `maximum_duration`: seconds, default `DEFAULT_CALL_SECONDS`. The bridge raises values below 30 to 30, then applies `MAX_CALL_SECONDS`. This limit ends at a successful handoff.
+- `maximum_duration`: seconds. Omit it to use the line's starting duration or `DEFAULT_CALL_SECONDS`. Pass `0` to remove the per-call limit. The lower positive limit from the installation and outgoing line still applies. The bridge timer ends at a successful handoff.
 - `greeting_id`: choose a [saved opening](configuration.md#greeting-scripts) for the call's direction and language.
   Use `update_call_context` before the voice session starts to select it on an incoming call.
 - `language`: override the spoken language for this call, e.g. `es-MX`. Use `update_call_context` with `language`
@@ -68,6 +68,10 @@ rate and total. Free rates return zero. Older calls without a saved rate snapsho
   uses these approved fields for the recording and keeps the call context out of the message.
 
 - `callback`: optional [return-call task](#return-call-tasks) for the exact number dialled.
+
+### `listen_call`
+
+With live listening enabled and `calls:control` permission, pass `call_id` and `confirm: true` after the owner asks to listen to that answered call. The configured phone rings once and joins muted if answered. The voice conversation continues. When a call is assigned to a connected agent, only that agent can request listening. See [live listen](handoff.md#live-listen).
 
 ### Return-call tasks
 

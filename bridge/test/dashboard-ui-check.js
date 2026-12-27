@@ -33,7 +33,12 @@ for (const { key } of settings.fields) {
   assert.ok(!friendlyError('Invalid ' + key).includes(key), key);
 }
 assert.doesNotMatch(all,/synthetic-|Grok AI|>undefined<|>\[\]<|Installation name in Docker|Default ·| \(ms\)|the owner/);
-assert.match(pages.identity,/Test &amp; &quot;Voice&quot;/);
+assert.match(pages.assistant,/Test &amp; &quot;Voice&quot;/);
+assert.match(pages.phones,/Phone server\/PBX/);
+assert.match(pages.phones,/value="asterisk"[^>]*>Asterisk/);
+assert.match(pages.voicemail,/Enable voicemail/);
+assert.match(pages.transfer,/Only you hear the tone/);
+assert.match(pages.safeguards,/No limit/);
 assert.match(pages.identity,/<select name="OWNER_TIMEZONE">/);
 assert.match(pages.identity,/Reset to UTC/);
 assert.match(pages.identity,/United Arab Emirates \(\+971\)/);
@@ -67,6 +72,10 @@ const route = { ordinary:'ring-first', callback:'agent', agent:'Mira', screening
 assert.equal(routeName(route),'Ring My desk for 15 seconds → Voicemail');
 assert.equal(routeName(route,'unknown'),'Ring My desk for 15 seconds → Busy signal');
 assert.equal(routeName(route,'expected'),'Mira answers');
+assert.equal(routeName({...route,screening:false,unknownAction:'voicemail'},'unknown'),'Ring My desk for 15 seconds → Voicemail');
+assert.equal(routeName({...route,screening:false,unknownAction:'voicemail',voicemailEnabled:false},'unknown'),'Ring My desk for 15 seconds → Busy signal');
+assert.equal(routeName({...route,ordinary:'default',screening:false,unknownAction:'agent'},'unknown'),'Mira answers');
+assert.equal(routeName({...route,ordinary:'voicemail',voicemailEnabled:false}),'Busy signal');
 const table = String(callTable([{ id:'synthetic', status:'completed', direction:'outbound',
   name:'<em>Example</em>', number:'1001', createdAt:new Date().toISOString() }]));
 assert.match(table,/&lt;em&gt;Example&lt;\/em&gt;/);

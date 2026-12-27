@@ -39,8 +39,8 @@ mkdir -m 700 .pbx-ssh
 ssh-keygen -t ed25519 -N '' -f .pbx-ssh/id_ed25519
 ```
 
-In the desktop `.env`, set `PBX_SSH_HOST` to the PBX private IP reachable from Docker. Set `PBX_SSH_USER`
-if the forwarding account differs from `voice-tunnel`. Copy only `ARI_USER`, `ARI_PASSWORD` and
+In the desktop `.env`, set `PBX_SSH_HOST` to the PBX IPv4 address reachable from Docker and
+`PBX_SSH_USER` to its forwarding account. Copy only `ARI_USER`, `ARI_PASSWORD` and
 `MEDIA_WS_PASSWORD` from the Linux settings via a password manager. Keep the desktop's generated IDs and
 MCP token. Leave `GROK_MODE=mock`, gateways and real dialling off, and keys and webhooks empty.
 The overlay fixes ARI, media and mock addresses as above and uses `MCP_LISTEN_PORT` for the desktop port.

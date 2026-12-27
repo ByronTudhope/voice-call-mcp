@@ -14,6 +14,8 @@ const period = z.strictObject({
 });
 const route = z.strictObject({
   line,
+  scheduleMatch: z.enum(['inside','outside']).optional(),
+  priority: z.int().min(0).max(100).optional(),
   profileId:z.string().regex(/^v-[a-f0-9]{16}$/).optional(),
   route: z.enum(['direct', 'agent', 'voicemail', 'ring-first']),
   target: z.string().regex(/^\d{3,7}$/).refine(v => v !== '600').optional(),
@@ -30,14 +32,18 @@ const ruleSchema = z.strictObject({
   .refine(r => r.route === 'ring-first' || r.route === 'direct' ? !!r.target : !r.target && !r.ringSeconds,
     'Specify a phone target only for direct or ring-first');
 
-export type ScheduleRule = z.infer<typeof ruleSchema> & { regular?:boolean; ruleId?:string };
+export type ScheduleRule = z.infer<typeof ruleSchema> & {
+  regular?:boolean; ruleId?:string; excludedPeriods?:ScheduleRule[];
+};
 const planSchema = z.strictObject({
   schedules:z.array(z.strictObject({ id:scheduleId, name, periods:z.array(period).min(1).max(60) })).max(200),
   rules:z.array(z.strictObject({ scheduleId:z.union([scheduleId,z.literal('')]), ...route.shape })).max(500),
 });
 type Plan = z.infer<typeof planSchema>;
 const dayNumber = (date: string) => Date.parse(date) / 86400000;
-const priority = (r: ScheduleRule) => r.regular ? -1 : r.days ? 0 : r.through && r.through !== r.date ? 1 : 2;
+const specificity = (r: ScheduleRule) => r.regular ? -2 : r.scheduleMatch === 'outside' ? -1 :
+  r.days ? 0 : r.through && r.through !== r.date ? 1 : 2;
+const priority = (r: ScheduleRule) => r.regular ? -1 : r.priority ?? 0;
 
 // Split at local midnight so a night shift also participates in next-day overlap checks.
 function windows(r: ScheduleRule) {
@@ -58,7 +64,8 @@ function checkOverlap(rules:ScheduleRule[]) {
   for (const rule of rules) {
     for (const window of windows(rule)) {
       const conflict = seen.find(({ rule: other, window: w }) => other.line === rule.line &&
-        priority(other) === priority(rule) && w.first <= window.last && window.first <= w.last &&
+        priority(other) === priority(rule) && specificity(other) === specificity(rule) &&
+        w.first <= window.last && window.first <= w.last &&
         w.start < window.end && window.start < w.end);
       if (conflict) throw new Error(`Overlapping INBOUND_SCHEDULE rules: ${conflict.rule.name} and ${rule.name}`);
       seen.push({ rule, window });
@@ -106,6 +113,7 @@ export function readSchedule(raw?:string, system?:PhoneSystem, draft = false):Sc
     checkOverlap(s.periods.map(p=>valid({...p,name:s.name,line:'android',route:'agent'})));
   }
   const rules:ScheduleRule[] = [];
+  let periodCount = 0;
   const used = new Set<string>();
   const append = (rule:ScheduleRule,ruleId:string) => {
     Object.defineProperty(rule,'ruleId',{value:ruleId});
@@ -117,19 +125,29 @@ export function readSchedule(raw?:string, system?:PhoneSystem, draft = false):Sc
       throw new Error('Choose an available phone extension for this rule.');
     }
     if (!draft && system && !system.gateways.some(g=>g.id === action.line)) throw new Error('Select a configured gateway for this rule.');
-    const key = action.line + '/' + scheduleId;
-    if (used.has(key)) throw new Error('This gateway already has a rule for that schedule.');
+    const outside = action.scheduleMatch === 'outside';
+    const key = action.line + '/' + scheduleId + (outside && scheduleId ? '/outside' : '');
+    if (used.has(key)) throw new Error('This gateway already has a rule for that schedule and time condition.');
     used.add(key);
     if (!scheduleId) {
-      append({...valid({...action,name:'Outside scheduled hours',days:[1,2,3,4,5,6,7]}),regular:true},key);
+      if (outside) throw new Error('Choose a schedule for a rule outside its hours.');
+      append({...valid({...action,name:'Regular answering rule',days:[1,2,3,4,5,6,7]}),regular:true},key);
       continue;
     }
     const schedule = byId.get(scheduleId);
     if (!schedule) throw new Error('A rule still uses this schedule. Remove it from call routing first.');
-    for (const p of schedule.periods) append(valid({...p,...action,name:schedule.name}),key);
-    if (rules.length > 1000) throw new Error('Too many scheduled periods. Combine days with the same hours.');
+    periodCount += schedule.periods.length;
+    if (periodCount > 1000) throw new Error('Too many scheduled periods. Combine days with the same hours.');
+    const periods = schedule.periods.map(p => valid({...p,...action,name:schedule.name}));
+    if (outside) {
+      // The inverse applies only when none of this schedule's periods match.
+      const inverse = { ...periods[0] };
+      Object.defineProperty(inverse,'excludedPeriods',{value:periods});
+      append(inverse,key);
+    } else {
+      for (const p of periods) append(p,key);
+    }
   }
-  checkOverlap(rules);
   return rules;
 }
 
@@ -146,11 +164,14 @@ export function previewLocal(rules:ScheduleRule[], line:string, local:string, ti
   const [date,time] = local.split('T');
   if (!z.iso.date().safeParse(date).success || !clock.safeParse(time).success) throw new Error('Choose a date and time.');
   const weekday = new Date(date).getUTCDay() || 7;
-  const rule = rules.filter(r => {
-    if (line !== r.line) return false;
+  const matchesPeriod = (r:ScheduleRule) => {
     const d = r.days ? weekday : dayNumber(date);
     return windows(r).some(w => w.first <= d && d <= w.last && w.start <= time && time < w.end);
-  }).sort((a, b) => priority(b) - priority(a)).at(0) ?? null;
+  };
+  const rule = rules.filter(r => line === r.line &&
+    (r.excludedPeriods ? !r.excludedPeriods.some(matchesPeriod) : matchesPeriod(r)))
+    // Stable sort keeps the configured order when priority and period type tie.
+    .sort((a, b) => priority(b) - priority(a) || specificity(b) - specificity(a)).at(0) ?? null;
   const ordinary = rule?.route ?? 'default';
   return { line, timezone, local: `${date}T${time}`, rule, ordinary, callback: rule?.callbackPriority ? 'agent' : ordinary } as const;
 }

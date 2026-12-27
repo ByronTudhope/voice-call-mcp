@@ -6,7 +6,7 @@ import { readRates } from './rates.ts';
 export type SystemVersion = { revision: string; base: string; data: unknown };
 export type SystemSlot = 'installed' | 'draft';
 const applicationId = 0x564f5048;
-const schemaVersion = 1;
+const schemaVersion = 2;
 
 const schema = `
   CREATE TABLE config_versions (
@@ -151,7 +151,7 @@ const schema = `
 export function systemFormat(db: DatabaseSync): 'fresh' | 'legacy' | 'normalized' {
   const version = Number(db.prepare('PRAGMA user_version').get()!.user_version);
   const app = Number(db.prepare('PRAGMA application_id').get()!.application_id);
-  if (version === schemaVersion && app === applicationId) return 'normalized';
+  if (version >= 1 && version <= schemaVersion && app === applicationId) return 'normalized';
   if (version === 0 && app === 0) {
     const objects = db.prepare("SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all();
     if (!objects.length) return 'fresh';
@@ -163,12 +163,68 @@ export function systemFormat(db: DatabaseSync): 'fresh' | 'legacy' | 'normalized
   throw new Error('Incompatible phone settings database. Use the matching bridge version.');
 }
 
+function migrateGatewayOptions(db:DatabaseSync) {
+  db.exec(`
+    ALTER TABLE gateways ADD COLUMN currency TEXT CHECK(length(currency)=3);
+    ALTER TABLE gateways ADD COLUMN national_prefix TEXT CHECK(length(national_prefix)<=5 AND national_prefix NOT GLOB '*[^0-9]*');
+    ALTER TABLE gateways ADD COLUMN international_prefix TEXT
+      CHECK(length(international_prefix) BETWEEN 1 AND 5 AND international_prefix NOT GLOB '*[^0-9]*');
+    ALTER TABLE gateways ADD COLUMN device_address TEXT;
+    ALTER TABLE gateways ADD COLUMN ata_ip TEXT;
+    ALTER TABLE gateways ADD COLUMN transport TEXT CHECK(transport IN ('udp','tcp'));
+    ALTER TABLE gateway_limits RENAME TO previous_gateway_limits;
+    CREATE TABLE gateway_limits (
+      version_id TEXT NOT NULL, gateway_id TEXT NOT NULL,
+      initial_s INTEGER NOT NULL CHECK(initial_s BETWEEN 1 AND 2147483 AND (max_s=0 OR initial_s<=max_s)),
+      max_s INTEGER NOT NULL CHECK(max_s BETWEEN 0 AND 2147483),
+      ring_s INTEGER NOT NULL CHECK(ring_s BETWEEN 1 AND 3600),
+      capacity INTEGER NOT NULL CHECK(capacity BETWEEN 1 AND 128),
+      PRIMARY KEY(version_id,gateway_id),
+      FOREIGN KEY(version_id,gateway_id) REFERENCES gateways(version_id,id) ON DELETE CASCADE
+    ) STRICT;
+    INSERT INTO gateway_limits SELECT * FROM previous_gateway_limits;
+    DROP TABLE previous_gateway_limits;
+    ALTER TABLE screening_overrides RENAME TO previous_screening_overrides;
+    CREATE TABLE screening_overrides (
+      version_id TEXT NOT NULL, line_id TEXT NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('shared','busy','ring','agent','voicemail')),
+      extension_id TEXT, CHECK((action = 'ring') = (extension_id IS NOT NULL)),
+      PRIMARY KEY(version_id,line_id),
+      FOREIGN KEY(version_id,line_id) REFERENCES lines(version_id,id) ON DELETE CASCADE,
+      FOREIGN KEY(version_id,extension_id) REFERENCES extensions(version_id,id)
+    ) STRICT;
+    INSERT INTO screening_overrides SELECT * FROM previous_screening_overrides;
+    DROP TABLE previous_screening_overrides;
+    DROP TRIGGER outgoing_enabled;
+    ALTER TABLE outgoing_policy RENAME TO previous_outgoing_policy;
+    CREATE TABLE outgoing_policy (
+      version_id TEXT PRIMARY KEY REFERENCES config_versions(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL CHECK(mode IN ('fixed','auto','any')), preferred_line_id TEXT, unpriced_line_id TEXT, event_agent_id TEXT,
+      FOREIGN KEY(version_id,preferred_line_id) REFERENCES lines(version_id,id),
+      FOREIGN KEY(version_id,unpriced_line_id) REFERENCES lines(version_id,id),
+      FOREIGN KEY(version_id,event_agent_id) REFERENCES agent_connections(version_id,id)
+    ) STRICT;
+    INSERT INTO outgoing_policy SELECT * FROM previous_outgoing_policy;
+    DROP TABLE previous_outgoing_policy;
+    CREATE TRIGGER outgoing_enabled BEFORE INSERT ON outgoing_policy
+      WHEN EXISTS (SELECT 1 FROM lines JOIN gateways USING (version_id)
+        WHERE lines.version_id = NEW.version_id AND gateways.id = lines.gateway_id
+          AND lines.id IN (NEW.preferred_line_id, NEW.unpriced_line_id) AND gateways.outgoing = 0)
+      BEGIN SELECT RAISE(ABORT,'Choose a gateway with outgoing calls enabled.'); END;
+    PRAGMA user_version = 2;
+  `);
+}
+
 export function upgradeSystem(db: DatabaseSync): void {
   const format = systemFormat(db);
-  if (format === 'normalized') return;
+  if (format === 'normalized') {
+    if (db.prepare('PRAGMA user_version').get()?.user_version === 1) migrateGatewayOptions(db);
+    return;
+  }
   const installed = format === 'legacy' ? readLegacy(db, 'installed') : undefined;
   const draft = format === 'legacy' ? readLegacy(db, 'draft') : undefined;
   db.exec(schema);
+  migrateGatewayOptions(db);
   if (installed) {
     writeSystem(db, installed.revision, '', 'active', installed.data as PhoneSystem);
     if (installed.base) db.prepare('UPDATE config_versions SET legacy_base_id = ? WHERE id = ?')
@@ -236,6 +292,12 @@ export function readNormalized(db: DatabaseSync, slot: SystemSlot): SystemVersio
       endpoint:str(row.endpoint), username:str(row.username), password:credential(row.credential_ref),
       incoming:bool(row.incoming), outgoing:bool(row.outgoing), callback:str(row.callback_number),
       dialFormat:str(row.dial_format) as PhoneSystem['gateways'][number]['dialFormat'],
+      currency:row.currency == null ? undefined : str(row.currency),
+      nationalPrefix:row.national_prefix == null ? undefined : str(row.national_prefix),
+      internationalPrefix:row.international_prefix == null ? undefined : str(row.international_prefix),
+      deviceAddress:row.device_address == null ? undefined : str(row.device_address),
+      ataIp:row.ata_ip == null ? undefined : str(row.ata_ip),
+      transport:row.transport === 'tcp' || row.transport === 'udp' ? row.transport : undefined,
       assistantId:str(row.event_agent_id), notifications:bool(row.notifications),
       profileId:row.assistant_profile_id === null ? undefined : str(row.assistant_profile_id),
       setupFingerprint:row.confirmed_fingerprint === null ? undefined : str(row.confirmed_fingerprint),
@@ -295,8 +357,11 @@ export function writeSystem(db:DatabaseSync, id:string, base:string, state:'draf
     }
   }
   for (const [position,g] of profile.gateways.entries()) {
-    db.prepare('INSERT INTO gateways VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id,g.id,position,g.name,g.kind,g.endpoint,g.username,
-      ref(g.id,'gateway-password',[g.kind,g.username,g.endpoint],g.password),Number(g.incoming),Number(g.outgoing),g.dialFormat);
+    db.prepare(`INSERT INTO gateways (version_id,id,position,name,kind,endpoint,username,credential_ref,incoming,outgoing,dial_format,
+      currency,national_prefix,international_prefix,device_address,ata_ip,transport) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id,g.id,position,g.name,g.kind,g.endpoint,g.username,ref(g.id,'gateway-password',[g.kind,g.username,g.endpoint],g.password),
+        Number(g.incoming),Number(g.outgoing),g.dialFormat,g.currency ?? null,g.nationalPrefix ?? null,g.internationalPrefix ?? null,
+        g.deviceAddress ?? null,g.ataIp ?? null,g.transport ?? null);
     db.prepare('INSERT INTO lines VALUES (?,?,?,?,?,?,?)').run(id,g.id,g.id,g.callback || null,g.assistantId || null,
       g.profileId ?? null,Number(g.notifications ?? true));
     db.prepare('INSERT INTO gateway_limits VALUES (?,?,?,?,?,?)').run(id,g.id,g.limits.defaultSeconds,g.limits.maxSeconds,g.limits.ringSeconds,g.limits.simultaneous);
@@ -317,7 +382,7 @@ export function writeSystem(db:DatabaseSync, id:string, base:string, state:'draf
     if (g.setupFingerprint) db.prepare('INSERT INTO device_setup VALUES (?,?,?)').run(id,g.id,g.setupFingerprint);
     if (g.screening) {
       const phone = profile.extensions.find(e => e.number === g.screening);
-      const action = g.screening === 'shared' || g.screening === 'busy' ? g.screening : 'ring';
+      const action = ['shared','busy','agent','voicemail'].includes(g.screening) ? g.screening : 'ring';
       db.prepare('INSERT INTO screening_overrides VALUES (?,?,?,?)').run(id,g.id,action,phone?.id ?? null);
     }
   }
