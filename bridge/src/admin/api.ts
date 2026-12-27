@@ -15,7 +15,7 @@ import { availableGateways, chooseGateway, permitsNumber, screeningFor } from '.
 import { carrierEstimate, lookupRate } from '../rates.ts';
 import { libraryEdit, selectedProfile, voiceLibrary } from '../profiles.ts';
 import { equipmentEdit } from './equipment.ts';
-import { editProfile, saveEquipment, activatePreferences, discardDeployment, previewConfig, saveSettings, settingsView } from './settings.ts';
+import { editProfile, saveEquipment, activatePreferences, discardDeployment, discardPendingSetting, previewConfig, saveSettings, settingsView } from './settings.ts';
 
 export class InvalidEdit extends Error {}
 const string = z.string();
@@ -39,6 +39,7 @@ const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('closeTask'), id, status: z.enum(['completed', 'cancelled']) }),
   z.object({ action: z.literal('savePrompt'), key: z.enum(['base', 'rules', 'default', 'inbound']), text: string, instructions: string.optional() }),
   z.object({ action: z.literal('saveSettings'), changes, previousSchedule:string.optional(), previous:changes.optional() }),
+  z.object({ action: z.literal('discardPendingSetting'), key:id, version:string.regex(/^[a-f0-9]{64}$/) }),
   z.object({ action: z.literal('schedule'), changes, line:id, at:z.iso.datetime({offset:true}).optional(), local:string.max(16).optional() }),
   z.object({ action: z.literal('rates'), changes, destination: string.trim().max(20) }),
 ]);
@@ -77,7 +78,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
 
   return async (input: unknown) => {
     const data = request.parse(input);
-    if (maintenanceLocked() && ['saveProfile','activatePreferences', 'discardDeployment', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings', 'saveEquipment', 'saveRetentionPolicy'].includes(data.action)) {
+    if (maintenanceLocked() && ['saveProfile','activatePreferences', 'discardDeployment', 'discardPendingSetting', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings', 'saveEquipment', 'saveRetentionPolicy'].includes(data.action)) {
       throw new InvalidEdit('An update is in progress. Try saving again when it finishes.');
     }
     switch (data.action) {
@@ -140,7 +141,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
           return {id,name,incoming,outgoing,state:device?.state,channels:device?.channels};
         });
         return {
-          draftRoutes:!!draft?.system, devices:phones, deviceNames, phoneNames, gateways, aliases: names, dateFormat:config.dateFormat, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
+          revisionMismatch:ari.revisionMismatch, draftRoutes:!!draft?.system, devices:phones, deviceNames, phoneNames, gateways, aliases: names, dateFormat:config.dateFormat, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
           maintenance: maintenanceLocked(), update: lastUpdateCheck(),
           active: calls.activeCount(), counts, hourly, callbacks: open?.n, timezone: config.timezone,
           recent: history(undefined, 7).rows,
@@ -210,6 +211,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
       case 'saveProfile': return edit(()=>editProfile(data));
       case 'saveEquipment': return edit(() => saveEquipment(data));
       case 'discardDeployment': return edit(discardDeployment);
+      case 'discardPendingSetting': return edit(() => discardPendingSetting(data.key,data.version));
       case 'saveSettings':
       case 'activatePreferences': {
         const view = edit(() => data.action === 'saveSettings' ? saveSettings(data.changes,data.previousSchedule,data.previous) : settingsView());

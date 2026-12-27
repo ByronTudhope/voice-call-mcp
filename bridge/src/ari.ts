@@ -14,6 +14,7 @@ export class Ari extends EventEmitter {
   base: string;
   app: string;
   connected = false;
+  revisionMismatch = false;
   private auth: string;
   private ws?: WebSocket;
   private stopped = false;
@@ -26,13 +27,28 @@ export class Ari extends EventEmitter {
     this.auth = 'Basic ' + Buffer.from(`${user}:${password}`).toString('base64');
   }
 
-  start(): void {
+  start(revision = ''): void {
     const open = () => {
       if (this.stopped) return;
       const url = `${this.base.replace(/^http/, 'ws')}/ari/events?app=${encodeURIComponent(this.app)}&subscribeAll=false`;
       const ws = new WebSocket(url, { headers: { Authorization: this.auth } });
       this.ws = ws;
-      ws.on('open', () => { this.connected = true; this.warned = false; log('ari', `connected, Stasis app "${this.app}" registered`); this.emit('connected'); });
+      // A managed dialplan identifies its installed phone configuration. Keep
+      // the socket available for existing calls while blocking new admissions.
+      const verify = async () => {
+        const loaded = revision ? await this.req('GET','/asterisk/variable',{variable:'VOICE_CALL_REVISION'}).catch(() => null) : null;
+        if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
+        this.revisionMismatch = !!revision && loaded?.value !== revision;
+        if (this.revisionMismatch) { this.connected = false; return; }
+        if (this.connected) return;
+        this.connected = true;
+        this.warned = false;
+        log('ari', 'Connected to the phone server');
+        this.emit('connected');
+      };
+      ws.on('open', verify);
+      const timer = revision ? setInterval(verify, 15000) : undefined;
+      ws.once('close', () => { clearInterval(timer); this.revisionMismatch = false; });
       ws.on('message', (data) => {
         let ev: AriEvent;
         try { ev = JSON.parse(data.toString()); } catch { return; }

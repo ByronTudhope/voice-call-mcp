@@ -173,6 +173,7 @@ function overview(s) {
     ['Expected calls',s.callbacks,'tasks'],
   ];
   const body = html`${s.maintenance ? html`<p class="notice">Update in progress. Editing is paused.</p>` : ''}
+    ${s.revisionMismatch ? html`<p class="notice">Calls paused. Reload the phone server with the installed configuration.</p>` : ''}
     <div class="metrics panel">${metrics.map(([label,count,glyph],i) =>
       html`<button data-do="metric" data-id="${i}" class="metric"><span>${icon(glyph)}${label}</span>
         <strong>${count}</strong>${!i ? chart(s.hourly) : ''}</button>`)}</div>
@@ -441,7 +442,7 @@ async function saveEquipment(change) {
   settings = result;
   details.close();
   if (page === 'overview') {
-    section = 'extensions';
+    section = change.collection === 'gateways' ? 'gateways' : 'extensions';
     return navigate('settings',true);
   }
   await showSettings();
@@ -527,6 +528,18 @@ async function action(name,id,target) {
       if (matchMedia('(max-width: 760px)').matches) $('.settings-layout > .stack, .split')?.scrollIntoView({block:'start'});
       else window.scrollTo(0,0);
       return;
+    case 'discardPendingSetting': {
+      if (!discard()) return;
+      const current = revision;
+      const version = settings.fields.find(field => field.key === id)?.undo;
+      if (!version) return;
+      const result = await api('discardPendingSetting',{key:id,version});
+      if (current !== revision) return;
+      settings = result;
+      await showSettings();
+      if ($('.pending-review')) $('.pending-review').open = true;
+      return notify('Pending change discarded.');
+    }
     case 'discardDeployment':
     case 'activate': {
       if (!discard()) return;

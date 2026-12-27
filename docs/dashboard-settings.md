@@ -48,7 +48,7 @@ Select **Device setup** next to a gateway to see its registration and forwarding
 The device still needs to be configured by hand. A password, destination or address change invalidates
 the confirmation. Registration is reported separately in Overview.
 
-Changing a provider’s address or port clears the passwords of its linked extensions in the draft.
+Changing a provider’s address, adapter or port clears the passwords of its linked extensions in the draft.
 A new assistant URL needs its own credentials.
 
 A saved draft can be simulated. The bridge and renderer use only the version selected by
@@ -69,6 +69,8 @@ to remove the installation draft, including replacement credentials. Independent
 
 1. Wait for calls to finish. On the bridge host, use Node 24 and the account owning `.env`
    and `data/`. In the project root, run `node scripts/apply-dashboard.ts`.
+   It pauses new bridge calls and checks the running service for active calls and channels.
+   For first setup without a phone server, stop the bridge before applying.
    It checks for conflicting edits, updates `.env` atomically and removes the applied draft.
    If a value differs, check local edits and Compose overrides before retrying.
 2. For phone system changes, [render, install and reload Asterisk](asterisk.md).
@@ -77,7 +79,11 @@ to remove the installation draft, including replacement credentials. Independent
    Transfer the rendered configuration privately. Keep the account database on the bridge host.
 3. Recreate the service with `docker compose up -d --force-recreate bridge`.
    On macOS and Windows, include [both desktop overlays](dashboard.md).
-   Check registrations and connectivity. If a port is published by Compose,
+   Check registrations and connectivity. A managed dialplan publishes its phone revision.
+   The bridge checks it on connection and every 15 seconds. If the revision differs or cannot
+   be read, new bridge calls pause. Re-render and reload the matching files, then confirm the
+   dashboard shows a connection. Failed host installs keep the draft for correction and retry.
+   Revoked client access remains revoked. If a port is published by Compose,
    update the published port on the host and keep the container port fixed.
 
 A mixed edit must work both before and after host activation. If an edit relies on a

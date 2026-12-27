@@ -101,7 +101,8 @@ export function createHistory(db: DatabaseSync): void {
   `);
   for (const row of db.prepare('SELECT record,markdown FROM legacy_calls').iterate()) {
     const record = JSON.parse(String(row.record)) as CallRecord;
-    writeCall(db,record,row.markdown === null ? null : String(row.markdown));
+    const containsKeypad = record.transcript?.some(turn => turn.role === 'dtmf_in' || turn.role === 'dtmf_out');
+    writeCall(db,record,row.markdown === null || containsKeypad ? null : String(row.markdown));
   }
   const exists = db.prepare('SELECT 1 FROM call_records WHERE id = ?');
   for (const row of db.prepare('SELECT * FROM legacy_questions').iterate()) {
@@ -139,13 +140,21 @@ type HistoryWrite = Pick<CallRecord,'id'|'createdAt'|'direction'|'status'> & Par
 
 export function writeCall(db: DatabaseSync, r: HistoryWrite, markdown: string | null, rates?: { minute: number; item: number }): void {
   const { callerInfo: caller, handoff: transfer } = r;
+  const session = r.sessionContext;
+  const carrierRate = r.carrierRate && {currency:r.carrierRate.currency,prefix:r.carrierRate.prefix,perMinute:r.carrierRate.perMinute};
+  const outboundVoicemail = r.outboundVoicemail && {state:r.outboundVoicemail.state,reason:r.outboundVoicemail.reason};
   const metadata = {
-    gatewayReason:r.gatewayReason, carrierRate:r.carrierRate, voicemail:r.voicemail, outboundVoicemail:r.outboundVoicemail,
+    gatewayReason:r.gatewayReason, carrierRate, voicemail:r.voicemail, outboundVoicemail,
     humanHandoffMode:r.humanHandoffMode, language:r.language, greetingId:r.greetingId, calleeIsOwner:r.calleeIsOwner,
     handoffMode:r.handoffMode, maxDurationSec:r.maxDurationSec, mode:r.mode, endReason:reasonCode(r.endReason) ?? undefined,
-    screenedCount:r.screenedCount, hangupCause:r.hangupCause, outcome:r.outcome,
+    screenedCount:r.screenedCount, hangupCause:r.hangupCause, outcome:reasonCode(r.outcome) ?? undefined,
     aiSeconds:r.aiSeconds, textItems:r.textItems, bargeIns:r.bargeIns, estimatedCostUsd:r.estimatedCostUsd,
-    sessionContext:r.sessionContext,
+    sessionContext:session && {chars:session.chars,has_default_profile:session.has_default_profile,
+      has_default_instructions:session.has_default_instructions,has_context_pack:session.has_context_pack,
+      has_conversation_context:session.has_conversation_context,prompt_source:session.prompt_source,prompt_hash:session.prompt_hash,
+      persona_name:session.persona_name,has_persona:session.has_persona,has_ai_honesty_guardrail:session.has_ai_honesty_guardrail,
+      has_privacy_rules:session.has_privacy_rules,has_contact:session.has_contact,callee_is_owner:session.callee_is_owner,
+      has_non_owner_rule:session.has_non_owner_rule},
     callerInfo:caller && { known:caller.known,name:caller.name,trusted:caller.trusted,isOwner:caller.isOwner,
       number:caller.number,contactId:caller.contactId },
     handoff:transfer && { mode:transfer.mode,state:transfer.state,requestedBy:transfer.requestedBy,target:transfer.target,
@@ -163,7 +172,6 @@ export function writeCall(db: DatabaseSync, r: HistoryWrite, markdown: string | 
     r.decision?.gatewayName ?? null,JSON.stringify(metadata));
   if (!db.prepare('SELECT content_removed_at FROM call_records WHERE id = ?').get(r.id)?.content_removed_at) {
     const turns = (r.transcript ?? []).map(storedTurn);
-    const safeMarkdown = turns.some((turn,index) => turn !== r.transcript?.[index]) && !rates ? null : markdown;
     db.prepare(`INSERT INTO call_content VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(call_id) DO UPDATE SET objective=excluded.objective,instructions=excluded.instructions,context=excluded.context,
       context_pack=excluded.context_pack,contact_notes=excluded.contact_notes,summary=excluded.summary,
@@ -171,7 +179,7 @@ export function writeCall(db: DatabaseSync, r: HistoryWrite, markdown: string | 
       handoff_brief=excluded.handoff_brief,handoff_message=excluded.handoff_message,
       markdown=coalesce(excluded.markdown,call_content.markdown)`).run(
       r.id,r.objective ?? null,r.instructions ?? null,r.conversationContext ?? null,r.contextPack ?? null,r.contact ?? null,r.summary ?? null,
-      json(r.followUps),json(r.liveUpdates),caller?.note ?? null,transfer?.brief ?? null,json(transfer?.message),safeMarkdown);
+      json(r.followUps),json(r.liveUpdates),caller?.note ?? null,transfer?.brief ?? null,json(transfer?.message),markdown);
     const nextSeq = Number(db.prepare('SELECT coalesce(max(seq)+1,0) AS n FROM transcript_entries WHERE call_id = ?').get(r.id)?.n);
     const turn = db.prepare('INSERT INTO transcript_entries VALUES (?,?,?,?,?)');
     for (let seq = nextSeq; seq < turns.length; seq++) {
@@ -231,16 +239,20 @@ export function expireQuestions(db: DatabaseSync): void {
     UPDATE unresolved_questions SET record=json_set(record,'$.status','expired') WHERE json_extract(record,'$.status')='pending'`);
 }
 
-function appendEvent(db: DatabaseSync, callId: string, at: string, type: string, status: string | null, reason: string | null): number | undefined {
-  const row = db.prepare(`INSERT INTO call_events (call_id,seq,occurred_at,event_type,status,reason_code)
-    SELECT id,coalesce((SELECT max(seq) FROM call_events WHERE call_id=call_records.id),0)+1,?,?,?,?
-    FROM call_records WHERE id=? RETURNING seq`).get(at,type,status,reason,callId);
+function appendEvent(db: DatabaseSync, callId: string, at: string, type: string, status: string | null,
+    reason: string | null, legId?: string): number | undefined {
+  const row = db.prepare(`INSERT INTO call_events (call_id,seq,occurred_at,event_type,status,reason_code,leg_id)
+    SELECT id,coalesce((SELECT max(seq) FROM call_events WHERE call_id=call_records.id),0)+1,?,?,?,?,?
+    FROM call_records WHERE id=? RETURNING seq`).get(at,type,status,reason,legId ?? null,callId);
   return row && Number(row.seq);
 }
 
 export function recordEvent(db: DatabaseSync, event: CallEvent): void {
+  const leg = event.type === 'handoff' && db.prepare(`
+    SELECT id FROM call_legs WHERE call_id=? AND kind='transfer' ORDER BY started_at DESC LIMIT 1
+  `).get(event.call_id);
   appendEvent(db,event.call_id,event.at,event.type,event.status ?? event.handoff_status ?? null,
-    reasonCode(event.end_reason ?? event.reason));
+    reasonCode(event.end_reason ?? event.reason),leg ? String(leg.id) : undefined);
 }
 
 export function recordDelivery(db: DatabaseSync, entry: {
@@ -261,14 +273,16 @@ export function retentionPolicy(db: DatabaseSync) {
 export function pruneHistory(db: DatabaseSync, now = Date.now()): void {
   const { historyDays, contentDays } = retentionPolicy(db);
   const cutoff = (days: number) => new Date(now - days * 86_400_000).toISOString();
-  if (historyDays !== null) db.prepare('DELETE FROM call_records WHERE ended_at < ?').run(cutoff(historyDays));
+  const terminalAge = "coalesce(ended_at,CASE WHEN status NOT IN ('queued','ringing','answered') THEN created_at END)";
+  if (historyDays !== null) db.prepare(`DELETE FROM call_records WHERE ${terminalAge} < ?`).run(cutoff(historyDays));
   if (contentDays !== null) {
     const removed = new Date(now).toISOString();
-    db.prepare('UPDATE call_records SET content_removed_at=? WHERE ended_at < ? AND content_removed_at IS NULL')
+    db.prepare(`UPDATE call_records SET content_removed_at=? WHERE ${terminalAge} < ? AND content_removed_at IS NULL`)
       .run(removed,cutoff(contentDays));
     for (const table of ['call_content','transcript_entries','operator_questions']) {
       db.prepare(`DELETE FROM ${table} WHERE call_id IN (SELECT id FROM call_records WHERE content_removed_at IS NOT NULL)`).run();
     }
-    db.prepare("DELETE FROM unresolved_questions WHERE json_extract(record,'$.askedAt') < ?").run(cutoff(contentDays));
   }
+  const orphanDays = contentDays ?? historyDays;
+  if (orphanDays !== null) db.prepare("DELETE FROM unresolved_questions WHERE json_extract(record,'$.askedAt') < ?").run(cutoff(orphanDays));
 }

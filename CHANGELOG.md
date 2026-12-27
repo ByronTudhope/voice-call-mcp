@@ -12,6 +12,8 @@ minor versions may include breaking changes.
   gateway or override it for a scheduled rule. Each call keeps its initial voice and guidance.
 - Inspect gateway setup values, track manual confirmation separately from registration and
   renumber phones without losing routes. New extensions require explicit calling permissions.
+- Check phone revisions on connection and pause new bridge calls when the phone server
+  has a different configuration. Record failed installation attempts for review and retry.
 - Store phone revisions, contacts, expected numbers and call history as linked SQLite records.
   Call content and call history have separate retention settings. Both keep records indefinitely
   until the administrator chooses a limit.

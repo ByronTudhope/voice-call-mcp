@@ -9,6 +9,9 @@ import { readLegacy, readNormalized, retireUnusedCredentials, systemFormat, upgr
   type SystemSlot, type SystemVersion } from './system-schema.ts';
 
 export const systemFile = 'phone-system.sqlite';
+export type SystemApplyResult = {
+  revision: string; target: 'host'; attempt: number; state: 'succeeded' | 'failed'; checkedAt: string;
+};
 
 // Let an administrator repair imported accounts one at a time. Never
 // install partial credentials, even if the dashboard is not running.
@@ -77,6 +80,17 @@ export function readSystem(dir:string, revision = '', includeDraft = false): Sys
   } finally { db?.close(); }
 }
 
+export function readSystemApplyResult(dir:string, revision?:string): SystemApplyResult | undefined {
+  const db = open(dir);
+  try {
+    if (!db || systemFormat(db) !== 'normalized') return;
+    const row = db.prepare(`SELECT version_id,attempt,state,checked_at FROM apply_results
+      WHERE target='host' AND (? IS NULL OR version_id=?) ORDER BY rowid DESC LIMIT 1`).get(revision ?? null,revision ?? null);
+    if (row) return { revision:String(row.version_id),target:'host',attempt:Number(row.attempt),
+      state:row.state === 'succeeded' ? 'succeeded' : 'failed',checkedAt:String(row.checked_at) };
+  } finally { db?.close(); }
+}
+
 export function stageSystem(dir:string, base:string, expected:string, data:unknown) {
   const db = open(dir, true)!;
   try {
@@ -86,7 +100,9 @@ export function stageSystem(dir:string, base:string, expected:string, data:unkno
     if (current !== base || expected !== (read(db,'draft')?.revision ?? current)) {
       throw new Error('These settings have changed. Reopen the page to get the latest version.');
     }
-    db.exec("DELETE FROM config_versions WHERE state='draft'");
+    db.exec(`UPDATE config_versions SET state='superseded' WHERE state='draft'
+      AND EXISTS(SELECT 1 FROM apply_results WHERE version_id=config_versions.id);
+      DELETE FROM config_versions WHERE state='draft'`);
     if (data !== null) writeSystem(db,randomUUID(),base,'draft',data as PhoneSystem);
     retireUnusedCredentials(db);
     db.exec('COMMIT');
@@ -109,15 +125,28 @@ export function installSystem<T>(dir:string, current:string, apply:(next?:System
     if ((active !== current && next?.revision !== current) || (next && next.base !== active)) {
       throw new Error('The host and phone settings refer to different installations.');
     }
-    if (next && incompleteAccounts(next.data as PhoneSystem).length) {
-      throw new Error('Finish or remove incomplete accounts in the dashboard before installing.');
+    const recordAttempt = (version:string,state:SystemApplyResult['state']) => {
+      writer.prepare(`INSERT INTO apply_results(version_id,target,attempt,state,checked_at)
+        SELECT ?,'host',coalesce(max(attempt),0)+1,?,? FROM apply_results WHERE version_id=? AND target='host'`)
+        .run(version,state,new Date().toISOString(),version);
+    };
+    let result: T;
+    try {
+      if (next && incompleteAccounts(next.data as PhoneSystem).length) {
+        throw new Error('Finish or remove incomplete accounts in the dashboard before installing.');
+      }
+      result = apply(next);
+    } catch (error) {
+      if (next) {
+        recordAttempt(next.revision,'failed');
+        writer.exec('COMMIT');
+      }
+      throw error;
     }
-    const result = apply(next);
     if (next) {
       writer.exec(`UPDATE config_versions SET state='superseded' WHERE state='active';
-        UPDATE config_versions SET state='active', activated_at=CURRENT_TIMESTAMP WHERE state='draft';
-        INSERT INTO apply_results (version_id,target,attempt,state)
-          SELECT id,'host',1,'succeeded' FROM config_versions WHERE state='active'`);
+        UPDATE config_versions SET state='active', activated_at=CURRENT_TIMESTAMP WHERE state='draft'`);
+      recordAttempt(next.revision,'succeeded');
       retireUnusedCredentials(writer);
     }
     writer.exec('COMMIT');

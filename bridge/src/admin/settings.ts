@@ -7,6 +7,7 @@ import { voiceProviders } from '../voice-catalog.ts';
 import { publicEquipment, equipment, editEquipment, discardEquipment } from './equipment.ts';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHmac, randomBytes } from 'node:crypto';
 import { applySettings, config, loadedPreference, parseConfig, settingKeys, validateConfig } from '../config.ts';
 import { database, saveSetting, transaction, readDocument, saveDocument } from '../store.ts';
 import { routingPreferences, draftFile, fields, fingerprint, deploymentDraft, validateFields, readDraft, oldDraft, writeCredentials, type Draft } from './fields.ts';
@@ -38,6 +39,9 @@ const defaults: Record<string, string> = {
 
 const managedKeys = () => readDocument<string[]>('dashboard-keys') ?? [];
 const pendingDraft = () => deploymentDraft(database(), draftPath());
+const undoKey = randomBytes(32);
+const undoVersion = (key: string, draft: Draft, live?: string) => createHmac('sha256', undoKey)
+  .update(JSON.stringify([key,draft.changes[key],draft.expected[key],live])).digest('hex');
 
 function effective(saved: Record<string, string>) {
   const env = { ...saved, ...process.env };
@@ -47,7 +51,8 @@ function effective(saved: Record<string, string>) {
 
 export function settingsView() {
   const saved = preferences();
-  const { changes } = pendingDraft();
+  const draft = pendingDraft();
+  const { changes } = draft;
   const env = effective(saved);
   const managed = managedKeys();
   const rows = fields.map(field => {
@@ -60,7 +65,8 @@ export function settingsView() {
     let value = raw ?? fallback;
     if (!value && fallback && !['PSTN_NATIONAL_PREFIX','HANDOFF_ALLOWED_MODES','OUTBOUND_GREET_WAIT_MS'].includes(key)) value = fallback;
     if (value && options?.includes('false')) value = /^(1|true|yes|on)$/i.test(value) ? 'true' : 'false';
-    return { ...field, ...(field.secret ? {} : { value, fallback }), configured: !!raw, source, pending, deployment: key in changes };
+    return { ...field, ...(field.secret ? {} : { value, fallback }), configured: !!raw, source, pending,
+      deployment: key in changes, ...(key in changes ? { undo: undoVersion(key,draft,env[key]) } : {}) };
   });
   const system = publicEquipment({ ...env, ...changes });
   const apply = system.pending || Object.keys(changes).length > 0;
@@ -148,6 +154,12 @@ function stageSettings(changes: Record<string, string>) {
   }
   // A restart before applying the host file must still be safe.
   if (Object.keys(prefs).length) validateDraft(prefs, saved);
+  for (const [key, value] of Object.entries(prefs)) saveSetting(key, value);
+  saveDocument('dashboard-keys', JSON.stringify([...managed]));
+  return saveDraft(draft);
+}
+
+function saveDraft(draft: Draft): Draft {
   const secrets: Draft = { changes: {}, expected: {} };
   for (const field of fields) {
     if (!field.secret || !(field.key in draft.changes)) continue;
@@ -156,8 +168,6 @@ function stageSettings(changes: Record<string, string>) {
     delete draft.changes[field.key];
     delete draft.expected[field.key];
   }
-  for (const [key, value] of Object.entries(prefs)) saveSetting(key, value);
-  saveDocument('dashboard-keys', JSON.stringify([...managed]));
   saveDocument('deployment', JSON.stringify(draft));
   return secrets;
 }
@@ -208,6 +218,36 @@ export function discardDeployment() {
     discardEquipment(effective(preferences()));
     database().prepare("DELETE FROM documents WHERE key = 'deployment'").run();
     return { changes: {}, expected: {} };
+  });
+}
+
+export function discardPendingSetting(key: string, version: string) {
+  return updateDraft(() => {
+    const draft = pendingDraft();
+    const saved = preferences();
+    const active = effective(saved);
+    if (!fields.some(field => field.key === key) || !Object.hasOwn(draft.changes,key) ||
+        undoVersion(key,draft,active[key]) !== version) {
+      throw new Error('This pending change has changed. Reopen Settings and try again.');
+    }
+    const credentialPairs = [
+      ['CALL_WEBHOOK_URL','CALL_WEBHOOK_SECRET'], ['XAI_REALTIME_URL','XAI_API_KEY'], ['ARI_URL','ARI_PASSWORD'],
+    ];
+    if (credentialPairs.some(pair => pair.includes(key) && pair.every(field => Object.hasOwn(draft.changes,field)))) {
+      throw new Error('Discard the pending address and its credential together.');
+    }
+    delete draft.changes[key];
+    delete draft.expected[key];
+    const env = { ...active, ...draft.changes };
+    validateFields(draft.changes,env);
+    validateDraft({},saved,draft.changes,false,true);
+    if (routingPreferences.has(key)) {
+      const phones = equipment(env);
+      if (phones.pending && unlinkedRoutes(phones.data,env).includes(key)) {
+        throw new Error('This change is needed by the pending phone settings.');
+      }
+    }
+    return saveDraft(draft);
   });
 }
 

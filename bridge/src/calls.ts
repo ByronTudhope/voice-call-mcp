@@ -847,7 +847,7 @@ export class CallManager extends EventEmitter {
   }
 
   private async onInbound(ch: any, args: string[]): Promise<void> {
-    if (this.stopping || maintenanceLocked()) {
+    if (this.stopping || maintenanceLocked() || this.ari.revisionMismatch || (process.env.PHONE_SYSTEM_REVISION && !this.ari.connected)) {
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
       return;
     }
@@ -1128,14 +1128,14 @@ export class CallManager extends EventEmitter {
     grok.on('binary_audio', (buf: Buffer) => {
       if (!rt.greetingChoices || !rt.disclosed) playback.playAudio(rt, buf, 'binary');
     });
-    grok.on('close', (code: number, reason: string) => {
+    grok.on('close', (code: number) => {
       if (!rt.ended && (rt.aiDetached || rt.rec.handoff?.state === 'connected')) {
         // After a handoff the call belongs to the owner: losing the AI only ends monitoring.
-        if (!rt.aiDetached) void this.handoffs.detachAi(rt, `Voice AI disconnected (${code} ${reason}); monitoring stopped, call continues`);
+        if (!rt.aiDetached) void this.handoffs.detachAi(rt, `Voice AI disconnected (${code}); monitoring stopped, call continues`);
         return;
       }
       if (!rt.ended && grok.openedAt) {
-        this.records.addTranscript(rt, 'event', `Voice AI disconnected (${code} ${reason})`);
+        this.records.addTranscript(rt, 'event', `Voice AI disconnected (${code})`);
         rt.rec.endReason ??= 'ai_disconnected';
         void this.hangupCaller(rt);
       }
@@ -1145,7 +1145,7 @@ export class CallManager extends EventEmitter {
     } catch (e: any) {
       // Teardown can close a still-connecting socket. Keep the original outcome.
       if (rt.ended || rt.rec.endReason) return;
-      this.records.addTranscript(rt, 'event', `Could not connect to voice AI: ${e.message}`);
+      this.records.addTranscript(rt, 'event', 'Could not connect to voice AI.');
       rt.rec.endReason = `ai_connect_failed: ${e.message}`;
       await this.hangupCaller(rt);
       return;

@@ -30,14 +30,19 @@ const fieldsFor = section => sections[section] || lineSections[section];
 export function notices(settings) {
   if (!settings.restart) return '';
   const pending = settings.fields.filter(f => f.pending);
-  const list = deployment => [...pending.filter(f => !!f.deployment === deployment).map(f => names[f.key]),
-    ...(deployment && settings.system.pending ? ['Phones & connections'] : [])].join(' · ');
+  const preferences = pending.filter(field => !field.deployment).map(field => names[field.key]).join(' · ');
   const {system,plan} = settings;
   const missing = system.unlinked ?? [];
   const incomplete = system.pending && (system.incomplete?.length || missing.length);
   return html`<details class="pending-review" ${incomplete?'open':''}><summary>${incomplete ? 'Finish setup before installing' : settings.apply ? 'Pending changes' : 'Waiting for calls to finish'} (${pending.length + Number(settings.system.pending)})</summary>
-    ${settings.apply ? html`<p><strong>Installation</strong> · ${list(true)}</p>` : ''}
-    ${settings.preferences ? html`<p><strong>Preferences</strong> · ${list(false)}</p>` : ''}
+    ${settings.apply ? html`<p><strong>Installation</strong></p><ul>
+      ${pending.filter(field => field.deployment).map(field => html`<li>${names[field.key]}
+        ${field.undo ? html`<button type="button" class="link" data-do="discardPendingSetting" data-id="${field.key}"
+          aria-label="Undo ${names[field.key]}">Undo</button>` : ''}</li>`)}
+      ${system.pending ? html`<li>Phones &amp; connections</li>` : ''}
+    </ul>` : ''}
+    ${system.lastApply?.state === 'failed' ? html`<p>Installation failed. ${system.installedRevision ? 'The previous phone configuration is still active.' : 'No phones were activated.'} Review the changes and retry on the server.</p>` : ''}
+    ${settings.preferences ? html`<p><strong>Preferences</strong> · ${preferences}</p>` : ''}
     ${incomplete ? html`<div class="row wrap">
       ${['providers','extensions','gateways','assistants'].flatMap(key=>system[key]
         .filter(item=>system.incomplete.includes(item.id))

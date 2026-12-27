@@ -19,6 +19,7 @@ for ((i=0;i<20;i++)); do
   if pbx_command 'core waitfullybooted' >/dev/null 2>&1; then break; fi
   sleep 1
 done
+pbx_command 'dialplan show globals' | grep -Eq 'VOICE_CALL_REVISION.*[a-f0-9-]{36}'
 endpoints=$(pbx_command 'pjsip show endpoints')
 for account in 3100 "$mobile" desk-gw studio-gw business-gw personal-gw; do
   grep -Fq "Endpoint:  $account" <<<"$endpoints" || { echo "Account missing: $account"; exit 1; }

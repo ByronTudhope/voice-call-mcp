@@ -36,7 +36,7 @@ const save = (dir:string, file:string, text:string) => {
   chmodSync(path,0o600);
 };
 
-function render(system:PhoneSystem, out:string) {
+function render(system:PhoneSystem, out:string, revision:string) {
   const env = process.env;
   const host = address(env.HOST_LAN_IP);
   const pjsip = [expand(template('pjsip.conf.tmpl').split('; @managed endpoints')[0],{ HOST_LAN_IP:host })];
@@ -120,7 +120,8 @@ function render(system:PhoneSystem, out:string) {
     HOME_COUNTRY_CODE:country, DENIED_PREFIXES_RE:dial.DENIED_PREFIXES_RE,
     ANDROID_GW_ENABLED:String(!!selected), ENABLE_REAL_WORLD_DIALLING:String(enabled),
   });
-  save(out,'extensions.conf',expanded.replace(/@@([a-z-]+)@@/g,(_,key:string)=>blocks[key]));
+  const header = '[globals]\nVOICE_CALL_REVISION=' + safe(revision) + '\n\n';
+  save(out,'extensions.conf',header + expanded.replace(/@@([a-z-]+)@@/g,(_,key:string)=>blocks[key]));
   save(out,'pjsip.conf',pjsip.join('\n'));
 }
 
@@ -128,7 +129,7 @@ try {
   const [, , dir, out] = process.argv;
   const version = readSystem(dir,process.env.PHONE_SYSTEM_REVISION);
   if (!version) throw new Error('Select an installed phone system before rendering.');
-  render(version.data as PhoneSystem, out);
+  render(version.data as PhoneSystem, out, version.revision);
 } catch {
   console.error('Cannot render the installed phone settings. Check the revision, account fields and private SQLite file.');
   process.exitCode = 1;

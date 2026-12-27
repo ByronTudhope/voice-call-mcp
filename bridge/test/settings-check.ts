@@ -29,7 +29,7 @@ Object.assign(process.env, env, {
   DATA_DIR: dir, PROMPT_FILE: path.join(dir, 'base.md'), OPERATOR_RULES_FILE: path.join(dir, 'rules.md'),
   TRUSTED_CALLERS_FILE: path.join(dir, 'trusted.json'),
 });
-const { previewConfig, settingsView, saveSettings, discardDeployment } = await import('../src/admin/settings.ts');
+const { previewConfig, settingsView, saveSettings, discardDeployment, discardPendingSetting } = await import('../src/admin/settings.ts');
 const { config } = await import('../src/config.ts');
 const { closeStore, database } = await import('../src/store.ts');
 const example = fs.readFileSync(new URL('../../.env.example', import.meta.url), 'utf8');
@@ -117,6 +117,16 @@ assert(!fs.existsSync(pending));
 const deployment = saveSettings({ AGENT_NAME:'Keep this', ARI_USER:'discard-this', ARI_PASSWORD:'discard-password' });
 assert(deployment.apply && fs.existsSync(pending));
 assert.deepEqual(deployment.fields.filter(f => f.deployment).map(f => f.key), ['ARI_USER','ARI_PASSWORD']);
+const changed = saveSettings({ARI_USER:'newer-user'});
+const pendingVersion = (view: typeof initial, key:string) => view.fields.find(field => field.key === key)!.undo!;
+assert.throws(() => discardPendingSetting('ARI_USER',pendingVersion(deployment,'ARI_USER')), /changed/);
+assert.equal(previewConfig().ariUser,'newer-user');
+const individual = discardPendingSetting('ARI_USER',pendingVersion(changed,'ARI_USER'));
+assert.deepEqual(individual.fields.filter(field => field.deployment).map(field => field.key), ['ARI_PASSWORD']);
+assert.equal(previewConfig().ariUser,config.ariUser);
+assert(!discardPendingSetting('ARI_PASSWORD',pendingVersion(deployment,'ARI_PASSWORD')).apply);
+assert.equal(fs.existsSync(pending),false);
+assert.equal(previewConfig().agentName,'Keep this');
 assert(!discardDeployment().apply);
 assert(!fs.existsSync(pending));
 assert.equal(previewConfig().agentName, 'Keep this');
@@ -124,6 +134,7 @@ assert.equal(previewConfig().ariUser, config.ariUser);
 assert.match(applyDashboard(), /No pending/);
 const listening = saveSettings({HANDOFF_TARGET:'3201',LIVE_LISTEN_ENABLED:'true'});
 assert(listening.apply && listening.fields.some(f=>f.key==='HANDOFF_TARGET' && f.deployment));
+assert.throws(() => discardPendingSetting('HANDOFF_TARGET',pendingVersion(listening,'HANDOFF_TARGET')),/transfer phone/);
 const hours = saveSettings({INBOUND_SCHEDULE:'[]'});
 assert(!hours.fields.find(f=>f.key==='INBOUND_SCHEDULE')?.deployment);
 const reverted = saveSettings({LIVE_LISTEN_ENABLED:'false'});

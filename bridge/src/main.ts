@@ -38,7 +38,7 @@ dashboard?.on('error', () => {
 const media = phoneReady ? startMediaServer(config.mediaPort, config.mediaUser, config.mediaPassword, (conn) => calls.attachMedia(conn), config.mediaHost) : undefined;
 const mcp = startMcp(calls, ari);
 const maintenance = startMaintenanceSocket(calls, ari);
-if (phoneReady) ari.start();
+if (phoneReady) ari.start(process.env.PHONE_SYSTEM_REVISION);
 
 let stopping = false;
 const shutdown = async () => {

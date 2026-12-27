@@ -2,7 +2,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { assistantTypes, legacySystem, validateSystem, type PhoneSystem } from '../phone-system.ts';
 import { readPlan } from '../schedules.ts';
-import { incompleteAccounts, missingRule, readSystem, stageSystem, unlinkedRoutes } from '../system-store.ts';
+import { readSystemApplyResult, incompleteAccounts, missingRule, readSystem, stageSystem, unlinkedRoutes } from '../system-store.ts';
 import { aliases } from './history.ts';
 
 const kinds = z.enum(['gateways','extensions','providers','assistants']);
@@ -31,7 +31,8 @@ export function publicEquipment(env:NodeJS.ProcessEnv) {
   const incomplete = incompleteAccounts(data);
   const unassigned = readPlan(env.INBOUND_SCHEDULE).rules.flatMap((r,i)=>missingRule(data,r) ? [i] : []);
   return {
-    revision, pending, incomplete, unassigned, unlinked:unlinkedRoutes(data,env),
+    revision, pending, incomplete, installedRevision:env.PHONE_SYSTEM_REVISION || '',
+    lastApply:revision ? readSystemApplyResult(env.DATA_DIR || '/data',revision) : undefined, unassigned, unlinked:unlinkedRoutes(data,env),
     policy:data.policy, serviceNumber:data.serviceNumber, providers:data.providers, assistantTypes,
     gateways:data.gateways.map(g=>{
       const { password,setupFingerprint:confirmation,...row } = g;
@@ -98,7 +99,7 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
       }
       if (collection === 'providers') {
         const old = data.providers[index];
-        if (old && (old.host !== row.host || old.port !== row.port)) {
+        if (old && (old.host !== row.host || old.port !== row.port || old.ip !== row.ip || old.kind !== row.kind)) {
           for (const ext of next.extensions) if (ext.providerId === id) ext.password = '';
         }
       }

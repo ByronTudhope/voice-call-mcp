@@ -267,11 +267,12 @@ const legacyRoot = testDataDir();
 const legacyFile = path.join(legacyRoot,systemFile);
 fs.closeSync(fs.openSync(legacyFile,'wx',0o600));
 const { DatabaseSync } = await import('node:sqlite');
-const { installSystem, stageSystem } = await import('../src/system-store.ts');
+const { installSystem, readSystemApplyResult, stageSystem } = await import('../src/system-store.ts');
 const { validateSystem } = await import('../src/phone-system.ts');
 const firstVersion = validateSystem({
   serviceNumber:'4200', policy:{mode:'fixed',fixed:'',fallback:'',assistantId:'notify'},
-  providers:[{id:'provider',name:'Provider',kind:'sip',host:'example.invalid',ip:'192.0.2.12',port:5061}],
+  providers:[{id:'provider',name:'Provider',kind:'sip',host:'example.invalid',ip:'192.0.2.12',port:5061},
+    {id:'old-provider',name:'Old provider',kind:'sip',host:'example.invalid',ip:'192.0.2.13',port:5061}],
   extensions:[{id:'desk',name:'Desk',number:'4201',providerId:'provider',username:'desk-test',
     password:'synthetic-first',owner:false,callable:false,localOnly:false}],
   assistants:[{id:'notify',name:'Notifications',kind:'webhook',url:'https://example.invalid/private-path',
@@ -281,6 +282,7 @@ const firstVersion = validateSystem({
 });
 const pendingVersion = structuredClone(firstVersion);
 pendingVersion.extensions[0].name = 'Side desk';
+pendingVersion.providers.pop();
 const legacy = new DatabaseSync(legacyFile);
 legacy.exec("CREATE TABLE profiles (slot TEXT PRIMARY KEY, revision TEXT, base TEXT, data TEXT) STRICT");
 const insert = legacy.prepare('INSERT INTO profiles VALUES (?,?,?,?)');
@@ -309,12 +311,24 @@ stageSystem(legacyRoot,'second','second',replacement);
 const draft = readSystem(legacyRoot,'second',true)!;
 assert.equal(validateSystem(draft.data).extensions[0].id,'desk');
 assert.equal(normalized.prepare('SELECT extension_id FROM screening_overrides WHERE version_id = ?').get(draft.revision)?.extension_id,'desk');
-assert.throws(() => normalized.prepare('UPDATE extensions SET provider_id = ? WHERE version_id = ?').run('missing',draft.revision),/FOREIGN KEY/);
+assert(normalized.prepare("SELECT 1 FROM sip_providers WHERE version_id='first' AND id='old-provider'").get());
+assert.throws(() => normalized.prepare('UPDATE extensions SET provider_id = ? WHERE version_id = ?').run('old-provider',draft.revision),/FOREIGN KEY/);
+const eventSecret = normalized.prepare("SELECT id FROM credentials WHERE purpose='event-secret' AND retired_at IS NULL").get();
+assert.throws(() => normalized.prepare('UPDATE extensions SET credential_ref = ? WHERE version_id = ?')
+  .run(eventSecret?.id ?? '',draft.revision),/FOREIGN KEY/);
 const missing = structuredClone(replacement);
 missing.extensions[0].providerId = 'missing';
 assert.throws(() => stageSystem(legacyRoot,'second',draft.revision,missing),/FOREIGN KEY/);
 assert.equal(readSystem(legacyRoot,'second',true)?.revision,draft.revision);
+assert.throws(() => installSystem(legacyRoot,'second',() => { throw new Error('Synthetic private failure detail'); }));
+assert.equal(readSystem(legacyRoot,'second',true)?.revision,draft.revision);
+const failedApply = readSystemApplyResult(legacyRoot,draft.revision);
+assert.equal(failedApply?.state,'failed');
+assert.equal(failedApply?.attempt,1);
+assert.doesNotMatch(JSON.stringify(failedApply),/Synthetic private/);
 installSystem(legacyRoot,'second',() => {});
+assert.equal(readSystemApplyResult(legacyRoot)?.state,'succeeded');
+assert.equal(readSystemApplyResult(legacyRoot)?.attempt,2);
 assert.equal(normalized.prepare("SELECT protected_value FROM credentials WHERE owner_id = 'desk' AND retired_at IS NOT NULL").get()?.protected_value,'');
 normalized.exec('PRAGMA user_version = 999');
 assert.throws(() => stageSystem(legacyRoot,draft.revision,draft.revision,replacement),/matching bridge version/);

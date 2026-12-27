@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createConnection } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { routingPreferences, draftFile, fields, fingerprint, readDraft, clearDraft, deploymentDraft, validateFields } from '../bridge/src/admin/fields.ts';
 import type { PhoneSystem } from '../bridge/src/phone-system.ts';
@@ -65,7 +66,35 @@ function apply(file: string, pending: string, { changes, expected }: ReturnType<
     ' Recreate the bridge to load the changes.';
 }
 
-try { console.log(applyDashboard(process.cwd())); }
+// Serialize with the updater and pause admission while checking the running
+// bridge. A stopped installation has no status socket and can be set up offline.
+async function applyWhenIdle(root:string) {
+  const data = path.join(root,'data');
+  if (!fs.existsSync(data)) return applyDashboard(root);
+  const marker = path.join(data,'.update-maintenance');
+  const socket = path.join(data,'.update-status.sock');
+  try { fs.closeSync(fs.openSync(marker,'wx',0o600)); }
+  catch { throw new Error('Cannot pause calls. Check for a running update and retry.'); }
+  try {
+    if (fs.existsSync(socket)) {
+      const status = await new Promise<string>((resolve,reject) => {
+        const client = createConnection(socket);
+        let response = '';
+        client.setTimeout(6000,()=>client.destroy(new Error('Phone server status timed out.')));
+        client.on('data',chunk=>{ response += chunk; });
+        client.once('end',()=>resolve(response));
+        client.once('error',()=>reject(new Error('Cannot confirm the bridge is idle. Check the service and retry.')));
+      });
+      const current = JSON.parse(status);
+      if (current.locked !== true || current.idle !== true) {
+        throw new Error('Wait for calls to finish and check the phone server connection, or stop the bridge before setup.');
+      }
+    }
+    return applyDashboard(root);
+  } finally { fs.unlinkSync(marker); }
+}
+
+try { console.log(await applyWhenIdle(process.cwd())); }
 catch (error) {
   console.error((error as Error).message);
   process.exitCode = 1;
