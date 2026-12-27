@@ -8,9 +8,38 @@ data="$HOME/.config/Voice Call MCP"
 [[ ! -e "$data" && ! -e /usr/bin/voice-call-manager && ! -L /usr/bin/voice-call-manager ]]
 
 export GOCACHE="$RUNNER_TEMP/installer-go-cache"
-for n in 1 2; do
-  bash manager/release/build-native.sh linux "0.0.0-dev.$n" amd64 "$out"
-done
+bash manager/release/build-native.sh linux 0.0.0-dev.1 amd64 "$out"
+
+echo 'Signing the upgrade, repository metadata and manifest with disposable test keys'
+(
+  export GNUPGHOME
+  GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/sign-test.XXXXXXXX")
+  trap 'gpgconf --kill all || true; rm -rf -- "$GNUPGHOME"' EXIT
+  gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
+    'Installer CI <installer@example.invalid>' rsa3072 sign 1d
+  export LINUX_SIGNING_KEY VOICE_RELEASE_KEY
+  LINUX_SIGNING_KEY=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')
+  openssl genpkey -algorithm ed25519 -out "$GNUPGHOME/release.pem"
+  VOICE_RELEASE_KEY=$(openssl pkey -in "$GNUPGHOME/release.pem" -pubout -outform DER | tail -c 32 | base64 -w0)
+  version=0.0.0-dev.2
+  signed="$RUNNER_TEMP/signed-upgrade"
+  LINUX_SIGNING_PRIVATE_KEY=$(gpg --batch --export-secret-keys "$LINUX_SIGNING_KEY" | base64 -w0) \
+    VOICE_REQUIRE_SIGNING=1 bash manager/release/build-native.sh linux "$version" amd64 "$signed"
+  bash manager/packaging/build-linux-repos.sh development "$signed" "$RUNNER_TEMP/repositories"
+  repo="$RUNNER_TEMP/repositories/development"
+  pub="$repo/apt/voice-call-mcp.gpg"
+  gpgv --keyring "$pub" "$repo/apt/dists/development/InRelease"
+  xml="$repo/rpm/x86_64/repodata/repomd.xml"
+  gpgv --keyring "$pub" "$xml.asc" "$xml"
+  cd manager
+  VOICE_RELEASE_SIGNING_KEY=$(openssl pkey -in "$GNUPGHOME/release.pem" -outform DER | tail -c 32 | base64 -w0) \
+    go run ./release/cmd/manifest sign -channel development -version "$version" -manager-version "$version" \
+      -repository "$GITHUB_REPOSITORY" -commit "$GITHUB_SHA" \
+      -bridge-image "ghcr.io/${GITHUB_REPOSITORY,,}@sha256:$(printf '%064d' 1)" \
+      -compatibility ../bridge/update-compat.json -packages "$signed" -output "$RUNNER_TEMP/test-manifest"
+  go run ./release/cmd/manifest verify -channel development -metadata "$RUNNER_TEMP/test-manifest" -packages "$signed"
+  mv "$signed"/* "$out/"
+)
 
 echo 'Installing, upgrading and removing the RPM on AlmaLinux'
 docker run --rm --network none --mount "type=bind,src=$out,dst=/packages,readonly" \

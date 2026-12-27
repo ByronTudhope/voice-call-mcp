@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/installers.yml'
+      - '.github/workflows/docker.yml'
       - 'manager/**'
       - 'scripts/ci-install-*'
   workflow_dispatch:
@@ -36,7 +37,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends rpm
+          sudo apt-get install -y --no-install-recommends rpm gnupg apt-utils createrepo-c
           bash scripts/ci-install-linux.sh
       - name: Exercise the per-user MSI
         if: runner.os == 'Windows'

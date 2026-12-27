@@ -100,6 +100,7 @@ jobs:
   packages:
     if: inputs.publish
     needs: release-policy
+    environment: ${{ needs.release-policy.outputs.signed_native == '1' && format('signing-{0}', matrix.platform == 'darwin' && 'macos' || matrix.platform) || 'unsigned-build' }}
     strategy:
       fail-fast: false
       matrix:
@@ -227,6 +228,7 @@ jobs:
   linux-repositories:
     if: inputs.publish && needs.release-policy.outputs.signed_native == '1'
     needs: [release-policy, packages]
+    environment: signing-linux
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -321,6 +323,7 @@ jobs:
   publish:
     if: ${{ always() && !cancelled() && inputs.publish && needs.release-policy.result == 'success' && needs.packages.result == 'success' && needs.image.result == 'success' && (inputs.channel == 'development' || needs.linux-repositories.result == 'success') }}
     needs: [release-policy, packages, linux-repositories, image]
+    environment: signing-manifest
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -74,8 +74,17 @@ install -m 755 "$root/packaging/linux/prerm" "$root/packaging/linux/postinst" "$
 dpkg-deb --root-owner-group --build "$payload" "$work/$name.deb"
 
 if [[ -n $signer ]]; then
+    # Check both package signatures against this release key alone.
+    gpg --batch --export "$signer" >"$work/public.gpg"
     gpg --batch --local-user "$signer" --armor --detach-sign --output "$work/$name.deb.asc" "$work/$name.deb"
-    rpmsign --define "_gpg_name $signer" --define "_gpg_path ${GNUPGHOME:-$HOME/.gnupg}" --addsign "$rpm"
+    gpgv --keyring "$work/public.gpg" "$work/$name.deb.asc" "$work/$name.deb"
+    rpmsign --define "__gpg $(command -v gpg)" --define "_gpg_name $signer" \
+        --define "_gpg_path ${GNUPGHOME:-$HOME/.gnupg}" --addsign "$rpm"
+    gpg --batch --armor --export "$signer" >"$work/public.asc"
+    rpmkeys --dbpath "$work/rpmdb" --import "$work/public.asc"
+    LC_ALL=C rpmkeys --dbpath "$work/rpmdb" --checksig --verbose "$rpm" |
+        tee "$work/verification"
+    grep -Eiq 'signature.*: OK' "$work/verification"
     mv "$work/$name.deb.asc" "$out/"
 fi
 mv "$rpm" "$out/$name.rpm"
