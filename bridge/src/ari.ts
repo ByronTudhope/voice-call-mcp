@@ -2,6 +2,7 @@
 import WebSocket from 'ws';
 import { EventEmitter } from 'node:events';
 import { log } from './config.ts';
+import { maintenanceLocked } from './maintenance.ts';
 
 export class AriError extends Error {
   status: number;
@@ -29,15 +30,15 @@ export class Ari extends EventEmitter {
 
   private generation = 0;
 
-  reconnect(next:Ari, revision:string) {
+  reconnect(next:Ari, revision:string, managedRender = '') {
     this.stop();
     this.connected = this.revisionMismatch = this.stopped = false;
     this.base = next.base;
     this.auth = next.auth;
-    this.start(revision);
+    this.start(revision,managedRender);
   }
 
-  start(revision = ''): void {
+  start(revision = '', managedRender = ''): void {
     const generation = ++this.generation;
     const open = () => {
       if (this.stopped || generation !== this.generation) return;
@@ -47,10 +48,20 @@ export class Ari extends EventEmitter {
       // A managed dialplan identifies its installed phone configuration. Keep
       // the socket available for existing calls while blocking new admissions.
       const verify = async () => {
-        const loaded = revision ? await this.req('GET','/asterisk/variable',{variable:'VOICE_CALL_REVISION'}).catch(() => null) : null;
+        const loaded = revision ? await this.globalVariable('VOICE_CALL_REVISION').catch(()=>undefined) : undefined;
+        const rendered = managedRender ? await this.globalVariable('VOICE_RENDER_REVISION').catch(()=>undefined) : undefined;
         if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
-        this.revisionMismatch = !!revision && loaded?.value !== revision;
+        this.revisionMismatch = (!!revision && loaded !== revision) || (!!managedRender && rendered !== managedRender);
         if (this.revisionMismatch) { this.connected = false; return; }
+        if (managedRender) {
+          try {
+            if (await this.globalVariable('VOICE_CALL_ADMISSION') !== 'open' && !maintenanceLocked()) {
+              if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
+              await this.setManagedAdmission(true);
+            }
+          } catch { this.connected = false; return; }
+          if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
+        }
         if (this.connected) return;
         this.connected = true;
         this.warned = false;
@@ -77,7 +88,19 @@ export class Ari extends EventEmitter {
     open();
   }
 
-  stop(): void { this.stopped = true; this.ws?.close(); }
+  stop(): void {
+    this.stopped = true;
+    this.connected = false;
+    this.revisionMismatch = false;
+    ++this.generation;
+    this.ws?.close();
+  }
+
+  detach(): void {
+    this.stop();
+    this.base = '';
+    this.auth = '';
+  }
 
   async req(method: string, path: string, query?: Record<string, string | number | undefined>, body?: unknown): Promise<any> {
     const u = new URL(`${this.base}/ari${path}`);
@@ -121,5 +144,12 @@ export class Ari extends EventEmitter {
     });
   }
   info() { return this.req('GET', '/asterisk/info'); }
+  async globalVariable(variable:string): Promise<string|undefined> {
+    const result = await this.req('GET','/asterisk/variable',{variable});
+    return typeof result?.value === 'string' ? result.value : undefined;
+  }
+  setManagedAdmission(open:boolean) {
+    return this.req('POST','/asterisk/variable',{variable:'VOICE_CALL_ADMISSION',value:open?'open':'closed'});
+  }
   endpoint(tech: string, resource: string) { return this.req('GET', `/endpoints/${tech}/${encodeURIComponent(resource)}`); }
 }

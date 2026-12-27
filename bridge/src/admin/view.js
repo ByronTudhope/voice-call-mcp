@@ -17,6 +17,7 @@ export function html(parts, ...args) {
 }
 
 const paths = {
+  storage:'M4 5h16l2 9v5H2v-5L4 5Zm-2 9h20M6 16.5h.2m3 0h.2',
   chevrons:'M7 9l5-5 5 5M7 15l5 5 5-5', schedules:'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16M8 15h3m3 0h2',
   lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
   link: 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',

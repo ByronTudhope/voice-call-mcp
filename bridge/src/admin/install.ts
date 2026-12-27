@@ -6,12 +6,14 @@ import type { CallManager } from '../calls.ts';
 import { config, settingKeys } from '../config.ts';
 import { startMediaServer } from '../media.ts';
 import { renderPhones } from '../render-phones.ts';
+import { PhoneSetupError } from '../pbx-generation.ts';
 import { transaction } from '../store.ts';
 import { incompleteAccounts, installSystem, phoneSettings, unlinkedRoutes } from '../system-store.ts';
 import { clearDraft, draftFile } from './fields.ts';
 import { activatePreferences, commitPhonePreferences, installationSettings, settingsView } from './settings.ts';
+import { applyManagedPbx, isManagedPbx, managedInstaller } from './pbx.ts';
 
-export class PhoneSetupError extends Error {}
+export { PhoneSetupError };
 const busy = 'A call is in progress. Retry when it ends.';
 
 async function checkIdle(ari:Ari) {
@@ -60,6 +62,10 @@ function publish(directory:string, settings:ReturnType<typeof installationSettin
 }
 
 export async function applyPhones(calls:CallManager, ari:Ari, version:string) {
+  if (isManagedPbx()) return applyManagedPbx(calls,ari,version);
+  if (managedInstaller() && !config.ariPassword) {
+    throw new PhoneSetupError('Create or connect a phone server before applying saved configuration.');
+  }
   const marker = join(config.dataDir,'.update-maintenance');
   try { fs.closeSync(fs.openSync(marker,'wx',0o600)); }
   catch { throw new PhoneSetupError('Another update is running. Retry when it finishes.'); }
@@ -95,7 +101,8 @@ export async function applyPhones(calls:CallManager, ari:Ari, version:string) {
       catch { throw new PhoneSetupError('Could not open the audio connection. Check the audio address and port.'); }
     }
     if (!calls.idleForUpdate()) throw new PhoneSetupError(busy);
-    restore = publish(process.env.PBX_CONFIG_DIR || join(config.dataDir,'asterisk'),settings);
+    const shared = !managedInstaller() && process.env.PBX_CONFIG_DIR;
+    restore = publish(shared || join(config.dataDir,'asterisk'),settings);
     try {
       await reload(server);
       const loaded = await server.req('GET','/asterisk/variable',{variable:'VOICE_CALL_REVISION'});

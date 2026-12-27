@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Install Voice Call MCP with the native manager. Reuse an existing container engine and set the first dashboard password in the browser.
+- Create a separate Asterisk 22 phone server from Settings, check two-way audio and recover saved phone settings after a failed change. Existing phone servers stay under their owners’ control.
+- Check signed releases, schedule updates between calls and review storage in the dashboard. Keep data during removal or export it with a passphrase.
+
 - List each token’s permissions separately and keep Revoke on one line. Set reply times per agent, including options under a minute.
 
 - Edit one assistant’s name, voice, languages, greetings, disclosure and instructions on one page.

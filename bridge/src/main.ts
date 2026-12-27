@@ -7,6 +7,7 @@ import { database, closeStore } from './store.ts';
 import { recoverCallbacks } from './callbacks.ts';
 import { startDashboard } from './admin/server.ts';
 import { startMaintenanceSocket } from './maintenance.ts';
+import { isManagedPbx, managedInstaller, startPbxRecovery } from './admin/pbx.ts';
 
 function fatal(msg: string, code = 78): never {
   console.error(`\n[mcp-voice-calls-bridge] ${msg}\n`);
@@ -33,14 +34,17 @@ dashboard?.on('error', () => {
   if (!phoneReady) fatal('Cannot open the dashboard. Check the address and port.');
   log('dashboard','Cannot open the dashboard. Check the address and port.');
 });
-let media = phoneReady ? startMediaServer(config.mediaPort, config.mediaUser, () => config.mediaPassword, (conn) => calls.attachMedia(conn), config.mediaHost) : undefined;
+const managed = managedInstaller();
+let media = phoneReady || managed ? startMediaServer(managed ? 9099 : config.mediaPort, config.mediaUser,
+  () => config.mediaPassword, (conn) => calls.attachMedia(conn), managed ? '0.0.0.0' : config.mediaHost) : undefined;
 ari.on('mediaReady', (server:ReturnType<typeof startMediaServer>) => {
   media?.close();
   media = server;
 });
 const mcp = startMcp(calls, ari);
 const maintenance = startMaintenanceSocket(calls, ari);
-if (phoneReady) ari.start(process.env.PHONE_SYSTEM_REVISION);
+if (phoneReady) ari.start(process.env.PHONE_SYSTEM_REVISION,isManagedPbx() ? process.env.PBX_RENDER_REVISION : '');
+startPbxRecovery(calls,ari);
 
 let stopping = false;
 const shutdown = async () => {

@@ -16,6 +16,7 @@ import { gatewayCurrency, availableGateways, chooseGateway, permitsNumber, scree
 import { carrierEstimate, lookupRate } from '../rates.ts';
 import { libraryEdit, selectedProfile } from '../profiles.ts';
 import { equipmentEdit } from './equipment.ts';
+import { connectExternalPbx, createManagedPbx, pbxStatus, removeManagedPbx, repairManagedPbx, restartManagedPbx, testManagedPbx } from './pbx.ts';
 import { editProfile, saveEquipment, activatePreferences, discardDeployment, discardPendingSetting, previewConfig, saveSettings, settingsView } from './settings.ts';
 
 export class InvalidEdit extends Error {}
@@ -27,9 +28,15 @@ const guidance = z.strictObject({
   operator:string.trim().min(1).max(100000), base:string.min(20).max(100000),
 }).partial();
 const retainedDays = z.int().min(1).max(36500).nullable();
+const deploymentVersion = string.regex(/^[a-f0-9]{64}$/);
 const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal(['status', 'contacts', 'settings', 'prompts', 'tasks', 'checkUpdates', 'activatePreferences', 'discardDeployment']) }),
   z.object({action:z.literal('applyPhones'),version:string.regex(/^[a-f0-9]{64}$/)}),
+  z.strictObject({action:z.literal(['pbxStatus','restartManagedPbx','repairManagedPbx','testManagedPbx'])}),
+  z.strictObject({action:z.literal('createManagedPbx'),address:string.max(64),confirm:z.boolean().optional(),version:deploymentVersion}),
+  z.strictObject({action:z.literal('connectExternalPbx'),url:string.max(2000),address:string.max(64).optional(),
+    user:string.max(80),controlPassword:string.max(160),mediaPassword:string.max(160),confirm:z.boolean().optional(),version:deploymentVersion}),
+  z.strictObject({action:z.literal('removeManagedPbx'),confirm:z.boolean()}),
   historyRequest, libraryEdit,
   z.object({ action:z.literal('retentionPolicy') }),
   z.object({ action:z.literal('saveRetentionPolicy'), historyDays:retainedDays, contentDays:retainedDays }),
@@ -98,6 +105,25 @@ export function adminApi(calls: CallManager, ari: Ari) {
       throw new InvalidEdit('An update is in progress. Try saving again when it finishes.');
     }
     switch (data.action) {
+      case 'pbxStatus': return pbxStatus(ari);
+      case 'createManagedPbx':
+      case 'connectExternalPbx':
+      case 'restartManagedPbx':
+      case 'repairManagedPbx':
+      case 'removeManagedPbx':
+      case 'testManagedPbx':
+        try {
+          switch (data.action) {
+            case 'createManagedPbx': return await createManagedPbx(calls,ari,data);
+            case 'connectExternalPbx': return await connectExternalPbx(calls,ari,data);
+            case 'restartManagedPbx': return await restartManagedPbx(calls,ari);
+            case 'repairManagedPbx': return await repairManagedPbx(calls,ari);
+            case 'removeManagedPbx': return await removeManagedPbx(calls,ari,data.confirm);
+            case 'testManagedPbx': return await testManagedPbx(calls,ari);
+          }
+        } catch (error) {
+          throw new InvalidEdit(error instanceof PhoneSetupError ? error.message : 'Could not complete the phone server operation.');
+        }
       case 'checkUpdates':
         try { return await checkUpdates(); }
         catch { throw new InvalidEdit('Could not reach or verify the update service. Try again later.'); }

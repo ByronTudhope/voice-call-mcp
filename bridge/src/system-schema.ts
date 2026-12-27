@@ -390,11 +390,11 @@ export function writeSystem(db:DatabaseSync, id:string, base:string, state:'draf
     .run(id,profile.policy.mode,profile.policy.fixed || null,profile.policy.fallback || null,profile.policy.assistantId || null);
 }
 
-export function retireUnusedCredentials(db: DatabaseSync): void {
-  db.exec(`UPDATE credentials SET retired_at = CURRENT_TIMESTAMP, protected_value = '' WHERE retired_at IS NULL AND id NOT IN (
-    SELECT credential_ref FROM gateways JOIN config_versions v ON v.id=version_id WHERE v.state <> 'superseded' AND credential_ref IS NOT NULL
-    UNION SELECT credential_ref FROM extensions JOIN config_versions v ON v.id=version_id WHERE v.state <> 'superseded' AND credential_ref IS NOT NULL
-    UNION SELECT url_ref FROM agent_connections JOIN config_versions v ON v.id=version_id WHERE v.state <> 'superseded'
-    UNION SELECT auth_ref FROM agent_connections JOIN config_versions v ON v.id=version_id WHERE v.state <> 'superseded' AND auth_ref IS NOT NULL
+export function retireUnusedCredentials(db: DatabaseSync, schema:'main'|'managed_phone' = 'main'): void {
+  db.exec(`UPDATE ${schema}.credentials SET retired_at = CURRENT_TIMESTAMP, protected_value = '' WHERE retired_at IS NULL AND id NOT IN (
+    SELECT credential_ref FROM ${schema}.gateways JOIN ${schema}.config_versions v ON v.id=version_id WHERE v.state <> 'superseded' AND credential_ref IS NOT NULL
+    UNION SELECT credential_ref FROM ${schema}.extensions JOIN ${schema}.config_versions v ON v.id=version_id WHERE v.state <> 'superseded' AND credential_ref IS NOT NULL
+    UNION SELECT url_ref FROM ${schema}.agent_connections JOIN ${schema}.config_versions v ON v.id=version_id WHERE v.state <> 'superseded'
+    UNION SELECT auth_ref FROM ${schema}.agent_connections JOIN ${schema}.config_versions v ON v.id=version_id WHERE v.state <> 'superseded' AND auth_ref IS NOT NULL
   )`);
 }

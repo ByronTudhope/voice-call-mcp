@@ -290,22 +290,26 @@ function updateDraft(write: () => Draft) {
   return settingsView();
 }
 
-export function activatePreferences() {
+export function reloadPreferences() {
   applySettings(preferences(), managedKeys(),sharedVoiceKey(database()));
+}
+
+export function activatePreferences() {
+  reloadPreferences();
   return settingsView();
 }
 
-export function installationSettings() {
-  const draft = pendingDraft();
+export function installationSettings(overrides:NodeJS.ProcessEnv = {}, includeDraft = true) {
+  const draft = includeDraft ? pendingDraft() : {changes:{},expected:{}} as Draft;
   const active = effective(preferences());
   for (const [key,value] of Object.entries(draft.changes)) {
     if (active[key] !== value && fingerprint(active[key]) !== draft.expected[key]) {
       throw new Error('Settings changed during setup. Review the saved changes first.');
     }
   }
-  const env = {...active,...draft.changes};
+  const env = {...active,...draft.changes,...overrides};
   validateFields(draft.changes,env);
-  const system = equipment(env);
+  const system = equipment(env,includeDraft);
   const next = parseConfig(env,system.data);
   validateConfig(env,next);
   return {draft,env,system,next};

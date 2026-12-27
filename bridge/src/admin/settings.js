@@ -4,6 +4,8 @@ import { clientsSection, passwordSection } from './clients.js';
 import { libraryPanel, retentionPanel, savedAssistant } from './profiles.js';
 import { changeReview } from './review.js';
 import { equipmentPanel } from './equipment.js';
+import { updateSettings, storagePanel } from './manager.js';
+import { phoneServerPanel } from './pbx.js';
 import { sections, lineSections, names, hints, choices, groups } from './labels.js';
 
 const languageNames = new Intl.DisplayNames('en', { type: 'language', fallback: 'none' });
@@ -42,7 +44,8 @@ function notices(settings) {
   ].filter(Boolean);
   return html`<section class="panel deployment">
     <div class="panelhead wrap"><h2>Saved changes</h2>
-      ${settings.apply ? button('Apply configuration','applyPhones','','primary','check') : button('Apply preferences','activate','','primary')}</div>
+      ${settings.apply ? settings.pbx?.available && (['none','detached'].includes(settings.pbx.mode) || (settings.pbx.mode==='managed' && settings.pbx.managerState==='absent'))
+        ? '' : button('Apply configuration','applyPhones','','primary','check') : button('Apply preferences','activate','','primary')}</div>
     <div class="apply-error" role="alert" hidden></div>
     ${fixes.length ? html`<div class="line wrap">${fixes}</div>` : ''}
     ${changeReview(settings,choicesFor)}</section>`;
@@ -282,11 +285,14 @@ function assistantForm(settings, search) {
 }
 
 export function settingsForm(settings, section, search = '') {
-  const [heading,,main,advanced] = fieldsFor(section);
+  const [heading,,defaultMain,defaultAdvanced] = fieldsFor(section);
+  const phoneManaged = section==='phones' && settings.pbx?.available;
+  const main = phoneManaged ? 'HOST_LAN_IP' : defaultMain;
+  const advanced = phoneManaged ? '' : defaultAdvanced;
   const render = keys => keys.split(' ').filter(Boolean).map(key => field(meta(settings,key),settings));
   const advancedOpen = search && advanced.split(' ').some(k => match(k, search));
   return html`<form id="settings" class="panel">
-    <div class="panelhead"><h2>${heading}</h2>${section === 'updates' ? button('Check for updates','checkUpdates','','','refresh') : ''}</div>
+    <div class="panelhead"><h2>${phoneManaged?'Device network':heading}</h2>${section === 'updates' ? button('Check for updates','checkUpdates','','','refresh') : ''}</div>
     ${section==='provider' && settings.fields.some(f=>f.deployment && ['GROK_MODE','XAI_API_KEY'].includes(f.key)) ?
       html`<div class="line"><span>Saved voice changes</span>${button('Use for new calls','saveVoice')}</div>`:''}
     ${render(main)}
@@ -299,11 +305,13 @@ function match(key,query) {
   return [names[key],key,hints[key]].join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }
 const parents = {presets:'accounts',provider:'accounts',outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
-export function sectionMenu(current,query = '') {
+export function sectionMenu(current,query = '',managed = false) {
+  const available = id => id!=='storage' || managed;
   const selected = parents[current] || current;
   const item = id=>{
+    if (!available(id)) return [];
     const [label,glyph,main,advanced] = fieldsFor(id);
-    const synonyms = {gateways:'android landline gateway rates costs calling limits',extensions:'phones siperb extension',
+    const synonyms = {storage:'cleanup uninstall disk space remove rollback',gateways:'android landline gateway rates costs calling limits',extensions:'phones siperb extension',
       assistants:'notifications webhook openclaw dots hermes service limits time to answer a question reply timeout operator',profiles:'instructions assistant name guidance operator replies greetings AI disclosure voice languages conversation template',accounts:'voice presets',providers:'siperb'};
     const matches = (main + ' ' + advanced).split(' ').filter(k=>k && match(k,query));
     if (query && !matches.length && ![label,synonyms[id]].join(' ').toLowerCase().includes(query.toLowerCase())) return [];
@@ -314,21 +322,25 @@ export function sectionMenu(current,query = '') {
     const results = Object.keys({...sections,...lineSections}).flatMap(item);
     return html`${results.length ? results : html`<p class="empty">No matching settings</p>`}`;
   }
-  return html`<select id="sectionPicker" aria-label="Settings section">${options(groups.flatMap(([,ids])=>ids).map(id=>[id,sections[id][0]]),selected)}</select>
+  return html`<select id="sectionPicker" aria-label="Settings section">${options(groups.flatMap(([,ids])=>ids).filter(available).map(id=>[id,sections[id][0]]),selected)}</select>
     <div class="section-links">${groups.map(([title,ids])=>html`<small>${title}</small>${ids.map(item)}`)}
 
     </div>`;
 }
 
-export function settingsPage(settings,current,search = '') {
+export function settingsPage(settings,current,search = '',phoneStatus) {
   const parent = parents[current];
   const panel = current==='schedules' ? html`<div class="panel"><div class="panelhead"><h2>Schedules</h2>${button('New schedule','schedule','','primary','add')}</div></div><div id="scheduleList" class="stack"></div>` :
     current==='profiles' ? assistantForm(settings,search) :
     ['presets','accounts'].includes(current) ? libraryPanel(settings,current) :
+    current==='updates' && settings.pbx?.available ? updateSettings(settings.manager,phoneStatus?.timezone) :
+    current==='storage' ? html`<div id="storageStatus" class="stack">${storagePanel(settings.manager)}</div>` :
     current==='retention' ? retentionPanel(settings.retention) :
+    current==='phones' && settings.pbx?.available ? html`<section class="panel" id="phoneServerStatus">${phoneServerPanel(settings,phoneStatus)}</section>
+      ${settings.pbx.mode!=='none'?settingsForm(settings,current,search):''}` :
     ['gateways','extensions','providers','assistants'].includes(current) ? equipmentPanel(settings,current) : settingsForm(settings,current,search);
   return html`<div class="settings-layout">
-    <div class="settings-menu">${finder('fieldSearch','Find a setting',search)}<div id="sections">${sectionMenu(current,search)}</div></div>
+    <div class="settings-menu">${finder('fieldSearch','Find a setting',search)}<div id="sections">${sectionMenu(current,search,settings.pbx?.available)}</div></div>
     <div class="stack">${parent ? link('← '+sections[parent][0],'section',parent):''}${panel}
       ${current==='provider'?html`<section class="panel"><div class="line">${link('Voice & languages','section','profiles')}</div></section>`:''}
       ${current==='phones'?notices(settings):''}

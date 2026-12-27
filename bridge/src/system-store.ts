@@ -165,7 +165,152 @@ export const phoneSettings = new Set([
   'HOME_COUNTRY_CODE','SCREENED_RING_EXTENSION','INBOUND_SCREENING','LIVE_LISTEN_ENABLED',
   'HANDOFF_ALLOWED_MODES','HANDOFF_DEFAULT_MODE','HANDOFF_INBOUND_MODE','ENABLE_REAL_WORLD_DIALLING',
   'DENIED_PREFIXES','PSTN_NATIONAL_PREFIX','PSTN_INTERNATIONAL_PREFIX','PHONE_SYSTEM_REVISION',
+  'PBX_INSTALLATION_MODE','PBX_RENDER_REVISION',
 ]);
+
+export type ManagedPbxTransition = {
+  renderRevision:string; previousRender?:string; address:string;
+  previousState:'absent'|'running'|'unhealthy'|'stopped';
+  user:string; controlPassword:string; mediaPassword:string;
+};
+
+// A pending generation has separate credentials until both programs verify
+// it. This record lets the bridge recover a publication interrupted by exit.
+export function writeManagedPbxTransition(dir:string, value:ManagedPbxTransition) {
+  const db = open(dir,true)!;
+  try {
+    db.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS managed_pbx_transition (
+        id INTEGER PRIMARY KEY CHECK(id=1), render_revision TEXT NOT NULL, previous_render TEXT,
+        address TEXT NOT NULL, control_user TEXT NOT NULL, control_password TEXT NOT NULL, media_password TEXT NOT NULL,
+        previous_state TEXT NOT NULL CHECK(previous_state IN ('absent','running','unhealthy','stopped'))
+      ) STRICT`);
+    if (!db.prepare('PRAGMA table_info(managed_pbx_transition)').all().some(row=>row.name==='previous_state')) {
+      db.exec("ALTER TABLE managed_pbx_transition ADD COLUMN previous_state TEXT NOT NULL DEFAULT 'running'");
+    }
+    db.prepare('INSERT INTO managed_pbx_transition VALUES (1,?,?,?,?,?,?,?)')
+      .run(value.renderRevision,value.previousRender ?? null,value.address,value.user,value.controlPassword,value.mediaPassword,value.previousState);
+    db.exec('COMMIT');
+  } finally { db.close(); }
+}
+
+export function readManagedPbxTransition(dir:string): ManagedPbxTransition | undefined {
+  const db = open(dir);
+  try {
+    if (!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_pbx_transition'").get()) return;
+    const row = db.prepare('SELECT * FROM managed_pbx_transition WHERE id=1').get();
+    if (row) return { renderRevision:String(row.render_revision),previousRender:row.previous_render === null ? undefined : String(row.previous_render),
+      previousState:row.previous_state === 'stopped' || row.previous_state === 'unhealthy' || row.previous_state === 'running'
+        ? row.previous_state : row.previous_state === 'absent' || row.previous_render === null ? 'absent' : 'running',
+      address:String(row.address),user:String(row.control_user),controlPassword:String(row.control_password),mediaPassword:String(row.media_password) };
+  } finally { db?.close(); }
+}
+
+export function recordManagedApplyFailure(dir:string, revision:string) {
+  const db = open(dir,true)!;
+  try {
+    db.prepare(`INSERT INTO apply_results(version_id,target,attempt,state,checked_at)
+      SELECT ?,'host',coalesce(max(attempt),0)+1,'failed',? FROM apply_results
+      WHERE version_id=? AND target='host'
+      HAVING EXISTS(SELECT 1 FROM config_versions WHERE id=? AND state='draft')`)
+      .run(revision,new Date().toISOString(),revision,revision);
+  } finally { db.close(); }
+}
+
+export function clearManagedPbxTransition(dir:string, revision:string) {
+  const db = open(dir,true)!;
+  try {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_pbx_transition'").get()) {
+      db.prepare('DELETE FROM managed_pbx_transition WHERE render_revision=?').run(revision);
+    }
+  } finally { db.close(); }
+}
+
+export function markManagedPbxRemoval(dir:string, pending:boolean) {
+  const db = open(dir,true)!;
+  try {
+    if (pending) {
+      db.exec(`CREATE TABLE IF NOT EXISTS managed_pbx_removal(id INTEGER PRIMARY KEY CHECK(id=1)) STRICT;
+        INSERT OR IGNORE INTO managed_pbx_removal VALUES (1)`);
+    } else if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_pbx_removal'").get()) {
+      db.exec('DELETE FROM managed_pbx_removal');
+    }
+  } finally { db.close(); }
+}
+
+export function pendingManagedPbxRemoval(dir:string): boolean {
+  const db = open(dir);
+  try {
+    return !!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_pbx_removal'").get()
+      && !!db.prepare('SELECT 1 FROM managed_pbx_removal WHERE id=1').get();
+  } finally { db?.close(); }
+}
+
+export function readDetachedPbxCredentials(dir:string) {
+  const db = open(dir);
+  try {
+    if (!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='detached_pbx_credentials'").get()) return;
+    const row = db.prepare('SELECT control_user,control_password,media_password FROM detached_pbx_credentials WHERE id=1').get();
+    return row && {user:String(row.control_user),controlPassword:String(row.control_password),mediaPassword:String(row.media_password)};
+  } finally { db?.close(); }
+}
+
+// The live bridge can commit route preferences and the installed phone version
+// together. The CLI still uses installSystem for installations it operates.
+export function withPhoneSettings<T>(db:DatabaseSync, dir:string, work:()=>T): T {
+  const checked = open(dir);
+  if (!checked) throw new Error('The installed phone settings are missing.');
+  checked.close();
+  db.prepare('ATTACH DATABASE ? AS managed_phone').run(join(dir,systemFile));
+  try {
+    for (const schema of ['main','managed_phone']) {
+      if (!['delete','truncate','persist'].includes(String(db.prepare(`PRAGMA ${schema}.journal_mode`).get()?.journal_mode))) {
+        throw new Error('Check the SQLite journal mode before applying managed phone settings.');
+      }
+    }
+    db.exec('PRAGMA managed_phone.secure_delete = ON');
+    return work();
+  } finally { db.exec('DETACH DATABASE managed_phone'); }
+}
+
+export function activateAttachedPhoneSettings(db:DatabaseSync, base:string, revision:string, promote:boolean,
+  runtime:Record<string,string>) {
+  const active = db.prepare("SELECT id FROM managed_phone.config_versions WHERE state='active'").get();
+  const draft = db.prepare("SELECT id,base_id FROM managed_phone.config_versions WHERE state='draft'").get();
+  if (String(active?.id ?? '') !== base ||
+      (promote ? draft?.id !== revision || String(draft?.base_id ?? '') !== base : base !== revision)) {
+    throw new Error('The phone configuration changed. Reopen Phone server/PBX.');
+  }
+  if (promote) {
+    db.exec(`UPDATE managed_phone.config_versions SET state='superseded' WHERE state='active';
+      UPDATE managed_phone.config_versions SET state='active', activated_at=CURRENT_TIMESTAMP WHERE state='draft'`);
+    db.prepare(`INSERT INTO managed_phone.apply_results(version_id,target,attempt,state,checked_at)
+      SELECT ?,'host',coalesce(max(attempt),0)+1,'succeeded',?
+      FROM managed_phone.apply_results WHERE version_id=? AND target='host'`).run(revision,new Date().toISOString(),revision);
+    retireUnusedCredentials(db,'managed_phone');
+  }
+  db.exec('CREATE TABLE IF NOT EXISTS managed_phone.bridge_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT');
+  if (runtime.PBX_INSTALLATION_MODE === 'detached') {
+    db.exec(`CREATE TABLE IF NOT EXISTS managed_phone.detached_pbx_credentials (
+        id INTEGER PRIMARY KEY CHECK(id=1), control_user TEXT NOT NULL, control_password TEXT NOT NULL, media_password TEXT NOT NULL
+      ) STRICT;
+      INSERT OR REPLACE INTO managed_phone.detached_pbx_credentials
+      SELECT 1,u.value,p.value,m.value FROM managed_phone.bridge_settings u
+      JOIN managed_phone.bridge_settings p ON p.key='ARI_PASSWORD'
+      JOIN managed_phone.bridge_settings m ON m.key='MEDIA_WS_PASSWORD'
+      WHERE u.key='ARI_USER' AND u.value<>'' AND p.value<>'' AND m.value<>'';
+      DELETE FROM managed_phone.managed_pbx_removal`);
+  } else if (runtime.PBX_INSTALLATION_MODE && db.prepare(
+    "SELECT 1 FROM managed_phone.sqlite_master WHERE type='table' AND name='detached_pbx_credentials'").get()) {
+    db.exec('DELETE FROM managed_phone.detached_pbx_credentials');
+  }
+  const put = db.prepare('INSERT OR REPLACE INTO managed_phone.bridge_settings VALUES (?,?)');
+  for (const [key,value] of Object.entries(runtime)) {
+    if (!phoneSettings.has(key)) throw new Error('Unsupported runtime phone setting.');
+    put.run(key,value);
+  }
+}
+
 export function loadPhoneSettings(env:NodeJS.ProcessEnv) {
   const db = open(env.DATA_DIR || '/data');
   try {

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { log } from './config.ts';
+import { probeMediaPassword, routePbxProbe } from './pbx-probe.ts';
 
 const MAX_MSG = 32000; // stay well under chan_websocket's 65500 byte limit
 
@@ -74,7 +75,9 @@ export function startMediaServer(port: number, user: string, password: string | 
     path: '/media',
     handleProtocols: (protocols) => (protocols.has('media') ? 'media' : false),
     verifyClient: (info: { req: IncomingMessage }, cb: (ok: boolean, code?: number) => void) => {
-      const credential = typeof password === 'function' ? password() : password;
+      const callId = new URL(info.req.url ?? '/', 'http://bridge').searchParams.get('call_id') ?? '';
+      const credential = probeMediaPassword(callId) ?? (typeof password === 'function' ? password() : password);
+      if (!credential) { cb(false,401); return; }
       const expected = Buffer.from('Basic ' + Buffer.from(`${user}:${credential}`).toString('base64'));
       const got = Buffer.from(info.req.headers.authorization ?? '');
       const ok = got.length === expected.length && crypto.timingSafeEqual(got, expected);
@@ -86,7 +89,8 @@ export function startMediaServer(port: number, user: string, password: string | 
     const u = new URL(req.url ?? '/', 'http://x');
     const callId = u.searchParams.get('call_id') ?? '';
     log('media', `chan_websocket connected for call ${callId || '(none)'}`);
-    onConn(new MediaConn(ws, callId));
+    const connection = new MediaConn(ws, callId);
+    if (!routePbxProbe(connection)) onConn(connection);
   });
   log('media', `media WebSocket server listening on ${host}:${port}/media`);
   return wss;

@@ -1,0 +1,10 @@
+[admit-${CONTEXT}]
+exten => s,1,GotoIf($["\${GLOBAL(VOICE_CALL_ADMISSION)}" = "open"]?allow)
+ same => n,Busy(5)
+ same => n(allow),Goto(${CONTEXT},s,1)
+exten => _X.,1,GotoIf($["\${GLOBAL(VOICE_CALL_ADMISSION)}" = "open"]?allow)
+ same => n,Busy(5)
+ same => n(allow),Goto(${CONTEXT},\${EXTEN},1)
+exten => _+X.,1,GotoIf($["\${GLOBAL(VOICE_CALL_ADMISSION)}" = "open"]?allow)
+ same => n,Busy(5)
+ same => n(allow),Goto(${CONTEXT},\${EXTEN},1)

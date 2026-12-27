@@ -11,6 +11,7 @@ type=global
 user_agent=mcp-voice-calls
 endpoint_identifier_order=username,ip,anonymous
 
+; @managed transports
 [transport-lo-udp]
 type=transport
 protocol=udp
@@ -37,6 +38,7 @@ bind=${HOST_LAN_IP}:5070
 type=transport
 protocol=tcp
 bind=${HOST_LAN_IP}:5070
+; @end
 
 ; ---------------------------------------------------------------- shared endpoint settings
 [ep-common](!)
@@ -48,7 +50,9 @@ rtp_symmetric=yes
 force_rport=yes
 rewrite_contact=yes
 dtmf_mode=rfc4733
+; @managed media-bind
 bind_rtp_to_media_address=yes
+; @end
 
 [aor-common](!)
 type=aor

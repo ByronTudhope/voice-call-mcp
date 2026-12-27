@@ -1,3 +1,4 @@
+import { reviewCleanup, softwarePanel, storagePanel } from './manager.js';
 import { installPickers } from './picker.js';
 import { $, dateStyle, displayDate, html, values, human, icon, stamp, time, button, link, empty, pill, textArea, input, modal, finder, options } from './view.js';
 import { callTable, callDetails, directory, contactForm, contactInput, contactKind, numberRow, suggestion, tasks, taskDetails, expectForm, expectationData, expectationFields, endTask } from './directory.js';
@@ -8,8 +9,11 @@ import { languages, settingsPage, sectionMenu, formChanges, prepareFields, depen
 import { libraryData, profileEditor, openingRow, prepareAssistant, assistantName } from './profiles.js';
 import { friendlyError, lineSections } from './labels.js';
 import { agentLimitsEditor, clientEditor, passwordEditor, showClientToken } from './clients.js';
+import { phoneServerEditor, phoneServerPanel } from './pbx.js';
 
 installPickers();
+const setupClaim = globalThis.location?.hash?.startsWith('#setup=') ? location.hash.slice(7) : '';
+if (setupClaim) history.replaceState(null,'',location.pathname);
 const pages = {
   overview: 'Overview', calls: 'Call history', tasks: 'Expected calls', contacts: 'Contacts',
   routing: 'Call routing', settings: 'Settings',
@@ -77,12 +81,13 @@ function signOut() {
 }
 
 async function refreshSignIn() {
-  const { required } = await api('dashboardSetup');
+  const { required, openFromManager } = await api('dashboardSetup',{claim:setupClaim});
   if (signed) return;
   firstSignIn = required;
   const form = $('#login');
   $('#loginTitle').textContent = required ? 'Set up dashboard access' : 'Sign in';
   $('#loginHelp').textContent = required ? 'Choose an administrator password with at least 12 characters.' : 'Enter your dashboard password.';
+  if(openFromManager) $('#loginHelp').textContent = 'Choose Open dashboard in Voice Call MCP to set your password.';
   form.elements.password.autocomplete = required ? 'new-password' : 'current-password';
   form.elements.password.minLength = required ? 12 : 0;
   $('#loginConfirmation').hidden = !required;
@@ -150,6 +155,8 @@ function chart(hourly) {
 }
 
 function updatePanel(status) {
+  if (status.manager) return softwarePanel(status.manager,true);
+  if (status.pbx?.available) return html`<section class="panel"><div class="line">${link('Software updates','updates')}</div></section>`;
   const u = status.update;
   const comparable = u && u.track === status.track && u.revision?.length === 40;
   const summary = !u || u.track !== status.track ? 'No check on this channel yet' : comparable ?
@@ -238,6 +245,14 @@ async function refresh() {
     if (page === 'overview') $('#subtitle').textContent = displayDate(new Date(),{weekday:'long',month:'long',day:'numeric'});
     connection();
     if (page === 'overview') overview(lastStatus);
+    else if (page==='settings' && section==='phones' && settings && lastStatus.pbx) updatePhoneServer(lastStatus.pbx);
+    else if (page==='settings' && ['updates','storage'].includes(section) && settings && lastStatus.manager) {
+      const before = settings.manager;
+      settings.manager = lastStatus.manager;
+      if (!before && !dirty) await showSettings();
+      else if (section==='updates' && $('#softwareStatus')) renderLive($('#softwareStatus'),softwarePanel(settings.manager));
+      else if (section==='storage' && !details.open && $('#storageStatus')) renderLive($('#storageStatus'),storagePanel(settings.manager));
+    }
     else if (page === 'calls' && $('#results')) await loadCalls();
     else if (page === 'tasks' && !details.open) {
       const current = revision;
@@ -391,8 +406,12 @@ async function navigate(next, force = false, filters = {}) {
 async function showSettings() {
   dirty = false;
   dateStyle(settings.fields.find(f=>f.key==='DASHBOARD_DATE_FORMAT').value);
-  content.innerHTML = page === 'settings' ? settingsPage(settings,section,fieldSearch) :
+  content.innerHTML = page === 'settings' ? settingsPage(settings,section,fieldSearch,lastStatus) :
     routing(settings,routeTab,selectedLine);
+  if (page==='settings' && section==='storage' && settings.manager?.connected && !settings.manager.busy && !settings.manager.storage) {
+    await hostCommand('storage');
+    return;
+  }
   if ($('#scheduleList')) $('#scheduleList').innerHTML = calendarPage(settings);
   prepareAssistant(settings);
   prepareFields(page === 'settings' ? fieldSearch : '');
@@ -477,6 +496,75 @@ async function changed(message) {
   notify(message);
 }
 
+function updatePhoneServer(pbx) {
+  if (page!=='settings' || section!=='phones' || !settings) return;
+  settings.pbx = pbx;
+  const panel = $('#phoneServerStatus');
+  if (panel) renderLive(panel,phoneServerPanel(settings,lastStatus));
+  const prompt = $('#pbxSetupProgress');
+  if (prompt && pbx.operation?.state==='running') {
+    prompt.hidden = false;
+    prompt.textContent = pbx.operation.step;
+  }
+}
+
+async function phoneServerAction(action, data = {}) {
+  const current = revision;
+  let updating = false;
+  const ticker = setInterval(async () => {
+    if (updating || current!==revision) return;
+    updating = true;
+    try {
+      const pbx = await api('pbxStatus');
+      if (current===revision) updatePhoneServer(pbx);
+    } catch { /* The request reports its own error. */ }
+    finally { updating = false; }
+  },1000);
+  try {
+    const result = await api(action,data);
+    if (current!==revision) return;
+    settings = result.fields ? result : await api('settings');
+    if (current!==revision) return;
+    details.close();
+    await showSettings();
+    await refresh();
+    notify(action==='testManagedPbx'?'Two-way audio verified.':action==='removeManagedPbx'?'Phone server removed.':'Phone server settings verified.');
+  } catch (error) {
+    if (current===revision) {
+      const pbx = await api('pbxStatus').catch(()=>undefined);
+      if (pbx && current===revision) updatePhoneServer(pbx);
+    }
+    throw error;
+  } finally { clearInterval(ticker); }
+}
+
+async function hostCommand(command, options = {}) {
+  if (command==='update' && !discard()) return;
+  const current=revision;
+  const labels={update:'Installing updates…',check:'Checking for updates…',storage:'Measuring storage…',clean:'Cleaning up…'};
+  if (labels[command]) notify(labels[command]);
+  let result;
+  try {
+    result=await api('manageInstallation',{request:{command,...options}});
+  } catch (error) {
+    if (command==='update' && error instanceof TypeError) {
+      notify('Reconnecting after the update…');
+      return;
+    }
+    throw error;
+  }
+  if (current!==revision) return;
+  if (command==='clean') details.close();
+  if (page==='settings' && settings) {
+    settings.manager=result;
+    if (command==='preferences' || !dirty) await showSettings();
+  }
+  await refresh();
+  if (command==='clean') notify(result.result?.startsWith('Kept ')?result.result:'Cleanup complete.');
+  if (command==='preferences') notify('Update preferences saved.');
+  if (command==='check' || command==='update') notify(result.result);
+}
+
 function edited(row) {
   if (row) row.dataset.edited = '';
   dirty = true;
@@ -526,6 +614,8 @@ async function action(name,id,target) {
         ${input('Display name','name',lastStatus.aliases[id] || '')}
         <small>Leave blank to use the original name.</small>
         <div class="buttons">${button('Cancel','close')}<button class="primary">Save name</button></div></form>`);
+    case 'host': return hostCommand(id);
+    case 'reviewCleanup': return reviewCleanup(settings.manager.storage);
     case 'checkUpdates': {
       target.textContent = 'Checking…';
       try {
@@ -558,6 +648,17 @@ async function action(name,id,target) {
       await showSettings();
       return notify('Voice settings saved.');
     }
+    case 'openManagedPbx':
+    case 'openExternalPbx':
+      if (!discard()) return;
+      return phoneServerEditor(settings,name==='openManagedPbx');
+    case 'testManagedPbx':
+    case 'restartManagedPbx':
+    case 'repairManagedPbx':
+    case 'removeManagedPbx':
+      if (!discard()) return;
+      if (name==='removeManagedPbx' && !confirm('Remove the managed phone server? Your extensions, gateways and call history will remain.')) return;
+      return phoneServerAction(name,name==='removeManagedPbx'?{confirm:true}:{});
     case 'applyPhones': {
       const box = $('.apply-error');
       if (dirty) {
@@ -772,10 +873,23 @@ async function submit(form) {
   const id = form.dataset.id;
   switch (form.getAttribute('id')) {
     case 'login':
-      await api(firstSignIn ? 'setupPassword' : 'login',data);
+      await api(firstSignIn ? 'setupPassword' : 'login',firstSignIn ? {...data,claim:setupClaim} : data);
       firstSignIn = false;
       $('#loginError').textContent = '';
       return openWorkspace();
+    case 'updatePreferences': {
+      const {channel,automatic,start,end}=data;
+      if (start===end) throw new Error('Choose different start and end times.');
+      return hostCommand('preferences',{policy:{channel,automatic:!!automatic,window:start+'-'+end}});
+    }
+    case 'storageCleanup': return hostCommand('clean',{rollback:!!data.rollback});
+    case 'phoneServerSetup': {
+      const version = settings.deploymentVersion;
+      const {address,confirm,url,user,controlPassword,mediaPassword} = data;
+      const shared = {address,confirm:!!confirm,version};
+      return form.dataset.managed==='true' ? phoneServerAction('createManagedPbx',shared) :
+        phoneServerAction('connectExternalPbx',{...shared,url,user,controlPassword,mediaPassword});
+    }
     case 'addMcpClient': {
       const current = revision;
       const scopes = new FormData(form).getAll('scope');
@@ -910,13 +1024,17 @@ document.addEventListener('input', ({target}) => {
     void action('section', next).catch(report);
   } else if (target.id === 'fieldSearch') {
     fieldSearch = target.value;
-    $('#sections').innerHTML = sectionMenu(section,fieldSearch);
+    $('#sections').innerHTML = sectionMenu(section,fieldSearch,settings.pbx?.available);
   } else if (target.closest('#rule')) ruleVisibility(settings);
   else if (target.closest('#calendar')) periodFields();
   else if (target.closest('#equipment')) equipmentFields(target);
   else if (target.closest('#expect')) expectationFields();
   else if (target.closest('#contact') && target.name === 'kind') contactKind();
   else if (target.closest('#previewSchedule')) preview().catch(report);
+  else if (target.closest('#updatePreferences')) {
+    $('#updateHours').hidden = !$('#updatePreferences [name=automatic]').checked;
+    edited();
+  }
   else if (target.closest('#settings,#library[data-kind=profiles],#retention')) {
     if (target.name==='AGENT_NAME') {
       $('#assistantTitle').textContent = target.value.trim() || 'Assistant';

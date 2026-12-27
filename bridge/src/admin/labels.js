@@ -14,6 +14,7 @@ export const sections = {
     'GROK_LANGUAGE_HINT BARGE_IN_SEND_CANCEL'],
   accounts: ['Voice providers','link','',''],
   presets: ['Voice presets','activity','',''],
+  storage: ['Storage','storage','',''],
   retention: ['Data retention','clock','',''],
   assistants: ['Agent connections','contacts','',''],
   provider: ['Voice service','activity','VOICE_PROVIDER GROK_MODE XAI_API_KEY','GROK_MODEL GROK_TOOL_FORMAT XAI_REALTIME_URL MOCK_GROK_URL'],
@@ -26,7 +27,7 @@ export const groups = [
   ['Phones',['phones','providers','extensions','gateways']],
   ['Assistant',['profiles','accounts','assistants']],
   ['Calls',['answering','voicemail','transfer','schedules']],
-  ['System',['retention','updates']],
+  ['System',['retention','storage','updates']],
 ];
 export const lineSections = {
   safeguards: ['System-wide limits','clock','MAX_CALL_SECONDS MAX_CONCURRENT_CALLS DENIED_PREFIXES','DEFAULT_CALL_SECONDS RING_TIMEOUT_SECONDS COST_PER_MINUTE_USD COST_PER_TEXT_ITEM_USD'],

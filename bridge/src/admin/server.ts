@@ -4,15 +4,19 @@ import { adoptDocuments } from '../store.ts';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { CallManager } from '../calls.ts';
+import { pbxStatus } from './pbx.ts';
 import type { Ari } from '../ari.ts';
 import { adminApi, InvalidEdit } from './api.ts';
 import { dashboardAccess, privateAddress, passwordMinimum } from './fields.ts';
 import { dashboardPasswordMeets, provisionDashboardPassword, readDashboardPassword, validDashboardPassword } from '../access-store.ts';
+import { hasManager, validSetupClaim, managerPoll, managerStatus, manage } from './manager.ts';
 import { changeAgentLimits, clientView, disableClient, issueClient } from './clients.ts';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/review.js', ['review.js', 'text/javascript']],
+  ['/manager.js', ['manager.js', 'text/javascript']],
+  ['/pbx.js', ['pbx.js', 'text/javascript']],
   ['/settings.js', ['settings.js', 'text/javascript']],
   ['/labels.js', ['labels.js', 'text/javascript']],
   ['/equipment.js', ['equipment.js','text/javascript']],
@@ -36,7 +40,8 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
     !/^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED ?? '');
   let verifier = readDashboardPassword(dir);
   const { host, password } = dashboardAccess(env, !!verifier);
-  if (!password && !verifier && !setupOnLoopback) return;
+  const managed = hasManager(env) && env.DASHBOARD_DESKTOP==='true' && !env.DASHBOARD_ORIGIN;
+  if (!password && !verifier && !setupOnLoopback && !managed) return;
   const port = Number(env.DASHBOARD_PORT || 8789);
   const proxy = env.DASHBOARD_ORIGIN;
   if (verifier ? !dashboardPasswordMeets(verifier, passwordMinimum(env)) :
@@ -114,6 +119,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       if (lan && !privateAddress(req.socket.remoteAddress ?? '')) return send(403, { error: 'Use the local network.' });
       const origin = (proxy ? 'https://' : 'http://') + req.headers.host;
       if (!origins.has(origin)) return send(403, { error: 'Unrecognised host.' });
+      if (managed && req.url==='/api/manager') return await managerPoll(req,res,env);
       const file = assets.get(req.url ?? '');
       if (req.method === 'GET' && file) {
         const bytes = readFileSync(new URL(file[0], import.meta.url));
@@ -134,8 +140,9 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       }
       const input = JSON.parse(Buffer.concat(chunks).toString());
       const activeVerifier = currentVerifier();
-      const canSetUp = setupOnLoopback && !password && !activeVerifier && req.socket.remoteAddress === '127.0.0.1';
-      if (input?.action === 'dashboardSetup') return send(200, { required: canSetUp });
+      const canSetUp = !password && !activeVerifier && ((setupOnLoopback && req.socket.remoteAddress === '127.0.0.1') ||
+        (managed && validSetupClaim(input?.claim,env)));
+      if (input?.action === 'dashboardSetup') return send(200, { required: canSetUp, ...(managed && !activeVerifier && !canSetUp ? {openFromManager:true} : {}) });
       if (input?.action === 'setupPassword') {
         if (!canSetUp) return send(403, { error: 'Dashboard setup is closed.' });
         setPassword(input, false);
@@ -206,12 +213,22 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
           return send(400, { error: safe ? error.message : 'Unable to save client access.' });
         }
       }
+      if (managed && input.action==='manageInstallation') {
+        try {
+          const result = await manage(input.request);
+          if(!valid(token))return send(401,{error:'Session expired.'});
+          invalidate();
+          return send(200,result??{});
+        } catch(error) { throw new InvalidEdit(error instanceof Error ? error.message : 'Could not reach the manager.'); }
+      }
       const result = await api(input);
       if (/^(applyPhones|activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
       if (!valid(token)) return send(401, { error: 'Session expired.' });
       res.setHeader('X-Session-Remaining', String(until - now()));
       const hasSettings = result && typeof result === 'object' && Object.hasOwn(result, 'fields');
-      send(200, hasSettings ? { ...result, ...clientView(dir) } : result ?? {});
+      const manager=managerStatus();
+      send(200, hasSettings ? { ...result, ...clientView(dir), manager, pbx:pbxStatus(ari) } :
+        input.action==='status' && managed ? { ...result, manager, pbx:pbxStatus(ari) } : result ?? {});
     } catch (error) {
       send(400, { error: error instanceof InvalidEdit ? error.message : 'Unable to process this request. Check the input and try again.' });
     }

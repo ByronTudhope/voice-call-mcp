@@ -5,12 +5,14 @@ static=yes
 writeprotect=yes
 
 [from-internal]
+; @managed echo-test
 ; Echo test
 exten => 600,1,NoOp(Echo test)
  same => n,Answer()
  same => n,Wait(0.3)
  same => n,Echo()
  same => n,Hangup()
+; @end
 
 ; @managed extensions
 exten => 1001,1,Dial(PJSIP/1001,\${IF($["\${SCHEDULE_RING_SECONDS}" = ""]?30:\${SCHEDULE_RING_SECONDS})})

@@ -31,6 +31,9 @@ const expand = (text:string, fields:Record<string,string>) => text.replace(/(?<!
     return fields[key];
   }).replaceAll('\\${','${');
 const part = (name:string, fields:Record<string,string>) => expand(template('managed/' + name + '.inc'),fields);
+const replaceBlocks = (source:string, blocks:Record<string,string>) =>
+  source.replace(/; @managed ([a-z-]+)\n([\s\S]*?); @end/g, (_,key:string,body:string) =>
+    Object.hasOwn(blocks,key) ? blocks[key] : body);
 const prefix = (s:string) => safe(s,/^\+[1-9]\d{0,14}$/).slice(1);
 const save = (dir:string, file:string, text:string) => {
   const path = join(dir,file);
@@ -38,10 +41,33 @@ const save = (dir:string, file:string, text:string) => {
   chmodSync(path,0o600);
 };
 
-export function renderPhones(system:PhoneSystem, out:string, revision:string, env:NodeJS.ProcessEnv = process.env) {
+export const managedPbxFiles = [
+  'asterisk.conf','ari.conf','chan_websocket.conf','extensions.conf','http.conf','modules.conf','pjsip.conf','rtp.conf','websocket_client.conf',
+] as const;
+
+export function managedPhoneAddress(value:string): boolean {
+  if (!isIPv4(value)) return false;
+  const [first, second] = value.split('.').map(Number);
+  return first === 10 || first === 127 ||
+    (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168) ||
+    (first === 100 && second >= 64 && second <= 127);
+}
+
+export function renderPhones(system:PhoneSystem, out:string, revision:string, env:NodeJS.ProcessEnv = process.env,
+  renderRevision?:string) {
   const host = address(env.HOST_LAN_IP);
-  const pjsip = [expand(template('pjsip.conf.tmpl').split('; @managed endpoints')[0],{ HOST_LAN_IP:host })];
+  const base = template('pjsip.conf.tmpl').split('; @managed endpoints')[0];
+  const pjsip = [expand(renderRevision ? replaceBlocks('; Managed Asterisk container\n'+base.slice(base.indexOf('[global]')),{
+    transports:part('transports',{PHONE_ADDRESS:host}),
+    'media-bind':'bind_rtp_to_media_address=no',
+  }) : replaceBlocks(base,{}),{ HOST_LAN_IP:host })];
   const routes:string[] = [], phones:string[] = [];
+  const ingress = new Set<string>();
+  const endpointContext = (context:string) => {
+    if (!renderRevision) return context;
+    ingress.add(context);
+    return 'admit-' + context;
+  };
   const country = safe(env.HOME_COUNTRY_CODE || '',/^\d{0,3}$/);
   const dial = {
     COUNTRY:country,LENGTH:String(country.length),
@@ -54,7 +80,10 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
     safe(value,/^(?:\d{3,7})?$/);
   const sharedScreening = screeningExtension(env.SCREENED_RING_EXTENSION);
   const providerAccounts = system.extensions.filter(e=>e.providerId);
-  if (providerAccounts.length) pjsip.push(part('tls',{HOST_LAN_IP:host}));
+  if (providerAccounts.length) {
+    const transport = part('tls',{HOST_LAN_IP:renderRevision ? '0.0.0.0' : host});
+    pjsip.push(renderRevision ? transport + `external_signaling_address=${host}\nexternal_media_address=${host}\n` : transport);
+  }
   for (const phone of system.extensions) {
     const number = extension(phone.number);
     const base = (phone.dialExternal ?? phone.owner) === true ? 'from-owner' : 'from-internal';
@@ -62,7 +91,7 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
     const context = phone.dialAssistant === false ? 'from-phone-' + label(phone.id) : base;
     if (context !== base) routes.push(`[${context}]\nexten => ${extension(system.serviceNumber)},1,Busy(5)\ninclude => ${base}\n`);
     const endpoint = phone.providerId ? label(phone.id) : number;
-    const common = { ENDPOINT:endpoint, CONTEXT:context, PASSWORD:credential(phone.password) };
+    const common = { ENDPOINT:endpoint, CONTEXT:endpointContext(context), PASSWORD:credential(phone.password) };
     if (!phone.providerId) {
       pjsip.push(part('local',{ ...common, MEDIA_ADDRESS:phone.localOnly ? '127.0.0.1' : host, USERNAME:number,
         IDENTITY:`callerid="Extension ${number}" <${number}>`, EXPIRY:'' }));
@@ -82,13 +111,15 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
     }
     phones.push(part('extension',{NUMBER:number,ENDPOINT:endpoint,LIMIT:phone.providerId?'2':'128',TIMEOUT:phone.providerId?'45':'30'}));
   }
-  phones.push(`exten => ${extension(system.serviceNumber)},1,Stasis(grok-bridge,inbound,\${CALLERID(num)})\n same => n,Hangup()\n`);
+  if (!renderRevision || system.extensions.some(phone=>phone.dialAssistant !== false)) {
+    phones.push(`exten => ${extension(system.serviceNumber)},1,Stasis(grok-bridge,inbound,\${CALLERID(num)})\n same => n,Hangup()\n`);
+  }
   for (const gateway of system.gateways) {
     if (gateway.incoming !== true && gateway.outgoing !== true) continue;
     const id = label(gateway.id);
     const duration = callDuration(gateway.limits.maxSeconds, Number(env.MAX_CALL_SECONDS || 3600));
     const fields = {ENDPOINT:safe(gateway.endpoint,/^[a-zA-Z][a-zA-Z0-9_.-]{0,48}$/),USERNAME:safe(gateway.username)};
-    pjsip.push(part('local',{ ...fields, PASSWORD:credential(gateway.password),CONTEXT:'from-line-' + id,
+    pjsip.push(part('local',{ ...fields, PASSWORD:credential(gateway.password),CONTEXT:endpointContext('from-line-' + id),
       MEDIA_ADDRESS:host, IDENTITY:'trust_id_inbound=yes\nidentify_by=username,auth_username',
       EXPIRY:gateway.kind === 'landline' ? 'default_expiration=120\nmaximum_expiration=180' : '',
     }));
@@ -113,20 +144,35 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
 
   const selected = system.gateways.find(g=>g.id === system.policy.fixed && g.outgoing === true);
   const blocks: Record<string,string> = {
-    extensions:phones.join('\n'), incoming:routes.join('\n'), test:'',
+    extensions:phones.join('\n'), incoming:[...routes,...[...ingress].map(context=>part('ingress',{CONTEXT:context}))].join('\n'), test:'',
     'owner-dial':enabled && selected ? part('owner',{ID:label(selected.id)}) : ' same => n,Goto(refuse)',
   };
-  const dialplan = template('extensions.conf.tmpl').replace(/; @managed ([a-z-]+)\n[\s\S]*?; @end/g,(_,key:string) => {
-    if (!Object.hasOwn(blocks,key)) throw new Error('Unexpected phone template.');
-    return '@@' + key + '@@';
-  });
+  if (renderRevision) blocks['echo-test'] = '';
+  const dialplan = replaceBlocks(template('extensions.conf.tmpl'),Object.fromEntries(Object.keys(blocks).map(key=>[key,'@@' + key + '@@'])));
   const expanded = expand(dialplan,{
     // The authenticated inbound context sets this channel variable to validated digits.
     SCREENED_RING_EXTENSION:'${SCREENED_TARGET}',
     HOME_COUNTRY_CODE:country, DENIED_PREFIXES_RE:dial.DENIED_PREFIXES_RE,
     ANDROID_GW_ENABLED:String(!!selected), ENABLE_REAL_WORLD_DIALLING:String(enabled),
   });
-  const header = '[globals]\nVOICE_CALL_REVISION=' + safe(revision) + '\n\n';
-  save(out,'extensions.conf',header + expanded.replace(/@@([a-z-]+)@@/g,(_,key:string)=>blocks[key]));
+  const header = '[globals]\nVOICE_CALL_REVISION=' + safe(revision) +
+    (renderRevision ? '\nVOICE_RENDER_REVISION=' + safe(renderRevision) + '\nVOICE_CALL_ADMISSION=closed' : '') + '\n\n';
+  save(out,'extensions.conf',header + expanded.replace(/@@([a-z-]+)@@/g,(_,key:string)=>blocks[key]) +
+    (renderRevision ? '\n' + part('health',{}) : ''));
   save(out,'pjsip.conf',pjsip.join('\n'));
+}
+
+export function renderManagedPbx(system:PhoneSystem, out:string, revision:string, rendering:string, env:NodeJS.ProcessEnv) {
+  if (!env.HOST_LAN_IP || !managedPhoneAddress(env.HOST_LAN_IP)) throw new Error('Use a private IPv4 address that your phones can reach.');
+  const user = safe(env.ARI_USER,/^[A-Za-z0-9_.-]{1,80}$/);
+  if (user === 'general') throw new Error('Choose a different phone control username.');
+  const auth = { ARI_USER:user,ARI_PASSWORD:credential(env.ARI_PASSWORD ?? ''),MEDIA_WS_PASSWORD:credential(env.MEDIA_WS_PASSWORD ?? '') };
+  const siperb = system.extensions.some(phone=>system.providers.some(provider=>provider.id===phone.providerId && provider.kind==='siperb'));
+  renderPhones(system,out,revision,env,rendering);
+  for (const name of ['asterisk.conf','ari.conf','chan_websocket.conf','modules.conf']) {
+    save(out,name,expand(template(name+'.tmpl'),auth));
+  }
+  save(out,'http.conf',part('http',{}));
+  save(out,'rtp.conf',part('rtp',{ICE_SUPPORT:siperb?'yes':'no',STUN_SETTING:siperb?'stunaddr=stun.l.google.com:19302':''}));
+  save(out,'websocket_client.conf',part('websocket_client',auth));
 }
