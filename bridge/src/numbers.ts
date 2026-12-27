@@ -29,7 +29,7 @@ export function maskNumber(n: string): string {
 }
 
 /** Fail closed if the list is missing, unreadable or invalid. */
-export function loadTrustedCallers(): TrustedCaller[] | null {
+export function loadTrustedCallers({ reportFailure = true } = {}): TrustedCaller[] | null {
   try {
     const j = JSON.parse(editable('trusted')?.text ?? '');
     const arr: any[] = Array.isArray(j) ? j : Array.isArray(j?.callers) ? j.callers : [];
@@ -37,7 +37,7 @@ export function loadTrustedCallers(): TrustedCaller[] | null {
       number: String(e.number), name: String(e.name ?? ''), is_owner: e.is_owner === true, note: e.note ? String(e.note) : undefined,
     }));
   } catch {
-    console.warn('[callers] Cannot read trusted callers. No caller is trusted.');
+    if (reportFailure) console.warn('[callers] Cannot read trusted callers. No caller is trusted.');
     return null;
   }
 }

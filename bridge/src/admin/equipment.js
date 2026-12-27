@@ -1,5 +1,6 @@
 import { $, html, button, icon, input, select, link, modal, check, empty, values } from './view.js';
 import { sections } from './labels.js';
+import { agentAccess } from './clients.js';
 import { countryOptions, multi, durationMenu, switchRow, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
 
 const titles = {gateways:'gateway',extensions:'extension',providers:'SIP provider',assistants:'agent connection'};
@@ -24,8 +25,9 @@ function equipmentRow(system,kind,item) {
   return html`<div class="line equipment-row">
     <div class="row"><span class="phone-icon">${icon(kind === 'gateways' && item.kind === 'android' ? 'device':sections[kind][1])}</span>
       <div>${link(item.name,'equipment',kind+':'+item.id)}${label ? html`<small>${label}</small>` : ''}
+        ${kind === 'extensions' && item.contactId && item.contactName ? html`<small>${link(item.contactName,'contact',item.contactId)}</small>` : ''}
         ${system.incomplete?.includes(item.id) ? html`<small class="error">Finish setup</small>` : ''}
-        ${kind === 'assistants' ? html`<small>${[item.id===system.policy.assistantId?'All unassigned calls':'',...assigned.map(g=>g.name)].filter(Boolean).join(' · ') || 'Not assigned'}</small>`:''}
+        ${kind === 'assistants' ? html`<small>${[item.hasAddress?'Webhook on':'Webhook off',item.id===system.policy.assistantId?'Unassigned calls':'',...assigned.map(g=>g.name)].filter(Boolean).join(' · ')}</small>`:''}
       </div></div>
     <div class="row">${kind === 'gateways' ? html`${badges(item)}${button(item.setupConfirmed?'Setup confirmed':'Device setup','equipment',kind+':'+item.id+':setup','link')}` : ''}${rowEdit(kind,item.id)}</div></div>`;
 }
@@ -37,12 +39,12 @@ export function equipmentPanel(settings,kind) {
     gateways:'Add the mobile phone or landline adapter that carries calls.',
     providers:'Add your SIP provider, then connect an extension to the account.',
     extensions:'Add a desk phone, a softphone or a provider account.',
-    assistants:'Connect an agent to receive selected events by webhook.',
+    assistants:'No agent connections yet.',
   };
   const policy = system.policy;
   return html`<section class="panel">
     <div class="panelhead"><h2>${sections[kind][0]}</h2>${button('Add '+titles[kind],'equipment',kind,'primary','add')}</div>
-    ${list.length ? list.map(item=>equipmentRow(system,kind,item)) : empty(help[kind])}
+    ${list.length ? list.map(item=>html`${equipmentRow(system,kind,item)}${kind==='assistants'?agentAccess(settings,item):''}`) : empty(help[kind])}
     ${kind === 'gateways' ? html`<div class="foot">${link('Set up call routing','page','routing')}</div>` : ''}
     ${kind === 'providers' ? html`<div class="foot">${link('Manage extensions','section','extensions')}</div>` : ''}
     ${kind === 'extensions' ? html`<div class="foot">${link('Manage SIP providers','section','providers')}</div>` : ''}
@@ -59,7 +61,7 @@ export function equipmentPanel(settings,kind) {
       <small>Applies to calls that follow the shared setting and have no agent selected on their assistant profile.</small></div>
       ${button('Edit','equipment','recipient')}</div>
       <div class="foot">${link('Choose recipients by gateway','section','gateways')}</div>` : ''}
-    <div class="line"><div><strong>Service limits</strong><small>Reply time, request limits and private listener</small></div>
+    <div class="line"><div><strong>Shared MCP settings</strong><small>Default limits and listener</small></div>
       ${button('Edit','section','clients')}</div></section>` : ''}`;
 }
 
@@ -191,12 +193,22 @@ function deviceSetup(settings,row) {
 }
 
 function extensionFields(system,row) {
+  const contacts = [...(system.extensionContacts ?? [])].sort((a,b)=>a.name.localeCompare(b.name));
   return html`<div class="fields">${input('Phone name','name',row.name,'text',true)}
     ${input('Extension','number',row.number ?? system.nextExtensionNumber,'tel',!!row.id)}</div>
     <small>Use 3–6 digits. Leave the number blank when adding a phone to assign the next available extension.</small>
     ${select('SIP provider','providerId',[['','Local phone server'],...system.providers.map(p=>[p.id,p.name])],row.providerId)}
     <div id="providerUser">${input('Account username','username',row.username,'text',true)}</div>
     ${password(row)}
+    ${select('Contact','extensionContactChoice',[
+      ['',row.contactId ? 'Keep saved contact':'No contact'],['new','Create a contact'],
+      ...contacts.map(c=>[c.id,c.name,c.kind==='business'?'Business':'Person']),
+    ],row.contactId || '')}
+    <div id="newExtensionContact" class="fields" hidden>
+      ${input('Contact name','extensionContactName','','text',true)}
+      ${select('Contact type','extensionContactKind',[['person','Person'],['business','Business']],'person')}
+    </div>
+    <small>Link the extension to a contact to recognise calls from this number. Caller access is managed separately in Contacts.</small>
     <div class="stack compact">
       ${switchRow('Assistant can call this extension','callable',row.callable)}
       ${switchRow('Allow calls to the assistant','dialAssistant',row.dialAssistant ?? !!row.id)}
@@ -221,7 +233,9 @@ function providerFields(row) {
 function assistantFields(system,row) {
   return html`<div class="fields">${input('Connection name','name',row.name,'text',true)}
       ${select('Type','kind',Object.entries(system.assistantTypes),row.kind || 'webhook')}</div>
-    <label>Notification URL<input type="url" name="url" ${row.hasAddress?'':'required'}
+    ${switchRow('Webhook notifications','webhook',row.hasAddress)}
+    <div id="webhookFields" class="stack">
+    <label>Notification URL<input type="url" name="url" data-saved="${row.hasAddress?'yes':'no'}"
       placeholder="${row.hasAddress?'Saved · type to replace':'https://…'}"></label>
 
     <div class="fields">
@@ -237,6 +251,7 @@ function assistantFields(system,row) {
     ${switchRow('Send transcripts after calls','transcript',row.transcript)}
     ${switchRow('Use for unassigned calls','primary',!!row.id && row.id===system.policy.assistantId,
       'Send events here when the gateway follows the shared setting and the assistant profile has no agent selected.')}
+    </div>
   `;
 }
 
@@ -248,9 +263,6 @@ function policyFields(system) {
     <div id="autoFields" class="stack compact">
       ${select('When no price matches','fallback',[['','Do not call'],...gateways],p.fallback)}
       <small>The preferred gateway wins a tie and is used when prices are in different currencies.</small>
-    </div>
-    <div id="anyGatewayHelp">
-      <small>Uses a permitted, online gateway with capacity. The preferred gateway is tried first if selected.</small>
     </div>
     <small>Extensions that dial outside the system directly use the preferred gateway.</small>`;
 }
@@ -305,14 +317,21 @@ export function equipmentFields(changed) {
       f.password.placeholder = f.password.required ? 'Enter the account password' : 'Saved · type to replace';
     }
     $('#localPhone').hidden = !!f.providerId.value;
+    const newContact = f.extensionContactChoice.value === 'new';
+    $('#newExtensionContact').hidden = !newContact;
+    f.extensionContactName.disabled = f.extensionContactKind.disabled = !newContact;
   }
   if (f.mode) {
     $('#autoFields').hidden = f.mode.value !== 'auto';
-    $('#anyGatewayHelp').hidden = f.mode.value !== 'any';
   }
   if (f.auth) {
+    const enabled = f.webhook.checked;
+    const webhook = $('#webhookFields');
+    webhook.hidden = !enabled;
+    for (const field of webhook.querySelectorAll('input,select')) field.disabled = !enabled;
+    f.url.required = enabled && f.url.dataset.saved !== 'yes';
     const original = Array.from(f.auth.options).find(o=>o.defaultSelected)?.value;
-    const hidden = f.secret.disabled = $('#credential').hidden = f.auth.value === 'none';
+    const hidden = f.secret.disabled = $('#credential').hidden = !enabled || f.auth.value === 'none';
     const edited = !!f.url.value || f.auth.value!==original;
     f.secret.required = !hidden && (f.secret.dataset.saved==='no' || edited);
     f.secret.placeholder = f.secret.required ? 'Enter new credentials' : 'Saved · type to replace';
@@ -360,12 +379,23 @@ export function equipmentData(form,system) {
   } else if (kind === 'extensions') {
     fields = {name:data.name,providerId:data.providerId,number:data.number,username:data.username || '',
       owner:!!data.dialExternal,dialAssistant:!!data.dialAssistant,dialExternal:!!data.dialExternal,callable:!!data.callable,localOnly:!data.providerId && !!data.localOnly};
+    if (data.extensionContactChoice === 'new') {
+      patch.extensionContact = {action:'create',name:data.extensionContactName,kind:data.extensionContactKind};
+    } else if (data.extensionContactChoice) {
+      patch.extensionContact = {action:'link',contactId:data.extensionContactChoice};
+    }
   } else if (kind === 'providers') fields = {...data,port:+data.port};
   else if (kind === 'assistants') {
-    fields = {name:data.name,kind:data.kind,auth:data.auth,transcript:!!data.transcript,events:new FormData(form).getAll('events'),timeoutSeconds:+data.timeoutSeconds};
-    patch.primary = !!data.primary;
-    if (data.url) fields.url = data.url;
-    if (data.secret || !id) fields.secret = data.secret || '';
+    fields = {name:data.name,kind:data.kind,auth:data.auth || 'none',transcript:!!data.transcript,events:all.getAll('events')};
+    patch.primary = !!data.webhook && !!data.primary;
+    if (data.webhook) {
+      fields.timeoutSeconds = +data.timeoutSeconds;
+      if (data.url) fields.url = data.url;
+      if (data.secret || !id) fields.secret = data.secret || '';
+    } else {
+      fields.url = '';
+      fields.secret = '';
+    }
   } else if (kind === 'serviceNumber') fields = {number:data.number};
   else {
     patch.collection = 'policy';

@@ -418,11 +418,11 @@ dialog .buttons { padding-top:10px }
   #calendar .fields input { padding-inline:5px; font-size:14px }
 }
 
-.pending-review { margin:0 0 18px; padding:0 0 12px; border-bottom:1px solid var(--line); color:var(--muted); font-size:13px }
-.pending-review summary { width:fit-content; cursor:pointer; color:var(--ink); font-weight:600 }
-.pending-review[open] summary { margin-bottom:12px }
-.pending-review p { margin-block:8px }
-.pending-review ol { padding-left:20px }
+.pending-review { color:var(--muted); font-size:13px }
+.pending-review summary { padding:16px var(--pad); cursor:pointer; color:var(--ink); font-weight:600 }
+.pending-review .line { border-top:1px solid var(--line); padding-block:12px }
+.apply-error { color:#992b39; background:#fff2f3; border-radius:10px; margin:16px var(--pad); padding:12px 16px; font-size:14px }
+.deployment .panelhead button { min-width:140px }
 #library details[open] > summary { margin-bottom:14px }
 #library .opening { padding:12px 0; align-items:start }
 #library .opening > div { flex:1; min-width:0 }

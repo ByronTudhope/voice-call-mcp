@@ -20,6 +20,7 @@ export const mcpScopes = {
   'system:write': 'Change shared instructions',
 } as const;
 export type McpScope = keyof typeof mcpScopes;
+export type AgentLimits = { waitSeconds?: number; questionSeconds?: number; contextChars?: number };
 const allScopes = Object.keys(mcpScopes) as McpScope[];
 const bootstrapId = 'legacy';
 const accessAppId = 0x56414343;
@@ -66,13 +67,44 @@ function accessStore<T>(dir: string, write: boolean, action: (db: DatabaseSync) 
         ) STRICT;
         PRAGMA application_id=${accessAppId}; PRAGMA user_version=1;
       `);
-    } else if (version !== 1 || appId !== accessAppId) {
+    } else if ((version !== 1 && version !== 2) || appId !== accessAppId) {
       throw new Error('Use the matching bridge version for the access database.');
     }
+    // Older bridge releases can still read password and token records after
+    // an application rollback. The additional policy table is independent.
+    if (write) db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_service_limits (
+        agent_id TEXT PRIMARY KEY, limits TEXT NOT NULL CHECK(json_valid(limits))
+      ) STRICT;
+    `);
+    if (write && version === 2) db.exec('PRAGMA user_version=1');
     const result = action(db);
     if (write) db.exec('COMMIT');
     return result;
   } finally { db.close(); }
+}
+
+export function listAgentLimits(dir: string): Record<string, AgentLimits> {
+  return accessStore(dir, false, db => {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='agent_service_limits'").get()) return {};
+    return Object.fromEntries(db.prepare('SELECT agent_id,limits FROM agent_service_limits').all()
+      .map(row => [String(row.agent_id),JSON.parse(String(row.limits))]));
+  }) ?? {};
+}
+
+export function readAgentLimits(dir: string, agentId?: string): AgentLimits {
+  if (!agentId) return {};
+  return accessStore(dir, false, db => {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='agent_service_limits'").get()) return {};
+    const row = db.prepare('SELECT limits FROM agent_service_limits WHERE agent_id=?').get(agentId);
+    return row ? JSON.parse(String(row.limits)) as AgentLimits : {};
+  }) ?? {};
+}
+
+export function saveAgentLimits(dir: string, agentId: string, limits: AgentLimits) {
+  return accessStore(dir, true, db => Object.values(limits).some(value => value !== undefined) ?
+    db.prepare('INSERT OR REPLACE INTO agent_service_limits VALUES (?,?)').run(agentId,JSON.stringify(limits)) :
+    db.prepare('DELETE FROM agent_service_limits WHERE agent_id=?').run(agentId));
 }
 
 export function readDashboardPassword(dir: string): string | undefined {

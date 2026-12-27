@@ -17,12 +17,12 @@ const contact = z.strictObject({
 export type Contact = z.infer<typeof contact> & { id: string };
 const manual = () => readDocument<Contact[]>('contacts') ?? [];
 
-export function listContacts() {
+export function listContacts({ reportAccessFailure = true } = {}) {
   const entries = manual();
   const imported = new Set<string>();
   const trusted = new Map<string, { isOwner: boolean }>();
   const assigned = new Set(entries.flatMap(c => c.numbers.map(n => n.number)));
-  for (const caller of loadTrustedCallers() ?? []) {
+  for (const caller of loadTrustedCallers({reportFailure:reportAccessFailure}) ?? []) {
     const number = normalizeNumber(caller.number);
     if (!dialable.test(number) || trusted.has(number)) continue;
     trusted.set(number, { isOwner: caller.is_owner });
@@ -91,6 +91,32 @@ function removeAccess(contactId: string, numbers: Contact['numbers']) {
 
 export function saveContact(input: unknown): Contact {
   return transaction(() => put(input));
+}
+
+export const extensionContactEdit = z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('link'),contactId:z.string().min(1).max(120)}),
+  z.strictObject({action:z.literal('create'),name,kind}),
+]);
+
+// Equipment edits already hold the directory transaction. Only update the
+// directory here. Caller access always belongs to its original number.
+export function linkExtensionContact(number:string, edit:z.infer<typeof extensionContactEdit>): void {
+  const contacts = listContacts({reportAccessFailure:false});
+  const assigned = contacts.find(c=>c.numbers.some(n=>n.number===number));
+  if (assigned) {
+    if (edit.action === 'link' && assigned.id === edit.contactId) return;
+    throw new Error('This extension already belongs to a contact. Edit that contact before reassigning the number.');
+  }
+  const extension = { number,label:'Extension' };
+  if (edit.action === 'create') {
+    put({name:edit.name,kind:edit.kind,numbers:[extension]});
+    return;
+  }
+  const target = contacts.find(c=>c.id===edit.contactId);
+  if (!target) throw new Error('This contact no longer exists. Reopen the extension to choose another contact.');
+  const {id,name,kind,note,greetByName,numbers,imported} = target;
+  put({id:imported ? undefined:id,name,kind,note,greetByName,
+    numbers:[...numbers.map(({number,label,note})=>({number,label,note})),extension]},imported ? id : undefined);
 }
 
 export function deleteContact(id: string): void {

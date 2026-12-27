@@ -8,7 +8,7 @@ import type { Ari } from '../ari.ts';
 import { adminApi, InvalidEdit } from './api.ts';
 import { dashboardAccess, privateAddress, passwordMinimum } from './fields.ts';
 import { dashboardPasswordMeets, provisionDashboardPassword, readDashboardPassword, validDashboardPassword } from '../access-store.ts';
-import { clientView, disableClient, issueClient } from './clients.ts';
+import { changeAgentLimits, clientView, disableClient, issueClient } from './clients.ts';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -192,11 +192,12 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         res.setHeader('Set-Cookie', cookie(''));
         return send(200, {});
       }
-      if (input?.action === 'createMcpClient' || input?.action === 'revokeMcpClient' || input?.action === 'mcpClients') {
+      if (['createMcpClient','revokeMcpClient','mcpClients','saveAgentLimits'].includes(input?.action)) {
         const action = input.action;
         try {
           const result = action === 'createMcpClient' ? issueClient(dir, input) :
-            action === 'revokeMcpClient' ? disableClient(dir, input.id) : clientView(dir);
+            action === 'revokeMcpClient' ? disableClient(dir, input.id) :
+            action === 'saveAgentLimits' ? changeAgentLimits(dir,input) : clientView(dir);
           if (action !== 'mcpClients') invalidate();
           return send(200, result);
         } catch (error) {
@@ -205,7 +206,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         }
       }
       const result = await api(input);
-      if (/^(activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
+      if (/^(applyPhones|activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
       if (!valid(token)) return send(401, { error: 'Session expired.' });
       res.setHeader('X-Session-Remaining', String(until - now()));
       const hasSettings = result && typeof result === 'object' && Object.hasOwn(result, 'fields');

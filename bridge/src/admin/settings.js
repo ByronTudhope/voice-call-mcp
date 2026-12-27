@@ -28,32 +28,30 @@ const get = (settings, key) => meta(settings,key).value;
 const fieldsFor = section => sections[section] || lineSections[section];
 
 export function notices(settings, serverPage = false) {
-  if (!settings.restart || (settings.firstSetup && !serverPage && !settings.preferences)) return '';
-  const pending = settings.fields.filter(f => f.pending);
-  const preferences = pending.filter(field => !field.deployment).map(field => names[field.key]).join(' · ');
+  if (!serverPage || !settings.restart) return '';
   const {system,plan} = settings;
+  const pending = settings.fields.filter(f => f.pending && (!f.undoFields || f.undoFields[0]===f.key));
   const missing = system.unlinked ?? [];
-  const incomplete = system.pending && (system.incomplete?.length || missing.length);
-  return html`<details class="pending-review" ${incomplete?'open':''}><summary>${incomplete ? 'Finish phone setup' : settings.firstSetup && settings.apply ? 'Saved for phone setup' : settings.apply ? 'Review server changes' : 'Waiting for calls to finish'} (${pending.length + Number(settings.system.pending)})</summary>
-    ${settings.apply ? html`<p>${settings.firstSetup ? 'These settings will be used when you set up the phone server.' : 'These settings take effect after the server is updated.'}</p><ul>
-      ${pending.filter(field => field.deployment && (!field.undoFields || field.undoFields[0] === field.key)).map(field => html`<li>${(field.undoFields || [field.key]).map(key=>names[key]).join(' + ')}
-        ${field.undo ? html`<button type="button" class="link" data-do="discardPendingSetting" data-id="${field.key}"
-          aria-label="Undo ${(field.undoFields || [field.key]).map(key=>names[key]).join(' and ')}">Undo</button>` : ''}</li>`)}
-      ${system.pending ? html`<li>Phones &amp; connections</li>` : ''}
-    </ul>` : ''}
-    ${system.lastApply?.state === 'failed' ? html`<p>Installation failed. ${system.installedRevision ? 'The previous phone configuration is still active.' : 'No phones were activated.'} Review the changes and retry on the server.</p>` : ''}
-    ${settings.preferences ? html`<p><strong>Preferences</strong> · ${preferences}</p>` : ''}
-    ${incomplete ? html`<div class="row wrap">
-      ${['providers','extensions','gateways','assistants'].flatMap(key=>system[key]
-        .filter(item=>system.incomplete.includes(item.id))
-        .map(item=>link('Set up '+item.name,'equipment',key+':'+item.id)))}
-      ${missing.includes('HANDOFF_TARGET') ? link('Choose a transfer phone','goSettings','transfer') : ''}
-      ${missing.includes('SCREENED_RING_EXTENSION') ? link('Choose where unknown callers go','goSettings','answering') : ''}
-      ${system.unassigned.map(i=>link('Review '+(plan.schedules.find(s=>s.id===plan.rules[i].scheduleId)?.name || 'regular answering rule'),'rule',i))}
-      </div>` :
-      html`<ol>${settings.notices.map(text => html`<li>${text}</li>`)}</ol>`}
-    <div class="row wrap">${settings.preferences ? button('Apply preferences now','activate') : ''}
-    ${settings.apply ? button('Discard server changes','discardDeployment','','danger') : ''}</div></details>`;
+  const fixes = [
+    ...['providers','extensions','gateways','assistants'].flatMap(key=>system[key]
+      .filter(item=>system.incomplete.includes(item.id))
+      .map(item=>link('Set up '+item.name,'equipment',key+':'+item.id))),
+    missing.includes('HANDOFF_TARGET') && link('Choose a transfer phone','goSettings','transfer'),
+    missing.includes('SCREENED_RING_EXTENSION') && link('Choose a screening destination','goSettings','answering'),
+    ...system.unassigned.map(i=>link('Review '+(plan.schedules.find(s=>s.id===plan.rules[i].scheduleId)?.name || 'answering rule'),'rule',i)),
+  ].filter(Boolean);
+  return html`<section class="panel deployment">
+    <div class="panelhead wrap"><h2>Saved changes</h2>
+      ${settings.apply ? button('Apply configuration','applyPhones','','primary','check') : button('Apply preferences','activate','','primary')}</div>
+    <div class="apply-error" role="alert" hidden></div>
+    ${fixes.length ? html`<div class="line wrap">${fixes}</div>` : ''}
+    <details class="pending-review"><summary>Review changes (${pending.length + Number(system.pending)})</summary>
+      ${system.pending ? html`<div class="line">Phones &amp; connections</div>` : ''}
+      ${pending.map(field => html`<div class="line"><span>${(field.undoFields || [field.key]).map(key=>names[key]).join(' + ')}</span>
+      ${field.undo ? html`<button type="button" class="link" data-do="discardPendingSetting" data-id="${field.key}"
+        aria-label="Undo ${(field.undoFields || [field.key]).map(key=>names[key]).join(' and ')}">Undo</button>` : ''}</div>`)}
+      ${settings.apply ? html`<div class="foot">${button('Discard server changes','discardDeployment','','link danger')}</div>` : ''}
+    </details></section>`;
 }
 
 export function entry(key, value = '') {
@@ -311,11 +309,11 @@ export function settingsPage(settings,current,search = '') {
     ['profiles','presets','accounts'].includes(current) ? libraryPanel(settings,current) :
     current==='retention' ? retentionPanel(settings.retention) :
     ['gateways','extensions','providers','assistants'].includes(current) ? equipmentPanel(settings,current) : settingsForm(settings,current,search);
-  return html`${notices(settings,current==='phones')}<div class="settings-layout">
+  return html`<div class="settings-layout">
     <div class="settings-menu">${finder('fieldSearch','Find a setting',search)}<div id="sections">${sectionMenu(current,search)}</div></div>
     <div class="stack">${parent ? link('← '+sections[parent][0],'section',parent):''}${panel}
       ${current==='provider'?html`<section class="panel"><div class="line">${link('Voice & languages','section','voice')}</div></section>`:''}
-      ${current==='phones' && !settings.apply ? html`<details class="panel setup-help"><summary>How to connect Asterisk</summary><ol>${settings.notices.map(t=>html`<li>${t}</li>`)}</ol></details>` : ''}
+      ${notices(settings,current==='phones')}
       ${current==='dashboard'?passwordSection():current==='assistants'?clientsSection(settings):''}
     </div></div>`;
 }

@@ -47,10 +47,10 @@ const extension = z.strictObject({
 });
 const assistant = z.strictObject({
   id, name, kind:z.enum(Object.keys(assistantTypes) as (keyof typeof assistantTypes)[]),
-  url:z.url({ protocol:/^https?$/ }).max(2000).refine(raw => {
+  url:z.union([z.literal(''),z.url({ protocol:/^https?$/ }).max(2000).refine(raw => {
     const url = new URL(raw);
     return !url.username && !url.password && !url.hash;
-  }),
+  })]),
   auth:z.enum(['hmac','bearer','none']), secret:z.string().max(2000).regex(/^[\x20-\x7e]*$/),
   transcript:z.boolean(),
   events:z.array(z.enum(['call_started','call_ended','missed_call_screened','handoff_unanswered','voicemail'])).max(5).optional(),

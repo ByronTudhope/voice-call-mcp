@@ -7,7 +7,7 @@ import { routing, phoneNames, routeName, routeResult, ruleEditor, ruleVisibility
 import { languages, settingsPage, sectionMenu, formChanges, prepareFields, dependencies, entry } from './settings.js';
 import { libraryData, profileEditor, openingRow, instructionFields, assistantName } from './profiles.js';
 import { friendlyError, lineSections } from './labels.js';
-import { clientEditor, passwordEditor, showClientToken } from './clients.js';
+import { agentLimitsEditor, clientEditor, passwordEditor, showClientToken } from './clients.js';
 
 installPickers();
 const pages = {
@@ -207,11 +207,10 @@ function overview(s) {
             ${routeName(r,'expected') !== routeName(r) ? html`<small>Expected calls · ${routeName(r,'expected')}</small>` : ''}</div></div>`)}
       </section></div>
       <div class="stack"><section class="panel"><div class="panelhead"><h2>Phones</h2>
-        <small>${s.stale ? 'Unavailable' : online + ' of ' + s.devices.length + ' online'}</small></div>
-        ${s.stale && s.refreshed ? html`<p class="notice">${s.refreshed ? 'Last seen at ' + time(s.refreshed) : 'Waiting for the phone system.'}</p>` : ''}
+        <small>${s.stale ? (s.refreshed ? 'Last seen ' + time(s.refreshed) : link('Set up phone server','goSettings','phones')) : online + ' of ' + s.devices.length + ' online'}</small></div>
         ${s.devices.length ? s.devices.map(d => html`<button class="line device" data-do="${d.extensionId?'phoneEdit':'rename'}" data-id="${d.extensionId||d.id}" title="Edit phone">
           <span class="row"><span class="phone-icon">${icon('device')}</span>${phoneLabel(d,s.deviceNames[d.id])}</span>
-          <span class="state"><i class="signal ${s.stale || d.state !== 'online' ? 'lost' : ''}"></i>${s.stale ? 'Unknown' : d.channels ? 'In use' : human(d.state)}</span></button>`) : empty('No phones connected yet.')}
+          ${s.stale ? '' : html`<span class="state"><i class="signal ${d.state !== 'online' ? 'lost' : ''}"></i>${d.channels ? 'In use' : human(d.state)}</span>`}</button>`) : empty('No phones connected yet.')}
         <div class="foot">${link('Manage extensions','goSettings','extensions')}</div></section>
         ${s.gateways?.length ? html`<section class="panel"><div class="panelhead"><h2>Gateways</h2>${link('Manage','goSettings','gateways')}</div>
           ${s.gateways.map(g=>html`<div class="line device">
@@ -515,7 +514,10 @@ async function action(name,id,target) {
       return navigate('calls',false,id === '1' ? { status:'active' } : { recent:true });
     case 'close': return details.close();
     case 'newMcpClient':
-      if (discard()) clientEditor(settings);
+      if (discard()) clientEditor(settings,id);
+      return;
+    case 'agentLimits':
+      if (discard()) agentLimitsEditor(settings,id);
       return;
     case 'revokeMcpClient': {
       if (!discard() || !confirm('Revoke this client’s MCP access immediately?')) return;
@@ -572,6 +574,33 @@ async function action(name,id,target) {
       settings = await api('saveSettings',{changes:{GROK_MODE:mode},previous:{GROK_MODE:mode}});
       await showSettings();
       return notify('Voice settings saved.');
+    }
+    case 'applyPhones': {
+      const box = $('.apply-error');
+      if (dirty) {
+        box.hidden = false;
+        box.textContent = 'Save your edits before applying these changes.';
+        return;
+      }
+      const current = revision;
+      box.hidden = true;
+      target.textContent = 'Applying…';
+      try {
+        const result = await api('applyPhones',{version:settings.deploymentVersion});
+        if (current !== revision) return;
+        settings = result;
+        await showSettings();
+        notify('Phone settings applied.');
+        await refresh();
+      } catch (error) {
+        if (!box.isConnected) return;
+        target.textContent = 'Retry';
+        box.hidden = false;
+        box.textContent = error.message;
+        if (/under Advanced/.test(error.message)) $('#settings .advanced').open = true;
+        box.scrollIntoView({block:'nearest'});
+      }
+      return;
     }
     case 'discardPendingSetting': {
       if (!discard()) return;
@@ -776,7 +805,17 @@ async function submit(form) {
       if (current !== revision) return;
       settings = {...settings,clients:[...(settings.clients ?? []),client]};
       await showSettings();
-      return showClientToken(token);
+      return showClientToken(token,settings.mcpUrl);
+    }
+    case 'agentLimits': {
+      const current = revision;
+      const limits = Object.fromEntries(Object.entries(data).filter(([,value])=>value!=='').map(([key,value])=>[key,Number(value)]));
+      const result = await api('saveAgentLimits',{agentId:id,...limits});
+      if (current !== revision) return;
+      details.close();
+      settings = {...settings,...result};
+      await showSettings();
+      return notify('Service limits saved.');
     }
     case 'adminPassword':
       await api('changeAdminPassword',data);

@@ -6,7 +6,7 @@ only the fields you edited. Keep secret inputs empty to leave credentials unchan
 
 ## First phone setup
 
-Choose **Phone server/PBX** and enter the Asterisk address and account. Save phone settings as you go. When ready, open the setup summary on that page and follow its installation steps. Device setup shows the address the phone can reach. Use **Settings → Schedules** to define hours and **Call routing** to set priority or match outside those hours.
+Choose **Phone server/PBX** and enter the Asterisk address and account. Save phone settings as you go. When ready, choose **Apply configuration** below the form. Device setup shows the address the phone can reach. Use **Settings → Schedules** to define hours and **Call routing** to set priority or match outside those hours.
 
 ## Preferences
 
@@ -16,8 +16,8 @@ shared schedules and their rules. A preference saved here takes precedence over 
 entry, including after a restart. See [configuration](configuration.md) for the full list.
 
 The call service applies preferences when it can verify that there are no active calls or
-phone channels. If the phone system is busy or unreachable, expand the pending notice and
-choose **Apply preferences now** once it is idle. A restart also loads saved preferences.
+phone channels. If the phone system is busy or unreachable, open **Phone server/PBX** and
+choose **Apply preferences** once it is idle. A restart also loads saved preferences.
 Changes to contacts, caller access and instructions are available immediately.
 The overview shows active routing. The simulator includes saved changes awaiting activation.
 
@@ -39,6 +39,10 @@ Otherwise its explicit recipient takes precedence over the profile recipient and
 A delivery failure never selects a different recipient.
 
 ## Phones and agent connections
+
+Under **Extensions**, choose **Contact** to link an existing entry or create a person or business with the extension number. This does not grant caller access. The number stays in Contacts if the phone draft is discarded.
+
+Under **Agent connections**, add an agent and optionally enable a notification webhook. Expand that agent’s **MCP access** to issue or revoke tokens and set limits for context size, reply time and event waits. The one-time token dialog shows the Streamable HTTP endpoint and authentication method. Existing unassigned tokens remain available for revocation.
 
 The dashboard starts with accounts from the existing installation. It imports their settings
 when you first edit equipment. Review the extensions and their permissions before installing.
@@ -77,7 +81,15 @@ A saved draft can be simulated. The bridge and renderer use only the version sel
 Incoming rules, the transfer destination and voicemail mode edited while a phone draft is pending
 travel with it. Discarding that draft also discards those related changes.
 
-## Installation and permissions
+## Apply from the dashboard
+
+Asterisk needs a working control account with module reload permission, an audio connection and a private folder shared with the bridge. For a managed installation, point Asterisk’s pjsip.conf and extensions.conf includes at the corresponding files in that folder. The default is `DATA_DIR/asterisk`. The bridge host can override it with `PBX_CONFIG_DIR`. Use a dedicated folder writable by the bridge and readable by Asterisk under the same account. The Compose service mounts the templates read-only.
+
+Open **Settings → Phone server/PBX**. Save your edits, review the changes below the form and choose **Apply configuration**. The bridge checks for calls, reloads the managed endpoints and dialplan, verifies the revision and reconnects. If the reload fails it restores the prior files and keeps the draft. Correct the connection or account settings and choose **Retry**. The app never runs shell commands supplied by a browser.
+
+## Host-managed installations
+
+For installations without a shared folder, the existing host installer remains available. Use one installation method consistently.
 
 The dashboard also edits settings shared with the host or the phone system. These include
 network addresses, passwords, updates, the external calling permission and screening. Saving them does not restart services or deploy phone system configuration.
@@ -85,7 +97,7 @@ network addresses, passwords, updates, the external calling permission and scree
 Pending non-secret changes are stored in SQLite. Replacement credentials and private URLs
 are staged separately in the owner-only `data/dashboard-pending.sqlite` until applied. Never
 share this file. Old drafts remain readable. The dashboard never returns saved secrets.
-Before activation, expand **Pending changes**. Use **Undo** for a single setting or **Discard installation changes**
+Before activation, expand **Review changes**. Use **Undo** for a single setting or **Discard server changes**
 to remove the installation draft, including replacement credentials. Independent preferences stay.
 
 1. Wait for calls to finish. On the bridge host, use Node 24 and the account owning `.env`

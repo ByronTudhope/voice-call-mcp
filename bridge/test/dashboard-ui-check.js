@@ -58,7 +58,12 @@ assert.match(pages.assistants,/Add agent connection/);
 assert.match(pages.profiles,/Add assistant/);
 assert.match(pages.accounts,/Add account/);
 assert.match(pages.dashboard,/Change password/);
-assert.match(pages.assistants,/Add client/);
+assert.doesNotMatch(pages.assistants,/Add client/);
+const agentSettings = {...settings,system:{...settings.system,assistants:[
+  {id:'test-agent',name:'Test agent',kind:'openclaw',hasAddress:false},
+]}};
+const agents = String(settingsPage(agentSettings,'assistants'));
+assert.match(agents,/Test agent.+Webhook off.+MCP access.+Issue token.+Service limits/s);
 assert.match(String(entry('VOICE_GREETINGS')),/Opening line/);
 assert.match(String(settingsPage(settings,'phones','container')),/<details class="advanced" open>/);
 assert.equal(lengthText(90),'1 minute 30 seconds');
@@ -67,6 +72,11 @@ assert.equal(scheduleText(settings.plan.schedules[0]),'Mon–Fri · All day');
 assert.match(String(calendarPage(settings)),/Desk &amp; lobby[\s\S]+Used by Android/);
 assert.match(String(routing(settings,'inbound')),/Ring Owner phone \(1005\)/);
 assert.match(String(routing(settings,'outbound')),/Rates &amp; restrictions/);
+assert.doesNotMatch(String(routing(settings,'inbound')),/Higher priority wins/);
+for (const [mode,label] of [['fixed','Always use one gateway'],['any','Any free gateway'],['auto','Lowest available price']]) {
+  const outgoing = { ...settings,system:{...settings.system,policy:{...settings.system.policy,mode}} };
+  assert.ok(String(routing(outgoing,'outbound')).includes(`<strong>${label}</strong>`));
+}
 const route = { ordinary:'ring-first', callback:'agent', agent:'Mira', screening:true,
   rule:{ target:'1005', ringSeconds:15, fallback:'voicemail' }, phones:{1005:'My desk'} };
 assert.equal(routeName(route),'Ring My desk for 15 seconds → Voicemail');

@@ -33,7 +33,11 @@ dashboard?.on('error', () => {
   if (!phoneReady) fatal('Cannot open the dashboard. Check the address and port.');
   log('dashboard','Cannot open the dashboard. Check the address and port.');
 });
-const media = phoneReady ? startMediaServer(config.mediaPort, config.mediaUser, config.mediaPassword, (conn) => calls.attachMedia(conn), config.mediaHost) : undefined;
+let media = phoneReady ? startMediaServer(config.mediaPort, config.mediaUser, () => config.mediaPassword, (conn) => calls.attachMedia(conn), config.mediaHost) : undefined;
+ari.on('mediaReady', (server:ReturnType<typeof startMediaServer>) => {
+  media?.close();
+  media = server;
+});
 const mcp = startMcp(calls, ari);
 const maintenance = startMaintenanceSocket(calls, ari);
 if (phoneReady) ari.start(process.env.PHONE_SYSTEM_REVISION);

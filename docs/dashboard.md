@@ -85,10 +85,9 @@ Review old entries before upgrading. Keep your installation files private.
   separate sign-in. Turn incoming and outgoing calls on independently. External calls also need
   the installation-wide permission.
 - **Settings → Extensions** manages local phones and provider accounts, including Siperb.
-  Add the server under **SIP providers** first. Choose a transfer phone in **Call transfers**.
+  Choose a contact or create one with the extension number. Add the server under **SIP providers** first. Choose a transfer phone in **Call transfers**.
   With no phone selected, transfers are off.
-- **Settings → Assistants** groups notifications and assistant access. Each connection needs a
-  compatible webhook. Assign it in a gateway or use it for unassigned calls. Each call sends
+- **Settings → Agent connections** groups MCP access, service limits and optional webhooks by agent. Assign it in a gateway or use it for unassigned calls. Each call sends
   events to at most one connection. Sharing transcripts is a separate choice per connection.
 - **Settings → Dashboard** follows your browser’s date and time preferences unless you choose
   a region. Date entry controls follow the browser or operating system.

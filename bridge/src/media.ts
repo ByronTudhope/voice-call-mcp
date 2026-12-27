@@ -66,14 +66,16 @@ export class MediaConn extends EventEmitter {
   close(): void { try { this.ws.close(); } catch { /* closed */ } }
 }
 
-export function startMediaServer(port: number, user: string, password: string, onConn: (c: MediaConn) => void, host = '0.0.0.0'): WebSocketServer {
-  const expected = Buffer.from('Basic ' + Buffer.from(`${user}:${password}`).toString('base64'));
+export function startMediaServer(port: number, user: string, password: string | (()=>string), onConn: (c: MediaConn) => void, host = '0.0.0.0'): WebSocketServer {
+
   const wss = new WebSocketServer({
     port,
     host,
     path: '/media',
     handleProtocols: (protocols) => (protocols.has('media') ? 'media' : false),
     verifyClient: (info: { req: IncomingMessage }, cb: (ok: boolean, code?: number) => void) => {
+      const credential = typeof password === 'function' ? password() : password;
+      const expected = Buffer.from('Basic ' + Buffer.from(`${user}:${credential}`).toString('base64'));
       const got = Buffer.from(info.req.headers.authorization ?? '');
       const ok = got.length === expected.length && crypto.timingSafeEqual(got, expected);
       if (!ok) log('media', 'rejected media connection with bad/missing credentials');

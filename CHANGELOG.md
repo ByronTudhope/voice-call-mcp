@@ -5,6 +5,11 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Apply saved phones and routing from Phone server/PBX, verify the Asterisk revision and retry failed reloads from the dashboard.
+- Link extensions to existing contacts or create a contact while adding a phone. Caller permissions remain separate.
+- Group MCP tokens, service limits and optional notifications by agent. Show connection instructions when issuing a token.
+- Show the saved outgoing gateway policy and play a short beep before accepting a voicemail message.
+
 - Keep active dashboard sessions signed in and show validation errors beside the affected fields.
 - Group instructions, schedules, voicemail and voice settings under Settings. Save PBX changes for setup, accept reachable IPv4 addresses and avoid shared setup usernames.
 - Match inside or outside schedules by priority. Route unknown calls to voicemail or the assistant, select any free eligible gateway and override currency and domestic prefix per gateway.

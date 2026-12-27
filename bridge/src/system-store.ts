@@ -21,7 +21,7 @@ export function incompleteAccounts(profile:PhoneSystem) {
     ...profile.gateways.filter(g=>missing(g.password)),
     ...profile.providers.filter(p=>!p.host || !p.ip),
     ...profile.extensions.filter(e=>missing(e.password) || (e.providerId && !e.username)),
-    ...profile.assistants.filter(a=>a.auth !== 'none' && !a.secret.trim()),
+    ...profile.assistants.filter(a=>a.url && a.auth !== 'none' && !a.secret.trim()),
   ].map(row=>row.id);
 }
 
@@ -111,7 +111,7 @@ export function stageSystem(dir:string, base:string, expected:string, data:unkno
 
 // The host selects one complete revision for both programs. If an interruption
 // occurs after writing .env, a retry can finish promoting that same revision.
-export function installSystem<T>(dir:string, current:string, apply:(next?:SystemVersion) => T) {
+export function installSystem<T>(dir:string, current:string, apply:(next?:SystemVersion) => T, runtime?:Record<string,string>) {
   const db = open(dir);
   if (!db && !current) return apply();
   if (!db) throw new Error('The installed phone settings are missing.');
@@ -149,7 +149,30 @@ export function installSystem<T>(dir:string, current:string, apply:(next?:System
       recordAttempt(next.revision,'succeeded');
       retireUnusedCredentials(writer);
     }
+    if (runtime) {
+      writer.exec('CREATE TABLE IF NOT EXISTS bridge_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT');
+      const set = writer.prepare('INSERT OR REPLACE INTO bridge_settings VALUES (?,?)');
+      for (const [key,value] of Object.entries(runtime)) set.run(key,value);
+    }
     writer.exec('COMMIT');
     return result;
   } finally { writer.close(); }
+}
+
+// Only settings managed by the authenticated phone installation can override bootstrap values.
+export const phoneSettings = new Set([
+  'HOST_LAN_IP','ARI_URL','ARI_USER','ARI_PASSWORD','MEDIA_WS_PASSWORD','MEDIA_PORT','MEDIA_LISTEN_HOST',
+  'HOME_COUNTRY_CODE','SCREENED_RING_EXTENSION','INBOUND_SCREENING','LIVE_LISTEN_ENABLED',
+  'HANDOFF_ALLOWED_MODES','HANDOFF_DEFAULT_MODE','HANDOFF_INBOUND_MODE','ENABLE_REAL_WORLD_DIALLING',
+  'DENIED_PREFIXES','PSTN_NATIONAL_PREFIX','PSTN_INTERNATIONAL_PREFIX','PHONE_SYSTEM_REVISION',
+]);
+export function loadPhoneSettings(env:NodeJS.ProcessEnv) {
+  const db = open(env.DATA_DIR || '/data');
+  try {
+    if (!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bridge_settings'").get()) return;
+    for (const row of db.prepare('SELECT key,value FROM bridge_settings').all()) {
+      const key = String(row.key);
+      if (phoneSettings.has(key)) env[key] = String(row.value);
+    }
+  } finally { db?.close(); }
 }

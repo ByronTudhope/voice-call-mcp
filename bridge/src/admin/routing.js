@@ -81,7 +81,6 @@ function incoming(settings,selected) {
           ${rule.callbackPriority?html`<small>Expected calls go to ${assistantName(settings,line.id,rule)}.</small>`:''}</div>
           ${button('Edit','rule',rule.i)}</div>`;
       }) : empty('No scheduled rules.')}
-      ${scheduled.length ? html`<p class="muted padded">Higher priority wins. At equal priority, single dates come before date ranges, weekly hours and rules outside a schedule. Remaining ties follow the order shown.</p>` : ''}
       <div class="foot">${icon('calendar')}${link('Manage schedules','page','schedules')}</div>
     </section>
     </div>
@@ -98,12 +97,15 @@ function outgoing(settings) {
   const {system} = settings;
   const {gateways,policy} = system;
   const on = get(settings,'ENABLE_REAL_WORLD_DIALLING')==='true';
+  const preferred = gatewayName(system,policy.fixed);
+  const mode = {fixed:'Always use one gateway',any:'Any free gateway',auto:'Lowest available price'}[policy.mode];
   return html`<div class="split">
     <div class="stack">
       <section class="panel"><div class="panelhead"><h2>Outgoing calls</h2>${link('Permissions','goSettings','outgoing')}</div>
         ${!on ? html`<div class="foot">${icon('lock')}External calls are off.</div>` : ''}
-        <div class="line"><div><strong>${policy.mode==='auto' ? 'Lowest available price' : 'Use one gateway'}</strong>
-          <small>${policy.mode==='auto' ? 'For equal prices · ' : ''}${gatewayName(system,policy.fixed) || 'No preferred gateway'}</small>
+        <div class="line"><div><strong>${mode}</strong>
+          ${policy.mode==='fixed' ? html`<small>${preferred || 'No gateway selected'}</small>` :
+            preferred ? html`<small>${policy.mode==='any' ? 'Preferred first' : 'For equal prices or different currencies'} · ${preferred}</small>` : ''}
           ${policy.mode==='auto'?html`<small>If no price matches · ${gatewayName(system,policy.fallback) || 'Do not call'}</small>`:''}
         </div>${button('Edit','equipment','policy')}</div>
       </section>

@@ -11,7 +11,7 @@ import { testDataDir } from './test-data.ts';
 const dir = testDataDir();
 const bootstrap = 'synthetic-legacy-token-for-access-check';
 process.env = {
-  DATA_DIR: dir, MCP_TOKEN: bootstrap, CALL_WEBHOOK_URL: '',
+  DATA_DIR: dir, MCP_TOKEN: bootstrap, CALL_WEBHOOK_URL: '', ALLOWED_EXTENSIONS:'1001',
   PROMPT_FILE: join(dir, 'base.md'), OPERATOR_RULES_FILE: join(dir, 'rules.md'),
 };
 const probe = createServer().listen(0, '127.0.0.1');
@@ -79,6 +79,28 @@ try {
   signIn(await post('setupPassword', { password:firstPassword, confirmation:firstPassword }));
   assert.deepEqual(await (await post('dashboardSetup')).json(), { required:false });
   assert.equal((await post('setupPassword', { password:nextPassword, confirmation:nextPassword })).status, 403);
+
+  const beforeAgent = await (await post('settings')).json();
+  const added = await post('saveEquipment',{
+    collection:'assistants',revision:beforeAgent.system.revision,
+    values:{name:'Synthetic agent',kind:'openclaw',url:'',auth:'none',secret:'',transcript:false,events:[]},
+  });
+  assert.equal(added.status,200);
+  const agent = (await added.json()).system.assistants.find((item:{name:string})=>item.name==='Synthetic agent');
+  assert.equal(agent.hasAddress,false);
+  assert.equal((await post('saveAgentLimits',{agentId:agent.id,waitSeconds:0})).status,400);
+  const limits = await post('saveAgentLimits',{agentId:agent.id,waitSeconds:1,questionSeconds:1,contextChars:4});
+  assert.equal(limits.status,200);
+  assert.deepEqual((await limits.json()).agentLimits[agent.id],{waitSeconds:1,questionSeconds:1,contextChars:4});
+  const linked = await (await post('createMcpClient',{name:'Synthetic linked client',agentId:agent.id,scopes:['calls:place','calls:read']})).json();
+  const restricted = await result(await rpc(linked.token,'tools/call',{
+    name:'make_call',arguments:{destination:'1001',objective:'Synthetic limit check',context_pack:'12345',confirm:true},
+  }));
+  assert.match(JSON.stringify(restricted), /max 4 characters/);
+  const waited = await result(await rpc(linked.token,'tools/call',{name:'wait_for_call_event',arguments:{timeout_s:12}}));
+  const polled = JSON.parse(waited.content[0].text);
+  assert.equal(polled.timed_out,true);
+  assert(polled.waited_ms < 3000);
 
   const grant = await post('createMcpClient', {name:'Status client', scopes:['calls:read']});
   assert.equal(grant.status, 200);

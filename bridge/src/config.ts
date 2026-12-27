@@ -1,3 +1,4 @@
+import { loadPhoneSettings } from './system-store.ts';
 import { isVoiceProvider } from './voice-catalog.ts';
 import { readSchedule } from './schedules.ts';
 import { installedSystem, managedGateways, type PhoneSystem } from './phone-system.ts';
@@ -22,6 +23,7 @@ export const settingKeys = new Set([
   'HANDOFF_RING_SECONDS', 'HANDOFF_BRIEF_MAX_SECONDS', 'HANDOFF_MONITOR_MAX_SECONDS',
 ]);
 
+loadPhoneSettings(process.env);
 let env: NodeJS.ProcessEnv = process.env;
 const bool = (v: string | undefined, d = false) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
 const int = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v)) ? Math.trunc(Number(v)) : d);

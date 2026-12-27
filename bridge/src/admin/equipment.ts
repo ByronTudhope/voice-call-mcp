@@ -1,15 +1,18 @@
 import { randomBytes, createHash } from 'node:crypto';
+import { listMcpClients } from '../access-store.ts';
 import { z } from 'zod';
 import { assistantTypes, legacySystem, validateSystem, type PhoneSystem } from '../phone-system.ts';
 import { readPlan } from '../schedules.ts';
 import { readSystemApplyResult, incompleteAccounts, missingRule, readSystem, stageSystem, unlinkedRoutes } from '../system-store.ts';
 import { aliases } from './history.ts';
+import { extensionContactEdit, linkExtensionContact, listContacts } from '../phone-book.ts';
 
 const kinds = z.enum(['gateways','extensions','providers','assistants']);
 export const equipmentEdit = z.strictObject({
   action:z.literal('saveEquipment'), revision:z.string().max(60),
   collection:z.union([kinds,z.enum(['policy','serviceNumber'])]),
   id:z.string().min(1).max(60).optional(), remove:z.boolean().optional(), primary:z.boolean().optional(), values:z.record(z.string(),z.unknown()).optional(),
+  extensionContact:extensionContactEdit.optional(),
 });
 
 export function equipment(env:NodeJS.ProcessEnv, includeDraft = true) {
@@ -44,6 +47,8 @@ export function publicEquipment(env:NodeJS.ProcessEnv) {
   const {data,revision,pending} = equipment(env);
   const incomplete = incompleteAccounts(data);
   const unassigned = readPlan(env.INBOUND_SCHEDULE).rules.flatMap((r,i)=>missingRule(data,r) ? [i] : []);
+  const contacts = listContacts({reportAccessFailure:false});
+  const contactByNumber = new Map(contacts.flatMap(c=>c.numbers.map(n=>[n.number,c] as const)));
   return {
     revision, pending, incomplete, installedRevision:env.PHONE_SYSTEM_REVISION || '',
     lastApply:revision ? readSystemApplyResult(env.DATA_DIR || '/data',revision) : undefined, unassigned, unlinked:unlinkedRoutes(data,env),
@@ -54,7 +59,11 @@ export function publicEquipment(env:NodeJS.ProcessEnv) {
       return {...row,setupAddress:address,hasPassword:!!password && !incomplete.includes(row.id),
         setupConfirmed:!!address && confirmation === setupFingerprint(g,data,env)};
     }),
-    extensions:data.extensions.map(({password,...row}) => ({...row,hasPassword:!!password && !incomplete.includes(row.id)})),
+    extensionContacts:contacts.map(({id,name,kind})=>({id,name,kind})),
+    extensions:data.extensions.map(({password,...row}) => {
+      const contact = contactByNumber.get(row.number);
+      return {...row,hasPassword:!!password && !incomplete.includes(row.id),contactId:contact?.id,contactName:contact?.name};
+    }),
     assistants:data.assistants.map(({url,secret,...row}) => ({...row,hasAddress:!!url,hasSecret:!!secret})),
   };
 }
@@ -76,6 +85,10 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
   const next = structuredClone(data);
   const related:Record<string,string> = {};
   const { collection, remove, values = {} } = input;
+  if (collection === 'assistants' && remove && listMcpClients(env.DATA_DIR || '/data')
+    .some(client=>client.agentId===input.id && !client.revokedAt)) {
+    throw new Error('Revoke the agent’s MCP tokens before deleting this connection.');
+  }
   let changedId:string | undefined;
   if (collection === 'policy') {
     next.policy = { ...next.policy, ...values };
@@ -93,6 +106,12 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
       const row:Record<string,unknown> & {id:string} = { ...previous,...values,id };
       if (collection === 'assistants') {
         const old = data.assistants[index];
+        if (!row.url) {
+          row.url = '';
+          row.auth = 'none';
+          row.events = [];
+          row.transcript = false;
+        }
         if (row.auth === 'none' || (old && (row.url !== old.url || row.auth !== old.auth) && !Object.hasOwn(values,'secret'))) {
           row.secret = '';
         }
@@ -158,6 +177,11 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
     gateway.setupFingerprint = values.setupConfirmed ? setupFingerprint(gateway,validated,env) : undefined;
   }
   verifyReferences(data,validated,{...env,...related});
+  if (input.extensionContact) {
+    const extension = input.collection === 'extensions' && validated.extensions.find(e=>e.id === changedId);
+    if (!extension) throw new Error('Select an extension to link to the contact.');
+    linkExtensionContact(extension.number,input.extensionContact);
+  }
   stageSystem(env.DATA_DIR || '/data',env.PHONE_SYSTEM_REVISION ?? '',revision,validated);
   return related;
 }

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { tone } from '../src/audio.ts';
 
 const hooks: { headers: http.IncomingHttpHeaders; raw: string; json: any }[] = [];
 const sink = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push({ headers: req.headers, raw: b, json: JSON.parse(b) }); res.end('ok'); }); });
@@ -104,8 +105,8 @@ const hangup = async (ari: FakeAri, id: string) => { ari.emit('event', { type: '
   channel.dialplan.context = 'voicemail-ring';
   ari.emit('event', inbound);
   await sleep(10);
-  const rt = [...calls.calls.values()][0], sent: any[] = [];
-  const media = Object.assign(new EventEmitter(), { callId: rt.rec.id, command() {}, sendAudio() {}, close() {} });
+  const rt = [...calls.calls.values()][0], sent: any[] = [], audio: Buffer[] = [];
+  const media = Object.assign(new EventEmitter(), { callId: rt.rec.id, command() {}, sendAudio(buf: Buffer) { audio.push(buf); }, close() {} });
   calls.attachMedia(media as any);
   const connect = GrokSession.prototype.connect;
   try {
@@ -116,7 +117,10 @@ const hangup = async (ari: FakeAri, id: string) => { ari.emit('event', { type: '
   ok(sent[0].session.tools.length === 0 && sent[1].item.content[0].text === config.voicemailGreeting, 'scripted greeting without voice tools');
   event('response.output_audio.delta', { delta: '/w==' });
   event('response.output_audio.done');
-  ok(!rt.voicemailListening, 'generating the greeting does not start the message clock');
+  event('response.done');
+  ok(audio.length === 2 && audio[0].equals(Buffer.from([255])) && audio[1].equals(tone(1000, 200)),
+    'one audible beep follows the greeting');
+  ok(!rt.voicemailListening, 'message clock waits for the greeting and beep to play');
   media.emit('control', { event: 'MEDIA_BUFFERING_COMPLETED' });
   event('response.function_call_arguments.done', { name: 'ask_operator', arguments: '{}' });
   event('conversation.item.input_audio_transcription.completed', { transcript: 'Please call me.' });

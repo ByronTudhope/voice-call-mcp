@@ -27,9 +27,20 @@ export class Ari extends EventEmitter {
     this.auth = 'Basic ' + Buffer.from(`${user}:${password}`).toString('base64');
   }
 
+  private generation = 0;
+
+  reconnect(next:Ari, revision:string) {
+    this.stop();
+    this.connected = this.revisionMismatch = this.stopped = false;
+    this.base = next.base;
+    this.auth = next.auth;
+    this.start(revision);
+  }
+
   start(revision = ''): void {
+    const generation = ++this.generation;
     const open = () => {
-      if (this.stopped) return;
+      if (this.stopped || generation !== this.generation) return;
       const url = `${this.base.replace(/^http/, 'ws')}/ari/events?app=${encodeURIComponent(this.app)}&subscribeAll=false`;
       const ws = new WebSocket(url, { headers: { Authorization: this.auth } });
       this.ws = ws;
@@ -48,13 +59,15 @@ export class Ari extends EventEmitter {
       };
       ws.on('open', verify);
       const timer = revision ? setInterval(verify, 15000) : undefined;
-      ws.once('close', () => { clearInterval(timer); this.revisionMismatch = false; });
+      ws.once('close', () => { clearInterval(timer); if (generation === this.generation) this.revisionMismatch = false; });
       ws.on('message', (data) => {
+        if (generation !== this.generation) return;
         let ev: AriEvent;
         try { ev = JSON.parse(data.toString()); } catch { return; }
         this.emit('event', ev);
       });
       ws.on('close', () => {
+        if (generation !== this.generation) return;
         if (this.connected) log('ari', 'events socket closed, reconnecting');
         this.connected = false;
         if (!this.stopped) setTimeout(open, 2000);

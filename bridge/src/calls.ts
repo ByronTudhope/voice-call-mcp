@@ -6,6 +6,7 @@ import { greetingChoices, greetingTool } from './greetings.ts';
 import * as playback from './playback.ts';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { readAgentLimits } from './access-store.ts';
 import { Handoffs } from './handoff.ts';
 import { findContact, phoneBookSection, suggestContact } from './phone-book.ts';
 import { previewSchedule } from './schedules.ts';
@@ -365,7 +366,8 @@ export class CallManager extends EventEmitter {
         `PJSIP/${gwDialString(dest, line.dialFormat,line)}@${line.endpoint}`;
     } else throw new Error(`Invalid destination "${dest}". Use a local extension such as ${config.allowedExtensions[0] ?? '1001'}.`);
     if (humanMode && dest === config.handoffTarget) throw new Error('The destination is already the handoff phone.');
-    if ((p.contextPack?.length ?? 0) + (p.conversationContext?.length ?? 0) > config.maxPackChars) throw new Error(`Context too large (max ${config.maxPackChars} characters in conversation_context + context_pack).`);
+    const contextLimit = Math.min(config.maxPackChars,readAgentLimits(config.dataDir,p.agentId).contextChars ?? config.maxPackChars);
+    if ((p.contextPack?.length ?? 0) + (p.conversationContext?.length ?? 0) > contextLimit) throw new Error(`Context too large (max ${contextLimit} characters in conversation_context + context_pack).`);
     if (this.activeCount() >= config.maxConcurrent) throw new Error(`Too many active calls (limit ${config.maxConcurrent}).`);
     if (!this.ari.connected) throw new Error('Asterisk ARI is not connected.');
 
@@ -1409,6 +1411,7 @@ export class CallManager extends EventEmitter {
   }
 
   private queueQuestion(rt: Runtime, args: any): OperatorQuestion {
+    const limit = readAgentLimits(config.dataDir,rt.listeningAgentId ?? rt.speech?.profile.agentId).questionSeconds;
     const q: OperatorQuestion = {
       id: `q_${crypto.randomBytes(4).toString('hex')}`, callId: rt.rec.id, question: String(args.question ?? '').slice(0, 1000),
       urgency: String(args.urgency ?? 'normal'), askedAt: nowIso(), status: 'pending',
@@ -1423,7 +1426,7 @@ export class CallManager extends EventEmitter {
       if (q.status !== 'pending') return;
       q.status = 'expired'; this.records.saveQuestion(q);
       if (!rt.ended) { this.operatorMessage(rt, `No answer to "${q.question}" is coming. Tell the other person ${config.ownerName} will follow up.`); this.requestResponse(rt); }
-    }, config.operatorQuestionTimeoutSec * 1000);
+    }, Math.min(config.operatorQuestionTimeoutSec,limit ?? config.operatorQuestionTimeoutSec) * 1000);
     rt.timers.push(timer);
     return q;
   }

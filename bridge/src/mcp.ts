@@ -10,11 +10,15 @@ import { MENU_LABEL } from './answer-detector.ts';
 import { readOperatorRules } from './operator.ts';
 import { maintenanceLocked } from './maintenance.ts';
 import type { Ari } from './ari.ts';
-import { activeMcpClient, authenticateMcpClient, bootstrapMcpClient, onMcpRevocation, type McpScope } from './access-store.ts';
+import { activeMcpClient, authenticateMcpClient, bootstrapMcpClient, onMcpRevocation, readAgentLimits, type McpScope } from './access-store.ts';
 
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: `Error: ${(e as Error).message ?? String(e)}` }] });
 function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal, allowed: (scope: McpScope) => boolean, active: () => boolean, agentId?: string): McpServer {
+  const limits = readAgentLimits(config.dataDir,agentId);
+  const eventWait = Math.min(config.waitMaxSec, limits.waitSeconds ?? config.waitMaxSec);
+  const defaultWait = Math.min(config.waitDefaultSec,eventWait);
+  const maxContext = Math.min(config.maxPackChars,limits.contextChars ?? config.maxPackChars);
   const wrap = <A>(fn: (a: A, signal?: AbortSignal) => Promise<unknown> | unknown) => async (a: A, extra?: { signal: AbortSignal }) => {
     try {
       if (!active()) throw new Error('Client access was revoked.');
@@ -139,6 +143,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal, al
       respond_now: z.boolean().optional(),
     },
   }, wrap((a: any) => {
+    if ((a.instructions?.length ?? 0) + (a.additional_context?.length ?? 0) > maxContext) throw new Error(`Context too large (max ${maxContext} characters per update).`);
     const r = calls.updateContext(a.call_id, { instructions: a.instructions, additionalContext: a.additional_context, language: a.language, greetingId: a.greeting_id, mode: a.mode, respondNow: a.respond_now });
     return { call_id: r.id, status: r.status, live_updates: r.liveUpdates.length };
   }));
@@ -205,9 +210,9 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal, al
   const waitArgs = {
     call_id: z.string().optional().describe('Limit to one call; omit to watch all calls'),
     since_seq: z.number().int().optional().describe('next_seq from the previous response; passing it makes the loop gap-free'),
-    timeout_s: z.number().optional().describe(`Seconds to wait, default ${config.waitDefaultSec}, max ${config.waitMaxSec}. Keep it under your MCP client timeout.`),
+    timeout_s: z.number().optional().describe(`Seconds to wait, default ${defaultWait}, max ${eventWait}. Keep it under your MCP client timeout.`),
   };
-  const toMs = (t?: number) => Math.round(Math.min(Math.max(t ?? config.waitDefaultSec, 0.1), config.waitMaxSec) * 1000);
+  const toMs = (t?: number) => Math.round(Math.min(Math.max(t ?? defaultWait, 0.1), eventWait) * 1000);
 
   if (allowed('operator:read')) s.registerTool('wait_for_question', {
     title: 'Long-poll for a question from the voice agent',

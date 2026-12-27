@@ -81,10 +81,30 @@ assert.equal(fs.statSync(path.join(data,systemFile)).mode & 0o777,0o600);
 assert.equal(readSystem(data,''),undefined);
 view = discardDeployment();
 assert(!view.apply && !view.system.extensions.length);
-update('extensions',{...account,number:'3100',name:'Office',owner:true});
+const { findContact, listContacts, saveContact } = await import('../src/phone-book.ts');
+view = saveEquipment({action:'saveEquipment',collection:'extensions',revision:view.system.revision,
+  values:{...account,number:'3100',name:'Office',owner:true},
+  extensionContact:{action:'create',name:'Sample business',kind:'business'}});
+assert.equal(view.system.extensions[0].contactName,'Sample business');
+assert.equal(findContact('3100')?.kind,'business');
+assert.equal(findContact('3100')?.trusted,false);
+assert.equal(findContact('3100')?.isOwner,false);
 update('providers',{name:'Siperb',kind:'siperb',host:'sbc.test',ip:'192.0.2.1',port:5061});
 const providerId = view.system.providers[0].id;
-update('extensions',{...account,number:'3101',name:'Mobile',providerId,username:'test-user'});
+const resident = saveContact({name:'Sample resident',kind:'person',note:'Keep existing contact details.',
+  numbers:[{number:'+12025550101',label:'Mobile',note:'Existing note'}]});
+view = saveEquipment({action:'saveEquipment',collection:'extensions',revision:view.system.revision,
+  values:{...account,number:'3101',name:'Mobile',providerId,username:'test-user'},
+  extensionContact:{action:'link',contactId:resident.id}});
+assert.equal(view.system.extensions[1].contactId,resident.id);
+assert.equal(findContact('3101')?.trusted,false);
+const linked = listContacts().find(c=>c.id===resident.id)!;
+assert.equal(linked.note,'Keep existing contact details.');
+assert.deepEqual(linked.numbers.map(({number,label,note})=>({number,label,note})),[
+  {number:'+12025550101',label:'Mobile',note:'Existing note'},{number:'3101',label:'Extension',note:undefined},
+]);
+assert.throws(()=>saveEquipment({action:'saveEquipment',collection:'extensions',revision:view.system.revision,
+  id:view.system.extensions[0].id,extensionContact:{action:'link',contactId:resident.id}}),/already belongs/);
 const mobile = view.system.extensions[1].id;
 assert.throws(()=>update('providers',{},providerId,true),/still uses/);
 assert.throws(()=>update('extensions',{providerId:''},mobile),/password/);

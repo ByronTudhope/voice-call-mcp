@@ -2,7 +2,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { CallStore } from './call-store.ts';
 import type { Runtime } from './call-types.ts';
 import { config } from './config.ts';
+import { tone } from './audio.ts';
 import * as playback from './playback.ts';
+
+const voicemailBeep = tone(1000, 200);
 
 // A single scripted turn followed by caller transcription. This session never
 // enters the conversation handler or dispatches a tool, even on model errors.
@@ -40,14 +43,15 @@ export function startVoicemail(rt: Runtime, records: CallStore, hangup: () => vo
       case 'response.output_audio.done':
       case 'response.audio.done':
       case 'response.done':
-        rt.muted = true;
-        playback.endPlaybackSegment(rt);
         if (!rt.play.sentBytes) {
           rt.rec.endReason = 'voicemail_greeting_failed';
           hangup();
           return;
         }
-        // Audio generation can finish seconds before Asterisk finishes playback.
+        // Append the cue to the buffered greeting, then wait for both to play.
+        playback.playAudio(rt, voicemailBeep, rt.play.itemId ?? 'voicemail');
+        rt.muted = true;
+        playback.endPlaybackSegment(rt);
         if (rt.play.playing) rt.drainWaiters.push(listen);
         else listen();
         break;

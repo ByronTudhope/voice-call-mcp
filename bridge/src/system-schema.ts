@@ -321,8 +321,8 @@ export function readNormalized(db: DatabaseSync, slot: SystemSlot): SystemVersio
 }
 
 export function writeSystem(db:DatabaseSync, id:string, base:string, state:'draft' | 'active', profile:PhoneSystem): void {
-  const ref = (owner:string, purpose:string, scope:unknown, value:string) => {
-    if (!value) return null;
+  const ref = (owner:string, purpose:string, scope:unknown, value:string, required = false) => {
+    if (!value && !required) return null;
     const binding = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
     // Compare only the current credential. Re-entering a retired secret creates a new revision.
     const old = db.prepare(`SELECT id, protected_value, binding, retired_at, version FROM credentials
@@ -350,7 +350,7 @@ export function writeSystem(db:DatabaseSync, id:string, base:string, state:'draf
   }
   for (const [position,a] of profile.assistants.entries()) {
     db.prepare('INSERT INTO agent_connections VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id,a.id,position,a.name,a.kind,
-      ref(a.id,'event-url',a.kind,a.url),a.auth,ref(a.id,'event-secret',[a.kind,a.url,a.auth],a.secret),Number(a.transcript),
+      ref(a.id,'event-url',a.kind,a.url,true),a.auth,ref(a.id,'event-secret',[a.kind,a.url,a.auth],a.secret),Number(a.transcript),
       Number(a.events !== undefined),a.timeoutSeconds ?? null);
     for (const [index,event] of (a.events ?? []).entries()) {
       db.prepare('INSERT INTO agent_events VALUES (?,?,?,?)').run(id,a.id,index,event);

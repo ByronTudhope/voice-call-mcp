@@ -1,3 +1,4 @@
+import { applyPhones, PhoneSetupError } from './install.ts';
 import { z } from 'zod';
 import { historyRequest, history, aliases, directoryIndex, retentionPolicy, saveRetentionPolicy } from './history.ts';
 import { checkUpdates, lastUpdateCheck, updateTrack } from './updates.ts';
@@ -24,6 +25,7 @@ const changes = z.record(string, string);
 const retainedDays = z.int().min(1).max(36500).nullable();
 const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal(['status', 'contacts', 'settings', 'prompts', 'tasks', 'checkUpdates', 'activatePreferences', 'discardDeployment']) }),
+  z.object({action:z.literal('applyPhones'),version:string.regex(/^[a-f0-9]{64}$/)}),
   historyRequest, libraryEdit,
   z.object({ action:z.literal('retentionPolicy') }),
   z.object({ action:z.literal('saveRetentionPolicy'), historyDays:retainedDays, contentDays:retainedDays }),
@@ -78,7 +80,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
 
   return async (input: unknown) => {
     const data = request.parse(input);
-    if (maintenanceLocked() && ['saveProfile','activatePreferences', 'discardDeployment', 'discardPendingSetting', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings', 'saveEquipment', 'saveRetentionPolicy'].includes(data.action)) {
+    if (maintenanceLocked() && ['applyPhones','saveProfile','activatePreferences', 'discardDeployment', 'discardPendingSetting', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings', 'saveEquipment', 'saveRetentionPolicy'].includes(data.action)) {
       throw new InvalidEdit('An update is in progress. Try saving again when it finishes.');
     }
     switch (data.action) {
@@ -207,6 +209,12 @@ export function adminApi(calls: CallManager, ari: Ari) {
           }
           return promptView(calls);
         });
+      case 'applyPhones':
+        try { return await applyPhones(calls,ari,data.version); }
+        catch (error) {
+          throw new InvalidEdit(error instanceof PhoneSetupError ? error.message :
+            'Could not apply the phone settings. Check the server connection and retry.');
+        }
       case 'settings': return settingsView();
       case 'saveProfile': return edit(()=>editProfile(data));
       case 'saveEquipment': return edit(() => saveEquipment(data));

@@ -39,7 +39,7 @@ const defaults: Record<string, string> = {
 };
 
 const managedKeys = () => readDocument<string[]>('dashboard-keys') ?? [];
-const pendingDraft = () => deploymentDraft(database(), draftPath());
+export const pendingDraft = () => deploymentDraft(database(), draftPath());
 const undoKey = randomBytes(32);
 const credentialPairs = [
   ['CALL_WEBHOOK_URL','CALL_WEBHOOK_SECRET'], ['XAI_REALTIME_URL','XAI_API_KEY'], ['ARI_URL','ARI_PASSWORD'],
@@ -80,15 +80,9 @@ export function settingsView() {
   const restart = system.pending || rows.some(f => f.pending);
   const pbx = system.pending || rows.some(f => f.pending && f.pbx);
   const preferencesPending = rows.some(f => f.pending && (settingKeys.has(f.key) || f.key==='XAI_API_KEY') && !(f.key in changes));
-  const notices: string[] = [];
-  if (apply || !config.ariPassword) {
-    notices.push('When calls have finished, run node scripts/apply-dashboard.ts in the installation folder on the bridge host.');
-    if (pbx || !config.ariPassword) notices.push('Run ./scripts/render-config.sh, install the generated files on Asterisk and reload its configuration.');
-    notices.push('Restart the bridge and check Phones in Overview.');
-  }
-  if (preferencesPending) notices.push('Apply preferences once calls have finished.');
+  const deploymentVersion = createHmac('sha256',undoKey).update(JSON.stringify([draft,system.revision])).digest('hex');
   const plan = readPlan(changes.INBOUND_SCHEDULE ?? env.INBOUND_SCHEDULE);
-  return { firstSetup:!config.ariPassword && !config.system, fields: rows, system, plan, library:voiceLibrary(), retention:retentionPolicy(), voiceProviders, countryRegions, desktop:env.DASHBOARD_DESKTOP === 'true', apply, restart, pbx, notices, preferences: preferencesPending };
+  return { firstSetup:!config.ariPassword && !config.system, fields: rows, system, plan, library:voiceLibrary(), retention:retentionPolicy(), voiceProviders, countryRegions, desktop:env.DASHBOARD_DESKTOP === 'true', apply, restart, pbx, deploymentVersion, preferences: preferencesPending };
 }
 
 function validateDraft(changes: Record<string, string>, saved: Record<string, string>, staged: Record<string, string> = {}, preview = false, useDraft = preview) {
@@ -297,4 +291,36 @@ function updateDraft(write: () => Draft) {
 export function activatePreferences() {
   applySettings(preferences(), managedKeys(),sharedVoiceKey(database()));
   return settingsView();
+}
+
+export function installationSettings() {
+  const draft = pendingDraft();
+  const active = effective(preferences());
+  for (const [key,value] of Object.entries(draft.changes)) {
+    if (active[key] !== value && fingerprint(active[key]) !== draft.expected[key]) {
+      throw new Error('Settings changed during setup. Review the saved changes first.');
+    }
+  }
+  const env = {...active,...draft.changes};
+  validateFields(draft.changes,env);
+  const system = equipment(env);
+  const next = parseConfig(env,system.data);
+  validateConfig(env,next);
+  return {draft,env,system,next};
+}
+
+export function commitPhonePreferences(changes:Record<string,string>) {
+  const managed = new Set(managedKeys());
+  if ('XAI_API_KEY' in changes) attachKeys(database(),config.dataDir);
+  for (const [key,value] of Object.entries(changes)) {
+    if (key==='XAI_API_KEY') {
+      database().prepare("INSERT OR REPLACE INTO voice_keys.credentials VALUES ('shared','shared',?)").run(value);
+    } else if (settingKeys.has(key)) {
+      // The schedule was validated against the new phones, not the old revision.
+      database().prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run(key,value);
+      managed.add(key);
+    }
+  }
+  saveDocument('dashboard-keys', JSON.stringify([...managed]));
+  database().prepare("DELETE FROM documents WHERE key='deployment'").run();
 }
