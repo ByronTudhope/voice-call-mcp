@@ -53,13 +53,14 @@ type Manifest struct {
 
 // Package describes one host-native manager download.
 type Package struct {
-	OS     string `json:"os"`
-	Arch   string `json:"arch"`
-	Format string `json:"format"`
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
+	OS          string `json:"os"`
+	Arch        string `json:"arch"`
+	Format      string `json:"format"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	SHA256      string `json:"sha256"`
+	Size        int64  `json:"size"`
+	SparkleFeed string `json:"sparkle_feed,omitempty"`
 }
 
 // Compatibility declares the released bridge's persisted data schema.
@@ -159,6 +160,9 @@ func (m Manifest) Validate() error {
 		if err := p.validate(); err != nil {
 			return err
 		}
+		if p.SparkleFeed != "" && !p.validSparkleFeed(m.ManagerVersion) {
+			return errors.New("Sparkle appcast does not match the signed macOS package")
+		}
 		key := [3]string{p.OS, p.Arch, p.Format}
 		if packages[key] || names[strings.ToLower(p.Name)] {
 			return errors.New("duplicate native manager package")
@@ -201,6 +205,9 @@ func Sign(key ed25519.PrivateKey, manifest Manifest) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	data = append(data, '\n')
+	if len(data) > manifestLimit {
+		return nil, nil, errors.New("signed release metadata would exceed its size limit")
+	}
 	signature := ed25519.Sign(key, data)
 	return data, []byte(base64.StdEncoding.EncodeToString(signature) + "\n"), nil
 }

@@ -18,14 +18,25 @@ const (
 
 func openBrowser(address string) error { return launch("/usr/bin/open", address) }
 
-func applyUpdate(path string) error {
-	if !wantedExtension(path, ".pkg") {
+func applyUpdate(file, appcast string) error {
+	if !wantedExtension(file, ".pkg") {
 		return errors.New("expected a macOS package")
 	}
-	if _, err := installedMacBundle(); err != nil {
+	bundle, err := installedMacBundle()
+	if err != nil {
 		return err
 	}
-	return launch("/usr/bin/open", "-a", "Installer", path)
+	framework := filepath.Join(bundle, "Contents", "Frameworks", "Sparkle.framework", "Sparkle")
+	if _, err := os.Stat(framework); appcast != "" && err == nil {
+		if _, err := SparklePackageURL(file, appcast); err != nil {
+			return err
+		}
+		helper := filepath.Join(bundle, "Contents", "MacOS", "voice-call-sparkle-handoff")
+		if info, err := os.Lstat(helper); err == nil && info.Mode().IsRegular() {
+			return launch(helper, file, appcast)
+		}
+	}
+	return launch("/usr/bin/open", "-a", "Installer", file)
 }
 
 func installedMacBundle() (string, error) {

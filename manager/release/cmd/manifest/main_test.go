@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ByronTudhope/voice-call-mcp/manager/release"
 )
 
 func TestSignAndVerifySyntheticRelease(t *testing.T) {
@@ -48,5 +51,65 @@ func TestSignAndVerifySyntheticRelease(t *testing.T) {
 	}
 	if err := run([]string{"verify", "-channel", "beta", "-metadata", metadata, "-packages", packages}); err == nil {
 		t.Fatal("verified tampered package")
+	}
+}
+
+func TestSignedSparkleSidecar(t *testing.T) {
+	dir := t.TempDir()
+	const name = "voice-call-manager_2.0.0_darwin_arm64.pkg"
+	contents := []byte("synthetic macOS package")
+	if err := os.WriteFile(filepath.Join(dir, name), contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	address, err := release.AssetURL(release.DefaultRepo, "1.1.0-beta.1", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	t.Setenv("SPARKLE_PUBLIC_ED_KEY", base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)))
+	packageSignature := base64.StdEncoding.EncodeToString(ed25519.Sign(key, contents))
+	body := fmt.Sprintf(`<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+<channel>
+ <sparkle:bundleIdentifier>com.voicecallmcp.app</sparkle:bundleIdentifier>
+ <item><sparkle:version>2.0.0</sparkle:version><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+  <enclosure url="%s" length="%d" sparkle:installationType="package" sparkle:edSignature="%s"/>
+ </item>
+</channel></rss>`, address, len(contents), packageSignature)
+	writeFeed := func(feedBody string, validSignature bool) {
+		t.Helper()
+		signature := ed25519.Sign(key, []byte(feedBody))
+		if !validSignature {
+			signature[0] ^= 0xff
+		}
+		trailer := fmt.Sprintf("<!-- sparkle-signatures:\nedSignature: %s\nlength: %d\n-->\n", base64.StdEncoding.EncodeToString(signature), len(feedBody))
+		if err := os.WriteFile(filepath.Join(dir, name+".sparkle.xml"), []byte(feedBody+trailer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := release.Manifest{
+		FormatVersion: release.FormatVersion, Channel: release.Beta, Version: "1.1.0-beta.1", ManagerVersion: "2.0.0",
+		Commit: strings.Repeat("a", 40), BridgeImage: "ghcr.io/byrontudhope/voice-call-mcp@sha256:" + strings.Repeat("b", 64),
+		AsteriskImage: release.AsteriskPin, AsteriskVersion: release.AsteriskVer,
+		DataSchema: release.Compatibility{Schema: 8, CompatibleFrom: []int{8}, AutomaticFrom: []int{8}},
+	}
+	writeFeed(body, true)
+	manifest.Packages, err = describePackages(dir, release.DefaultRepo, manifest.Version, manifest.ManagerVersion)
+	if err != nil || len(manifest.Packages) != 1 || manifest.Packages[0].SparkleFeed == "" {
+		t.Fatalf("failed to include Sparkle feed: %v", err)
+	}
+	if err := manifest.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	writeFeed(body, false)
+	if _, err := describePackages(dir, release.DefaultRepo, manifest.Version, manifest.ManagerVersion); err == nil {
+		t.Fatal("included an appcast with a bad Sparkle signature")
+	}
+	writeFeed(strings.Replace(body, address, "https://example.com/other.pkg", 1), true)
+	manifest.Packages, err = describePackages(dir, release.DefaultRepo, manifest.Version, manifest.ManagerVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.Validate(); err == nil {
+		t.Fatal("accepted an appcast for a different package")
 	}
 }

@@ -28,6 +28,17 @@ jobs:
             exit 1
           fi
 
+  manager:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: manager/go.mod
+          cache: false
+      - run: go test ./...
+        working-directory: manager
+
   bridge:
     needs: render
     if: needs.render.outputs.bridge != 'false'

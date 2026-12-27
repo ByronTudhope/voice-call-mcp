@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	windowsTray = "VoiceCallMCP.exe"
-	startupKey = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-	startupName = "VoiceCallMCP"
+	windowsTray     = "VoiceCallMCP.exe"
+	startupKey      = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+	startupName     = "VoiceCallMCP"
 	installationKey = `HKCU\Software\VoiceCallMCP`
 )
 
@@ -47,7 +47,7 @@ func installedWindowsTray() (string, error) {
 	return tray, nil
 }
 
-func applyUpdate(path string) error {
+func applyUpdate(path, _ string) error {
 	if !wantedExtension(path, ".msi") {
 		return errors.New("expected a Windows Installer package")
 	}
@@ -79,21 +79,21 @@ func startupEnabled() bool {
 }
 
 func enableStartup(enabled bool) error {
+	value, present := registryValue(startupKey, startupName)
+	if !enabled && !present {
+		return nil
+	}
 	tray, err := installedWindowsTray()
 	if err != nil {
 		return err
 	}
-	value, present := registryValue(startupKey, startupName)
 	if present && !strings.EqualFold(value, loginCommand(tray)) {
 		return errors.New("another startup item already uses the Voice Call MCP registration name")
 	}
 	if enabled {
 		return run(systemTool("reg.exe"), "add", startupKey, "/v", startupName, "/t", "REG_SZ", "/d", loginCommand(tray), "/f")
 	}
-	if present {
-		return run(systemTool("reg.exe"), "delete", startupKey, "/v", startupName, "/f")
-	}
-	return nil
+	return run(systemTool("reg.exe"), "delete", startupKey, "/v", startupName, "/f")
 }
 
 func confirmUninstall() error {

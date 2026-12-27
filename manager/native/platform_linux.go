@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	linuxManager = "/usr/lib/voice-call-mcp/voice-call-manager"
+	linuxManager  = "/usr/lib/voice-call-mcp/voice-call-manager"
 	linuxLauncher = "/usr/bin/voice-call-mcp"
-	linuxUnit = "voice-call-manager.service"
-	linuxPackage = "voice-call-manager"
+	linuxUnit     = "voice-call-manager.service"
+	linuxPackage  = "voice-call-manager"
 )
 
 func openBrowser(address string) error { return launch("xdg-open", address) }
@@ -28,7 +28,7 @@ func installedLinuxManager() error {
 	return nil
 }
 
-func applyUpdate(path string) error {
+func applyUpdate(path, _ string) error {
 	if err := installedLinuxManager(); err != nil {
 		return err
 	}

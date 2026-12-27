@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Voice Call MCP" Manufacturer="Voice Call MCP" Version="$(var.MsiVersion)"
+           UpgradeCode="2FA4DA76-47AE-481A-9A06-E093D43E5425" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Voice Call MCP is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Voice Call MCP">
+          <Component Id="ManagerComponent" Guid="*">
+            <File Id="Manager" Source="$(var.Payload)/voice-call-manager.exe" />
+            <RegistryValue Root="HKCU" Key="Software\VoiceCallMCP" Name="ProductCode" Value="[ProductCode]" Type="string" KeyPath="yes" />
+            <RegistryValue Root="HKCU" Key="Software\VoiceCallMCP" Name="ReleaseVersion" Value="$(var.ReleaseVersion)" Type="string" />
+          </Component>
+          <Component Id="TrayComponent" Guid="*">
+            <File Id="Tray" Source="$(var.Payload)/VoiceCallMCP.exe" />
+            <RegistryValue Root="HKCU" Key="Software\VoiceCallMCP" Name="Tray" Value="[INSTALLFOLDER]VoiceCallMCP.exe" Type="string" KeyPath="yes" />
+            <RemoveFolder Id="RemoveApplicationFolder" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="MenuShortcut" Guid="*">
+        <Shortcut Id="OpenVoiceCallMCP" Name="Voice Call MCP" Description="Open Voice Call MCP" Target="[INSTALLFOLDER]VoiceCallMCP.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\VoiceCallMCP" Name="Shortcut" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Complete" Title="Voice Call MCP" Level="1">
+      <ComponentRef Id="ManagerComponent" />
+      <ComponentRef Id="TrayComponent" />
+      <ComponentRef Id="MenuShortcut" />
+    </Feature>
+
+    <!-- Windows Installer's own uninstall confirmation authorizes removal with data retained. -->
+    <CustomAction Id="CleanInstallation" FileRef="Manager" ExeCommand="uninstall --confirm --keep-manager --json" Return="check" />
+    <CustomAction Id="StopManager" FileRef="Manager" ExeCommand="shutdown-manager --json" Return="ignore" />
+    <CustomAction Id="CloseMenu" FileRef="Tray" ExeCommand="--shutdown-menu" Return="ignore" />
+    <CustomAction Id="ShowSetup" FileRef="Tray" ExeCommand="--setup" Return="asyncNoWait" />
+    <CustomAction Id="RelaunchMenu" FileRef="Tray" ExeCommand="--updated" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="CleanInstallation" Before="StopManager" Condition='Installed AND REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom Action="StopManager" Before="CloseMenu" Condition='Installed AND (REMOVE = "ALL" OR REINSTALL)' />
+      <Custom Action="CloseMenu" Before="RemoveFiles" Condition='Installed AND (REMOVE = "ALL" OR REINSTALL)' />
+      <Custom Action="ShowSetup" After="InstallFinalize" Condition='NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3' />
+      <Custom Action="RelaunchMenu" After="ShowSetup" Condition='(WIX_UPGRADE_DETECTED OR REINSTALL) AND UILevel &gt;= 3' />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

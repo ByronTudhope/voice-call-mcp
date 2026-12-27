@@ -105,6 +105,9 @@ func sign(args []string) error {
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(os.Getenv("SPARKLE_PUBLIC_ED_KEY")) == base64.StdEncoding.EncodeToString(trusted) {
+		return errors.New("use a separate key for Sparkle package signing")
+	}
 	key, err := signingKey(trusted)
 	if err != nil {
 		return err
@@ -145,6 +148,7 @@ func describePackages(dir, repository, version, managerVersion string) ([]releas
 	}
 	var packages []release.Package
 	stem := "voice-call-manager_" + managerVersion + "_"
+	const sparkleSuffix = ".sparkle.xml"
 	err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -154,6 +158,14 @@ func describePackages(dir, repository, version, managerVersion string) ([]releas
 		}
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasPrefix(name, "voice-call-manager_") || strings.HasSuffix(name, ".asc") {
+			return nil
+		}
+		if strings.HasSuffix(name, sparkleSuffix) {
+			pkg := strings.TrimSuffix(file, sparkleSuffix)
+			info, err := os.Lstat(pkg)
+			if err != nil || !info.Mode().IsRegular() || !strings.HasSuffix(pkg, ".pkg") {
+				return errors.New("Sparkle appcast is missing its macOS package")
+			}
 			return nil
 		}
 		if !entry.Type().IsRegular() || !strings.HasPrefix(name, stem) {
@@ -172,12 +184,41 @@ func describePackages(dir, repository, version, managerVersion string) ([]releas
 		if err != nil {
 			return err
 		}
-		packages = append(packages, release.Package{
+		item := release.Package{
 			OS: hostOS, Arch: arch, Format: format, Name: name, URL: address, SHA256: digest, Size: size,
-		})
+		}
+		if hostOS == "darwin" && format == "pkg" {
+			if err := attachSparkleFeed(file+sparkleSuffix, &item); err != nil {
+				return err
+			}
+		}
+		packages = append(packages, item)
 		return nil
 	})
 	return packages, err
+}
+
+func attachSparkleFeed(path string, item *release.Package) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > release.SparkleFeedLimit {
+		return errors.New("invalid Sparkle appcast file")
+	}
+	feed, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(os.Getenv("SPARKLE_PUBLIC_ED_KEY")))
+	item.SparkleFeed = string(feed)
+	if err != nil || !item.VerifySparkleFeed(ed25519.PublicKey(key)) {
+		return errors.New("Sparkle appcast signature does not match SPARKLE_PUBLIC_ED_KEY")
+	}
+	return nil
 }
 
 func hashFile(name string) (int64, string, error) {

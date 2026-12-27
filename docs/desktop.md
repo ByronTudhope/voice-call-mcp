@@ -1,5 +1,7 @@
 # Docker Desktop with a Linux PBX
 
+For the native app and its optional managed phone server, use [Install Voice Call MCP](installation.md). This guide covers the separate Compose deployment.
+
 Run the bridge and mock voice service on macOS or Windows. Asterisk stays on a private Linux host or VM.
 The [single-host Linux setup](setup.md) is unchanged. Use a disposable PBX without gateways for the checks below.
 

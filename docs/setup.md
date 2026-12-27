@@ -1,4 +1,6 @@
-# Setup
+# Setup from source
+
+For the native app, use [Install Voice Call MCP](installation.md). The steps below apply to a development checkout.
 
 For a macOS or Windows bridge and separate Linux PBX, follow [Docker Desktop setup](desktop.md).
 

@@ -24,6 +24,8 @@ Each release includes `voice-call-manifest.json` and `voice-call-manifest.ed2551
 
 The manifest also declares which SQLite versions the bridge can read and which it can update automatically. Check the installed schema and release version before applying an update. A manager on the stable channel only considers stable manifests.
 
+On a fresh Apple silicon Mac, choosing **Install engine and continue** can open the official Homebrew package in macOS Installer. The manager verifies the release's package digest, checks Apple's notarization and the Homebrew signing identity, then waits for you to finish installation before continuing with Colima. If verification fails or the Mac needs a different Homebrew installation method, the manager opens Homebrew's release page so you can follow its instructions and retry. [Homebrew installation guide](https://docs.brew.sh/Installation), [Homebrew signing identity](https://github.com/orgs/Homebrew/discussions/5557), [Apple Gatekeeper](https://support.apple.com/en-us/102445)
+
 ## Verify downloaded files
 
 Obtain the trusted release public key through your administrator or an existing trusted installation. To verify metadata and native package bytes with the repository's Go tool, put the two metadata files in one directory and the package files in another. Use the channel that was selected for the release.
@@ -52,7 +54,15 @@ Configure the publication environment with the following values.
 | Repository secrets | `MACOS_SIGNING_P12`, `MACOS_SIGNING_PASSWORD` | Base64 identity archive containing the two Developer ID private keys, and its password |
 | Repository variables | `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER` | App Store Connect team API key identifier and issuer ID |
 | Repository secret | `MACOS_NOTARY_KEY` | Base64 notarization API `.p8` key |
+| Optional repository variable | `SPARKLE_PUBLIC_ED_KEY` | Base64 Sparkle public key embedded in the macOS app |
+| Optional repository secret | `SPARKLE_PRIVATE_ED_KEY` | Base64 Sparkle Ed25519 seed or private key, separate from the release manifest signing key |
 | Repository secrets | `WINDOWS_SIGNING_PFX`, `WINDOWS_SIGNING_PASSWORD` | Base64 Windows code-signing identity archive and its password |
 | Optional repository variable | `WINDOWS_TIMESTAMP_URL` | HTTPS RFC 3161 timestamp service |
 
 The Linux package runner imports its key into a temporary GPG home. The macOS runner imports the Developer ID identities and stores notarization credentials in a temporary keychain. The Windows runner imports its signing identity into the current user's certificate store for packaging and removes it afterward. Platform signing credentials are only supplied to stable and beta package jobs. Development releases still require signed metadata.
+
+Stable and beta releases also include a `voice-call-linux-<channel>.tar.gz` archive with both architectures, signed APT release metadata, and signed RPM repository metadata. The archive contains the packages, indexes and public signing key ready for the operator's package repository. The workflow verifies the repository signatures before publishing the GitHub release.
+
+Set both Sparkle keys to enable the macOS update handoff on stable and beta. The workflow verifies the pinned Sparkle 2.11.1 framework archive digest and embeds one signed appcast per macOS PKG in the signed release manifest. The manager verifies the release and selected package before handing them to the app. Hosts can use the signed PKG directly when Sparkle is unavailable. [Sparkle framework checksum](https://github.com/sparkle-project/Sparkle/blob/2.11.1/Package.swift), [Sparkle publishing guide](https://sparkle-project.org/documentation/publishing/)
+
+See [Native manager packaging](native.md) for the platform build commands and signing inputs.

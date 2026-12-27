@@ -23,6 +23,12 @@ func OpenBrowser(raw string) error {
 
 // ApplyUpdate hands a package already verified by the manager to the OS.
 func ApplyUpdate(path string) error {
+	return ApplySparkleUpdate(path, "")
+}
+
+// ApplySparkleUpdate supplies the appcast from the same verified manifest as
+// the package. Platforms without Sparkle use their usual package installer.
+func ApplySparkleUpdate(path, appcast string) error {
 	file, err := filepath.Abs(path)
 	if err != nil || path == "" {
 		return errors.New("expected a verified package file")
@@ -31,7 +37,7 @@ func ApplyUpdate(path string) error {
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return errors.New("expected a verified package file")
 	}
-	return applyUpdate(file)
+	return applyUpdate(file, appcast)
 }
 
 // EnableStartup changes login registration while leaving the current service running.

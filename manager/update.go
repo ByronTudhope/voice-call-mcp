@@ -196,7 +196,7 @@ func (m *Manager) handoff(signed release.Verified, resume bool) error {
 	if err = m.save(); err != nil {
 		return err
 	}
-	if err = native.ApplyUpdate(path); err != nil {
+	if err = native.ApplySparkleUpdate(path, item.SparkleFeed); err != nil {
 		m.state.ManagerHandoff = ""
 		m.state.ResumeUpdate = false
 		m.state.LastResult = "Could not open the installer. Retry the update."

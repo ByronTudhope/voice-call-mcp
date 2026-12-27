@@ -11,7 +11,7 @@ HTTP with a bearer token can use it.
 What it does:
 
 - **Outbound calls** from an MCP tool (`make_call`), with an objective, minimal context and a duration limit.
-- **Inbound calls** to extension 1002, or from a landline or mobile gateway, answered by the voice agent.
+- **Inbound calls** from an extension, landline or mobile gateway can ring a phone, go to voicemail or reach the assistant.
 - **Caller screening** uses one [trusted numbers list](docs/configuration.md#trusted-callers) for Android
   and landline calls. By default, only trusted callers reach the agent. Other callers ring a fallback
   phone or get a busy signal. Webhooks can notify your operator of missed calls.
@@ -44,42 +44,14 @@ flowchart LR
 - **Don't spam.** If you use this to make spam or unsolicited sales calls, you're an asshole. (That's not a licence
   term, just the truth.)
 
-## Requirements
+## Install Voice Call MCP
 
-- Docker and Docker Compose on Linux, or [Docker Desktop on macOS or Windows](docs/desktop.md) with a separate Linux PBX. Run the installer as a non-root user.
-- **Your own Asterisk 22.8 or later in the 22 series** with `chan_websocket` and `res_websocket_client` on Linux. It isn't bundled. The repo has templates and a
-  render script. See [docs/asterisk.md](docs/asterisk.md).
-- An xAI API key for live calls. Mock mode works without one. Grok plans include [voice conversations in the app](https://docs.grok.com/grok/faq).
-  Check your account's API access and [realtime voice rates](https://docs.grok.com/developers/models/speech-to-speech) for phone calls.
-- `openssl`, `perl` and `curl` for the setup scripts.
+1. Open [Releases](https://github.com/ByronTudhope/voice-call-mcp/releases) and choose the Voice Call MCP installer for your computer. Use a release with native packages. Older releases contain source downloads only.
+2. Open Voice Call MCP. Setup detects the local container engine and starts the application. Set your dashboard password when the browser opens.
+3. In **Settings → Phone server/PBX**, choose **Create phone server** to run Asterisk alongside the app or **Connect existing phone server** to use your own.
+4. Add your devices under **Extensions** and **Gateways**, then review and apply the changes under **Phone server/PBX**.
 
-## Quick start (mock mode)
-
-For a guided installation with a disposable test call, use the [web or terminal wizard](docs/setup.md#guided-setup).
-The manual steps below remain available.
-
-**Having an agent set this up?** Give it the [agent install guide](agent-install.md) for prerequisites, secret
-handling, verification and rollback.
-
-Clone [Voice Call MCP](https://github.com/ByronTudhope/voice-call-mcp) on the Linux host.
-
-```bash
-git clone --branch main https://github.com/ByronTudhope/voice-call-mcp.git && cd voice-call-mcp
-```
-
-From the repository root, run the following commands.
-
-```bash
-./scripts/init-env.sh                 # creates .env with random secrets (never printed)
-$EDITOR .env                          # HOST_LAN_IP, OWNER_NAME, AGENT_NAME, OWNER_TIMEZONE, HOME_COUNTRY_CODE
-./scripts/render-config.sh            # renders asterisk/templates -> asterisk/etc
-# install the rendered files into your Asterisk: docs/asterisk.md
-grep -qx 'GROK_MODE=mock' .env && docker compose --profile mock up -d --build
-docker logs mcp-voice-calls-bridge    # expect "voice=MOCK" and "[ari] connected"
-```
-
-Register a softphone as `1001`, dial `600` (echo test), then `1002` for the agent. In mock mode it answers in tones.
-Go live with `./scripts/set-xai-key.sh`. Full walkthrough: [docs/setup.md](docs/setup.md).
+The [installation guide](docs/installation.md) covers downloads, restoring data, updates and removal. Live voice calls need an API key from your voice provider.
 
 ## Dashboard
 
@@ -88,10 +60,9 @@ assistant notifications and schedules. Open **Settings → Extensions** to choos
 numbers and **Call routing** to set what each line does. See [applying phone settings](docs/dashboard-settings.md)
 before installing equipment changes.
 
-## Default extensions
+## Example accounts for source installations
 
-These are the example accounts in the original file-based setup. Installing a dashboard
-phone profile replaces them with the accounts you configure.
+A managed installation starts with no phones. The [source setup](docs/setup.md) uses these example accounts for development.
 
 | Extension | What |
 |---|---|
@@ -157,7 +128,8 @@ Details: [docs/setup.md](docs/setup.md#7-connect-grok-bot-or-another-mcp-client)
 
 | Guide | What's in it |
 |---|---|
-| [Setup](docs/setup.md) | Full install, first calls, going live, connecting an agent |
+| [Install Voice Call MCP](docs/installation.md) | First run, phone server, updates, export and removal |
+| [Setup from source](docs/setup.md) | Developer setup, first calls, going live and connecting an agent |
 | [Asterisk](docs/asterisk.md) | Installing the rendered config, merging into an existing Asterisk, extensions, hold music, astdb |
 | [Architecture](docs/architecture.md) | Components, call flows, where data lives |
 | [Configuration](docs/configuration.md) | Every environment variable, prompt files, trusted callers |
