@@ -24,7 +24,7 @@ trap cleanup EXIT
 cd "$work"
 unset ENV_FILE OUT_DIR COMPOSE_FILE COMPOSE_ENV_FILES
 mkdir scripts prompts asterisk test
-cp "$root"/bridge/test/{sip-ua,e2e,inbound-hangup,inbound-delay}.ts test/
+cp "$root"/bridge/test/{sip-ua,phone-audio,e2e,inbound-hangup,inbound-delay}.ts test/
 cp "$root"/scripts/{init-env,render-config}.sh scripts/
 cp "$root"/prompts/{base,operator-rules}.md prompts/
 cp -R "$root/asterisk/templates" asterisk/

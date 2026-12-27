@@ -1204,7 +1204,7 @@ export class CallManager extends EventEmitter {
       has_conversation_context: !!rt.rec.conversationContext && ins.includes(rt.rec.conversationContext),
     };
     grok.send({ type: 'session.update', session: sc });
-    if (rt.rec.voicemail) return startVoicemail(rt, this.records, () => void this.hangupCaller(rt));
+    if (rt.rec.voicemail) return startVoicemail(rt, this.ari, this.records, () => void this.hangupCaller(rt));
     if (opening === 'private') { rt.disclosed = true; return; }
     if (opening === 'callback') {
       const number = rt.humanHandoffCallbackNumber;

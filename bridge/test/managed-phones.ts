@@ -1,7 +1,7 @@
 // Run on the host with two preconfigured test extensions and a loopback PBX.
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
-import { assertPhoneAudio } from './phone-audio.ts';
+import { assertPhoneAudio, receivedVoicemailCue } from './phone-audio.ts';
 import { SipUA } from './sip-ua.ts';
 
 const password = process.env.VOICE_TEST_SIP_SECRET;
@@ -38,6 +38,10 @@ try {
   }
   await assertPhoneAudio(phones[0], phones[1], media, waitForRelease);
   await assertPhoneAudio(phones[1], phones[0], media);
+  assert.equal(await phones[0].call('3199'), 200, 'managed voicemail extension');
+  assert.ok(await receivedVoicemailCue(phones[0]), 'managed voicemail greeting, pause and caller tone');
+  console.log('Received distinct voicemail tone after the greeting through the host relay');
+  await phones[0].hangup();
   for (const phone of phones) assert.equal(await phone.register(0), 200, 'SIP deregistration');
   console.log('PASS managed SIP registration and two-way RTP in both directions');
 } finally {

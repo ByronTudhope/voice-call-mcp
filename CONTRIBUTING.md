@@ -24,10 +24,10 @@ distribution image and stores a separate installation in
 `~/Library/Application Support/Voice Call MCP Development`. It imports no checkout data.
 Opening the launcher again starts the existing installation and opens the dashboard.
 
-Run `./scripts/dev-mac.command rebuild` to apply changes from this checkout.
-The launcher restarts the manager in place and checks that it owns the SIP port
-when a managed PBX is installed. If the address has changed, the dashboard still
-opens so you can correct it under **Phone server/PBX**.
+Run `./scripts/dev-mac.command rebuild` to apply changes without opening a browser.
+Refresh your existing dashboard tab after the update. The launcher restarts the
+manager in place and checks that it owns the SIP port when a managed PBX is
+installed. If the address has changed, correct it under **Phone server/PBX**.
 Use `status` to see the dashboard address and `stop` to stop the installation.
 The build signs its release manifest with a new in-memory key and passes the signed
 files to the manager with `--release-dir`. This exercises installation and upgrades

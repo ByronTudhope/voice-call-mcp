@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
-import { tone } from '../src/audio.ts';
+import { goertzel, tone } from '../src/audio.ts';
 import type { SipUA } from './sip-ua.ts';
+
+// The mock greeting is 1200 Hz. Only the PBX generates both cue frequencies.
+export async function receivedVoicemailCue(phone: SipUA) {
+  const stream = phone.dialog!.rtp;
+  const deadline = Date.now() + 8000;
+  let frames = 0;
+  let first = 0;
+  let seen = 0;
+  while (Date.now() < deadline && frames < 20) {
+    await wait(50);
+    while (seen < stream.rx.length) {
+      const { t, payload } = stream.rx[seen++];
+      if (goertzel(payload, 1000) > 500 && goertzel(payload, 1500) > 500) {
+        first ||= t;
+        frames++;
+      }
+    }
+  }
+  return frames >= 20 && stream.heard(1200, 0, first).frames > 40 &&
+    stream.energyFrames(first - 90, first - 1) === 0;
+}
 
 export async function assertPhoneAudio(
   from: SipUA,

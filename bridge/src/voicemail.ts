@@ -1,15 +1,16 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { Ari } from './ari.ts';
 import type { CallStore } from './call-store.ts';
 import type { Runtime } from './call-types.ts';
-import { config } from './config.ts';
-import { silence, tone } from './audio.ts';
+import { config, log } from './config.ts';
+import { tone } from './audio.ts';
 import * as playback from './playback.ts';
 
-const voicemailCue = Buffer.concat([silence(160), tone(1000, 400), silence(40)]);
+const fallbackCue = tone(1000, 520);
 
 // A single scripted turn followed by caller transcription. This session never
 // enters the conversation handler or dispatches a tool, even on model errors.
-export function startVoicemail(rt: Runtime, records: CallStore, hangup: () => void): void {
+export function startVoicemail(rt: Runtime, ari: Ari, records: CallStore, hangup: () => void): void {
   const grok = rt.grok!;
   const greeting = [config.disclosureGreeting && config.inboundDisclosure, config.voicemailGreeting].filter(Boolean).join(' ');
   let queuedUntil = 0;
@@ -17,7 +18,6 @@ export function startVoicemail(rt: Runtime, records: CallStore, hangup: () => vo
   let fallback: NodeJS.Timeout | undefined;
   const listen = () => {
     if (rt.ended || rt.rec.endReason || rt.voicemailListening) return;
-    clearTimeout(fallback);
     rt.voicemailListening = true;
     records.addTranscript(rt, 'event', 'Listening for a voicemail message');
     rt.timers.push(setTimeout(() => {
@@ -25,6 +25,26 @@ export function startVoicemail(rt: Runtime, records: CallStore, hangup: () => vo
       rt.rec.endReason ??= 'voicemail_limit';
       hangup();
     }, rt.rec.maxDurationSec * 1000));
+  };
+  const beep = async () => {
+    if (rt.ended || rt.rec.endReason || !rt.callerChannelId) return;
+    try {
+      await playback.playChannelTone(ari, rt.callerChannelId, 'voicemail');
+    } catch {
+      if (rt.ended || rt.rec.endReason) return;
+      // A PBX without channel playback can still send a separate PCMU cue.
+      log('media', 'Voicemail channel tone unavailable, using the media connection');
+      rt.media?.sendAudio(fallbackCue);
+      rt.timers.push(setTimeout(listen, fallbackCue.length / 8));
+      return;
+    }
+    listen();
+  };
+  const greetingPlayed = () => {
+    if (!fallback || rt.ended || rt.rec.endReason) return;
+    clearTimeout(fallback);
+    fallback = undefined;
+    rt.timers.push(setTimeout(() => void beep(), 160));
   };
   // PCMU is one byte per sample at 8 kHz. Account for both bursts and gaps
   // in the audio stream if Asterisk never acknowledges the playback boundary.
@@ -40,10 +60,9 @@ export function startVoicemail(rt: Runtime, records: CallStore, hangup: () => vo
       hangup();
       return;
     }
-    queue(voicemailCue);
     rt.muted = true;
-    rt.drainWaiters.push(listen);
-    fallback = setTimeout(listen, queuedUntil - Date.now() + 100);
+    rt.drainWaiters.push(greetingPlayed);
+    fallback = setTimeout(greetingPlayed, queuedUntil - Date.now() + 100);
     rt.timers.push(fallback);
     playback.endPlaybackSegment(rt);
   };

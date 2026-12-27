@@ -104,10 +104,10 @@ if [[ -n $address ]]; then
         [[ -n $pid ]] && /usr/sbin/lsof -nP -a -p "$pid" -iUDP@"$address":5060 >/dev/null; do
         if (( SECONDS >= deadline )); then
             echo "Phone network offline. Check $address in Settings → Phone server/PBX." >&2
-            "$manager" open
+            if [[ $action == open ]]; then "$manager" open; fi
             exit 1
         fi
         sleep 0.5
     done
 fi
-"$manager" open
+if [[ $action == open ]]; then "$manager" open; fi

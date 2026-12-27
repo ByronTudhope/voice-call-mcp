@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SipUA, loadEnv } from './sip-ua.ts';
 import { tone } from '../src/audio.ts';
+import { receivedVoicemailCue } from './phone-audio.ts';
 
 const env = loadEnv();
 const MCP_URL = process.env.MCP_URL ?? `http://127.0.0.1:${env.MCP_LISTEN_PORT || env.MCP_PORT || 8790}/mcp`;
@@ -289,12 +290,7 @@ async function runScenarios(ua: SipUA, status: any): Promise<void> {
     const code = await ua.call('3199');
     check('voicemail extension answers', code === 200);
     if (code === 200) {
-      const start = Date.now();
-      const beep = await waitUntil(() => {
-        const heard = rtp().heard(1000, start);
-        return heard.frames >= 15 && heard.first;
-      }, 8000);
-      check('caller hears the voicemail greeting followed by a beep', !!beep && rtp().heard(1200, start, beep).frames > 40);
+      check('caller receives the greeting and then the Asterisk voicemail tone', await receivedVoicemailCue(ua));
       const list = (await tool('list_calls', { limit: 5 })).data;
       const id = list?.calls?.find((c: any) => c.direction === 'inbound' && c.status === 'answered')?.call_id;
       await sleep(350);

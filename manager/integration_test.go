@@ -144,6 +144,9 @@ func TestManagedInstallation(t *testing.T) {
 		if !strings.Contains(dialplan, "Stasis(grok-bridge,voicemail)") {
 			t.Fatal("Asterisk did not load the direct voicemail extension")
 		}
+		// Supply greeting audio inside this disposable installation only.
+		_, e = engine.run(ctx, "exec", "-d", m.state.AppID, "node", "src/mock-grok.ts")
+		must(e)
 		testCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		phones := exec.CommandContext(testCtx, "node", "../bridge/test/managed-phones.ts")
