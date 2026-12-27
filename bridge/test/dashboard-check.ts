@@ -51,19 +51,39 @@ assert.equal(dashboardAccess({ ...lan, DASHBOARD_PASSWORD: password }).password,
 assert.throws(() => dashboardAccess({ ...lan, HOST_LAN_IP: '0.0.0.0' }));
 assert.equal(startDashboard(manager, ari, { ...lan, UPDATE_TRACK: 'stable' }), undefined);
 assert.equal(startDashboard(manager, ari, { ...lan, DASHBOARD_ORIGIN: 'https://private.example' }), undefined);
-const dev = startDashboard(manager, ari, { UPDATE_TRACK: 'development', DASHBOARD_PORT: String(address.port) })!;
+const dev = startDashboard(manager, ari, { UPDATE_TRACK: 'development', DASHBOARD_PORT: String(address.port) }, () => now)!;
 await once(dev, 'listening');
-let cookie = '';
-assert.equal((await post('login', { password: 'admin' })).status, 200);
+let cookie = '', browserOrigin = origin;
+const socket = (source = browserOrigin) => new WebSocket(origin.replace('http:', 'ws:') + '/api/live', { headers: { cookie, origin: source } });
+const events = (source = browserOrigin) => post('watch', {}, source);
+assert.equal((await events()).status,401);
+cookie = (await post('login', { password: 'admin' })).headers.get('set-cookie')!.split(';')[0];
+assert.equal((await events('https://invalid.example')).status,403);
+assert.match(String((await once(socket(), 'error'))[0]), /403/);
+const stream = await events();
+assert.equal(stream.headers.get('content-type'),'text/event-stream');
+const reader = stream.body!.getReader();
+const read = async () => new TextDecoder().decode((await reader.read()).value);
+assert.match(await read(),/^: connected/);
+manager.emit('event',{type:'status',call_id:'private-id'});
+assert.equal(await read(),'data: change\n\n');
+assert.equal((await post('logout')).status,200);
+assert.match(await read(),/^event: expired/);
+assert((await reader.read()).done);
+assert.equal((await events()).status,401);
+cookie = (await post('login', { password:'admin' })).headers.get('set-cookie')!.split(';')[0];
+now += 30 * 60_000;
+assert.equal((await events()).status,401);
 await new Promise<void>(resolve => dev.close(() => resolve()));
 assert.throws(() => startDashboard(manager, ari, { DASHBOARD_PASSWORD: password, MCP_TOKEN: password }));
-const server = startDashboard(manager, ari, process.env, () => now)!;
+// Simulate the loopback hop after HTTPS termination at the private proxy.
+browserOrigin = origin.replace('http:', 'https:');
+const server = startDashboard(manager, ari, { ...process.env, DASHBOARD_ORIGIN:browserOrigin }, () => now)!;
 await once(server, 'listening');
-async function post(action: string, params = {}, source = origin) {
-  return fetch(origin + '/api', { method: 'POST', headers: { cookie, origin: source, 'content-type': 'application/json' },
-    body: JSON.stringify({ action, ...params }) });
+async function post(action: string, params = {}, source = browserOrigin) {
+  return fetch(origin + '/api', { method: 'POST', headers: { cookie, origin: source, 'content-type': 'application/json', connection:'close' },
+    body: JSON.stringify({ action, ...params }), signal: AbortSignal.timeout(5000) });
 }
-const socket = (source = origin) => new WebSocket(origin.replace('http:', 'ws:') + '/api/live', { headers: { cookie, origin: source } });
 let live: WebSocket | undefined;
 try {
   assert.equal((await post('history')).status, 401);
@@ -72,6 +92,7 @@ try {
   const login = await post('login', { password });
   const auth = login.headers.get('set-cookie')!;
   assert.match(auth, /HttpOnly.*SameSite=Strict/);
+  assert.match(auth, /; Secure/);
   cookie = auth.split(';')[0];
   assert.equal((await post('settings', {}, 'https://invalid.example')).status, 403);
   assert.match(String((await once(socket('https://invalid.example'), 'error'))[0]), /403/);
@@ -110,7 +131,7 @@ try {
   const marker = join(process.env.DATA_DIR!, '.update-maintenance');
   writeFileSync(marker, '');
   assert.equal((await post('savePrompt', { key: 'base', text })).status, 400);
-  for (const action of ['deleteContact','activatePreferences','renameDevice','checkUpdates']) {
+  for (const action of ['deleteContact','activatePreferences','discardDeployment','renameDevice','checkUpdates']) {
     assert.equal((await post(action, { id: '1005', name: 'Ignore' })).status, 400);
   }
   unlinkSync(marker);
@@ -191,6 +212,7 @@ try {
   cookie = (await post('login',{password})).headers.get('set-cookie')!.split(';')[0];
   now += 30 * 60_000;
   assert.equal((await post('prompts')).status, 401);
+  assert.match(String((await once(socket(), 'error'))[0]), /403/);
 } finally {
   live?.terminate();
   server.close();

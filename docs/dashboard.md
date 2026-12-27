@@ -35,8 +35,9 @@ then accepts only that origin and sets a secure cookie. Forward WebSocket upgrad
 ## Everyday use
 
 - **Overview** shows recent calls, phones and what would happen to incoming calls now.
-  Select a phone to rename it. The name stays local to the dashboard. A WebSocket signals
-  changes without carrying call details. The dashboard also checks every 30 seconds for
+  Select a phone to rename it. The name stays local to the dashboard. Secure WebSockets on
+  HTTPS and server-sent events on local HTTP signal changes without carrying call details.
+  The dashboard also checks every 30 seconds for
   time-based changes and registrations. An unavailable reading shows when the phone was last seen.
 - **Check for updates** checks the active release channel against GitHub. It does not install anything.
   The installed version comes from the last [host check](updates.md). Local builds may have no

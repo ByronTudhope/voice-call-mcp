@@ -18,6 +18,7 @@ let page = 'overview', routeTab = 'inbound', promptTab = 'inbound', section = 'i
 let settings, rules, book, promptData, lastStatus, noticeTimer, sessionTimer, socket, retry, filterTimer;
 let signed = false, revision = 0, dirty = false, fieldSearch = '', filterSeq = 0, previewSeq = 0;
 let requests = new AbortController();
+let streaming = false;
 const initialQuery = () => ({ offset:0, recent:false, search:'', direction:'', status:'', sort:'createdAt', ascending:false });
 let query = initialQuery();
 
@@ -42,6 +43,7 @@ function signOut() {
   clearTimeout(filterTimer);
   socket?.close();
   socket = undefined;
+  streaming = false;
   query = initialQuery();
   setMenu(false);
   section = 'identity';
@@ -65,6 +67,7 @@ async function api(action, data = {}) {
   const response = await fetch('/api', {
     method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ...data, action }), signal,
   });
+  if (response.ok && action === 'watch') return response.body;
   const body = await response.json();
   signal.throwIfAborted();
   if (response.status === 401) signOut();
@@ -172,7 +175,7 @@ function connection() {
   if (!lastStatus) return;
   $('#connection').innerHTML = html`<div class="row"><i class="signal ${lastStatus.connected ? '' : 'lost'}"></i>
     ${lastStatus.connected ? 'Connected' : 'Phone system offline'}</div>
-    <small>${lastStatus.mode === 'mock' ? 'Test voice' : 'Live voice'} · ${socket?.readyState === 1 ? 'Live updates' : 'Reconnecting…'}</small>`;
+    <small>${lastStatus.mode === 'mock' ? 'Test voice' : 'Live voice'} · ${streaming || socket?.readyState === 1 ? 'Live updates' : 'Reconnecting…'}</small>`;
 }
 
 async function refresh() {
@@ -200,14 +203,43 @@ async function refresh() {
   }
 }
 
+async function streamChanges() {
+  const {signal} = requests;
+  try {
+    const stream = await api('watch');
+    signal.throwIfAborted();
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+    streaming = true;
+    connection();
+    void refresh().catch(report);
+    let buffer = '';
+    while (!signal.aborted) {
+      const {value,done} = await reader.read();
+      if (done || signal.aborted) break;
+      const events = (buffer + value).split('\n\n');
+      buffer = events.pop();
+      if (events.some(event => event.startsWith('event: expired'))) return signOut();
+      if (events.includes('data: change')) void refresh().catch(report);
+    }
+  } catch { /* Reconnect after a network interruption. */ }
+  finally {
+    if (!signal.aborted) {
+      streaming = false;
+      connection();
+      retry = setTimeout(connect,4000);
+    }
+  }
+}
+
 function connect() {
   if (!signed) return;
-  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/live');
-  socket = ws;
-  ws.onopen = () => { connection(); void refresh().catch(report); };
-  ws.onmessage = () => void refresh().catch(report);
-  ws.onclose = event => {
-    if (!signed || socket !== ws) return;
+  if (location.protocol !== 'https:') return void streamChanges();
+  const channel = new WebSocket('wss://' + location.host + '/api/live');
+  socket = channel;
+  channel.onopen = () => { connection(); void refresh().catch(report); };
+  channel.onmessage = () => void refresh().catch(report);
+  channel.onclose = event => {
+    if (!signed || socket !== channel) return;
     if (event.code === 4001) return signOut();
     connection();
     retry = setTimeout(connect, 4000);

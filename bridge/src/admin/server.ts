@@ -40,11 +40,17 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   adoptDocuments();
   const api = adminApi(calls, ari);
   const live = new WebSocketServer({ noServer: true, maxPayload: 128 });
+  const streams = new Set<http.ServerResponse>();
+  const expired = 'event: expired\ndata: sign-in\n\n';
   function revoke() {
     session = '';
     for (const client of live.clients) client.close(4001, 'Sign in again');
+    for (const stream of streams) stream.end(expired);
+    streams.clear();
   }
   let session = '', until = 0;
+  const tokenFor = (req: http.IncomingMessage) => req.headers.cookie?.split(/;\s*/).find(c => c.startsWith('voice_admin='));
+  const valid = (token?: string) => !!session && now() < until && token === 'voice_admin=' + session;
   const failures: number[] = [];
   const cookie = (id: string) => `voice_admin=${id}; HttpOnly; Path=/api; SameSite=Strict; Max-Age=${id ? lifetime / 1000 : 0}${proxy ? '; Secure' : ''}`;
 
@@ -94,8 +100,23 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         res.setHeader('Set-Cookie', cookie(session));
         return send(200, {});
       }
-      const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith('voice_admin='));
-      if (!session || now() >= until || token !== 'voice_admin=' + session) return send(401, { error: 'Please sign in.' });
+      const token = tokenFor(req);
+      if (!valid(token)) return send(401, { error: 'Please sign in.' });
+      // Subscribe via the authenticated POST so even a plain HTTP LAN browser
+      // supplies the same Origin as every other dashboard action.
+      if (input?.action === 'watch' && !proxy) {
+        res.writeHead(200, { 'Content-Type':'text/event-stream', 'X-Accel-Buffering':'no' });
+        res.write(': connected\n\n');
+        streams.add(res);
+        const timer = setTimeout(() => res.end(expired), until - now());
+        const heartbeat = setInterval(() => { if (!res.writableNeedDrain) res.write(': live\n\n'); }, 20_000);
+        res.once('close', () => {
+          clearTimeout(timer);
+          clearInterval(heartbeat);
+          streams.delete(res);
+        });
+        return;
+      }
       if (input?.action === 'logout') {
         revoke();
         res.setHeader('Set-Cookie', cookie(''));
@@ -103,7 +124,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       }
       const result = await api(input);
       if (/^(activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
-      if (token !== 'voice_admin=' + session || now() >= until) return send(401, { error: 'Session expired.' });
+      if (!valid(token)) return send(401, { error: 'Session expired.' });
       res.setHeader('X-Session-Remaining', String(until - now()));
       send(200, result ?? {});
     } catch (error) {
@@ -114,10 +135,8 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   // authenticated API and an expired session cannot keep receiving changes.
   server.on('upgrade', (req, socket, head) => {
     const origin = (proxy ? 'https://' : 'http://') + req.headers.host;
-    const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith('voice_admin='));
-    if (req.url !== '/api/live' || req.headers.origin !== origin || !origins.has(origin) ||
-        (lan && !privateAddress(req.socket.remoteAddress ?? '')) ||
-        !session || now() >= until || token !== 'voice_admin=' + session) {
+    if (!proxy || req.url !== '/api/live' || req.headers.origin !== origin ||
+        !origins.has(origin) || !valid(tokenFor(req))) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -130,11 +149,12 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   });
   let pending: NodeJS.Timeout | undefined;
   function invalidate() {
-    if (pending || !live.clients.size) return;
+    if (pending || (!live.clients.size && !streams.size)) return;
     pending = setTimeout(() => {
       pending = undefined;
       if (now() >= until) return revoke();
       for (const client of live.clients) if (client.readyState === client.OPEN && !client.bufferedAmount) client.send('change');
+      for (const stream of streams) if (!stream.writableEnded && !stream.writableNeedDrain) stream.write('data: change\n\n');
     }, 150);
   }
   const deviceChange = (ev: { type: string }) => {
