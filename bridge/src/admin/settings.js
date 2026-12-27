@@ -297,7 +297,9 @@ export function settingsForm(settings, section, search = '') {
   const render = keys => keys.split(' ').filter(Boolean).map(key => field(meta(settings,key),settings));
   const advancedOpen = search && advanced.split(' ').some(k => match(k, search));
   return html`<form id="settings" class="panel">
-    <div class="panelhead"><h2>${phoneManaged?'Device network':heading}</h2>${section === 'updates' ? button('Check for updates','checkUpdates','','','refresh') : ''}</div>
+    <div class="panelhead"><h2>${phoneManaged?'Device network':heading}</h2>
+      ${section === 'voicemail' ? link('View voicemails','voicemails') : ''}
+      ${section === 'updates' ? button('Check for updates','checkUpdates','','','refresh') : ''}</div>
     ${section==='provider' && settings.fields.some(f=>f.deployment && ['GROK_MODE','XAI_API_KEY'].includes(f.key)) ?
       html`<div class="line"><span>Saved voice changes</span>${button('Use for new calls','saveVoice')}</div>`:''}
     ${managed && section==='clients' ? html`<div class="line wrap"><strong>MCP endpoint</strong><span class="endpoint">${settings.mcpUrl}</span></div>` : ''}

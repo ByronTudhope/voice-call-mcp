@@ -49,7 +49,9 @@ then accepts only that origin and sets a secure cookie. Forward WebSocket upgrad
   The installed version comes from the last [host check](updates.md). Local builds may have no
   comparable revision. Run another host check after replacing the image manually.
 - **Call history** filters as you type. Search by name, number or call ID, choose a period,
-  direction, gateway or status and select a column heading to sort. Select a call for more detail.
+  call type, gateway or status and select a column heading to sort. Choose **Voicemail** under
+  **All call types** and select a caller to read their message. **No transcript** means no caller
+  speech was transcribed. The dashboard stores text only.
   Use **Add contact** to save an unfamiliar number. Both directions use current contact names.
 - **Expected calls** admits a number or all current numbers on one contact through screening
   for three days unless you choose another deadline. A matching phrase is optional for calls
@@ -76,7 +78,8 @@ Review old entries before upgrading. Keep your installation files private.
   to install them. On small screens the bell also appears in the header.
 - **Settings → Voicemail** lets you choose an optional **Voicemail extension**. Enter an unused
   number, save it and apply the PBX changes. Dial it from a phone with assistant access to hear
-  the greeting and leave a message after the tone. Clear the number and apply to remove the shortcut.
+  the greeting and leave a message after the tone. **View voicemails** opens the filtered call
+  history. Clear the number and apply to remove the shortcut.
 - **Settings → Schedules** stores named hours. Add weekdays, specific dates or several periods for a split shift.
   **Use in routing** links a schedule to a gateway. Edits affect every linked rule.
 - **Call routing → Incoming** lets you choose a gateway, set regular answering and add rules for

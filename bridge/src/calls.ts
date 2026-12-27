@@ -1159,10 +1159,12 @@ export class CallManager extends EventEmitter {
     const provider = voiceProvider(voice);
     const grok = provider.create(rt.rec.id);
     rt.grok = grok;
-    if (!rt.rec.voicemail) grok.on('event', (ev: any) => this.onGrok(rt, ev));
-    grok.on('binary_audio', (buf: Buffer) => {
-      if (!rt.greetingChoices || !rt.disclosed) playback.playAudio(rt, buf, 'binary');
-    });
+    if (!rt.rec.voicemail) {
+      grok.on('event', (ev: any) => this.onGrok(rt, ev));
+      grok.on('binary_audio', (buf: Buffer) => {
+        if (!rt.greetingChoices || !rt.disclosed) playback.playAudio(rt, buf, 'binary');
+      });
+    }
     grok.on('close', (code: number) => {
       if (!rt.ended && (rt.aiDetached || rt.rec.handoff?.state === 'connected')) {
         // After a handoff the call belongs to the owner: losing the AI only ends monitoring.

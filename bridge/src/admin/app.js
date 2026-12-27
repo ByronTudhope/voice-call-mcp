@@ -351,7 +351,7 @@ function searchCalls() {
   content.innerHTML = html`<section class="panel"><div class="panelhead wrap" id="search">
     ${finder('callSearch','Search names, numbers or call IDs',query.search)}
     <div class="row wrap"><select name="period" aria-label="Call date">${options([['','All dates'],['recent','Last 24 hours']],query.recent ? 'recent':'')}</select>
-    <select name="direction" aria-label="Call direction">${options([['','All directions'],'inbound','outbound'],query.direction)}</select>
+    <select name="direction" aria-label="Call type">${options([['','All call types'],'inbound','outbound','voicemail'],query.direction)}</select>
     <select name="status" aria-label="Call status">${options([['','All statuses'],['active','All active'],'completed','no_answer','busy','failed','rejected','answered','ringing','queued'],query.status)}</select>
     ${lastStatus?.gateways?.length ? html`<select name="gateway" aria-label="Gateway">${options([['','All gateways'],
       ...lastStatus.gateways.map(g=>[g.id,g.name])],query.gateway)}</select>` : ''}
@@ -590,6 +590,7 @@ function edited(row) {
 async function action(name,id,target) {
   switch (name) {
     case 'page': return navigate(id);
+    case 'voicemails': return navigate('calls',false,{direction:'voicemail'});
     case 'gatewayRouting':
       selectedLine = id;
       routeTab = lastStatus?.gateways?.find(g=>g.id===id)?.incoming ? 'inbound' : 'outbound';

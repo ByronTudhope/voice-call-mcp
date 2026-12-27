@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Play a distinct beep after the voicemail greeting and start listening even if a playback notification is missing.
+- Filter call history by voicemail and read the caller’s message at the top of call details.
+
 - Show the objective and last matching call time in past expected calls, with call summaries in the request details.
 - Add a bell beside Settings that opens unapplied PBX changes.
 - Add an optional internal voicemail extension that goes straight to the greeting and recording tone.

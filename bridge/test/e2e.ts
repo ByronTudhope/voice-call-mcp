@@ -284,6 +284,32 @@ async function runScenarios(ua: SipUA, status: any): Promise<void> {
     }
   }
 
+  // The disposable CI dialplan reserves 3199 for direct voicemail.
+  if (env.VOICEMAIL_EXTENSION === '3199') {
+    const code = await ua.call('3199');
+    check('voicemail extension answers', code === 200);
+    if (code === 200) {
+      const start = Date.now();
+      const beep = await waitUntil(() => {
+        const heard = rtp().heard(1000, start);
+        return heard.frames >= 15 && heard.first;
+      }, 8000);
+      check('caller hears the voicemail greeting followed by a beep', !!beep && rtp().heard(1200, start, beep).frames > 40);
+      const list = (await tool('list_calls', { limit: 5 })).data;
+      const id = list?.calls?.find((c: any) => c.direction === 'inbound' && c.status === 'answered')?.call_id;
+      await sleep(350);
+      rtp().play(tone(400, 900));
+      await sleep(1100);
+      await ua.hangup();
+      const saved = id && await waitUntil(async () => {
+        const result = (await tool('get_call_result', { call_id: id })).data;
+        return result?.status === 'completed' && result;
+      }, 6000);
+      check('voicemail saves the caller message after hangup', saved?.outcome === 'voicemail' &&
+        saved.transcript?.some((entry: any) => entry.role === 'caller' && entry.text.includes('400 Hz')));
+    }
+  }
+
   // ---- busy
   await sleep(500);
   ua.answerMode = { delayMs: 0, reject: 486 };

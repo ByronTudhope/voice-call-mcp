@@ -166,6 +166,10 @@ const table = String(callTable([{ id:'synthetic', status:'completed', direction:
 assert.match(table,/&lt;em&gt;Example&lt;\/em&gt;/);
 assert.match(table,/Outgoing/);
 assert.match(table,/Add contact/);
+const mailbox = String(callTable(['received','empty'].map(voicemailState => ({
+  id:voicemailState, status:'completed', direction:'inbound', voicemailState, number:'1003', createdAt:new Date().toISOString()
+}))));
+assert.match(mailbox,/Voicemail.*Message saved.*Voicemail.*No transcript/s);
 const past = String(tasks([{id:'past',status:'completed',name:'Sample',objective:'Delivery & <pickup>',last_inbound:Date.now()}]));
 assert.match(past,/Delivery &amp; &lt;pickup&gt;.*Called /s);
 assert.doesNotMatch(past,/Deadline/);

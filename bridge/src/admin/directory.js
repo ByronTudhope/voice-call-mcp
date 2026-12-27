@@ -7,6 +7,7 @@ export const avatar = (name, direction) => html`<span class="avatar tone${(name?
   ${direction ? html`<span class="direction ${direction}">${icon(direction)}</span>` : ''}</span>`;
 
 const lineName = (id, name) => name || (id === 'android' ? 'Android' : id === 'landline' ? 'Landline' : id ? 'Former gateway' : '');
+const voicemailLabels = { received:'Message saved', empty:'No transcript', removed:'Transcript removed' };
 export function callTable(rows, query, gateways = []) {
   if (!rows.length) return empty(query?.search || query?.status || query?.direction || query?.gateway || query?.recent ? 'No calls match these filters.' : 'No calls yet.');
   const headings = [['name','Contact'],['direction','Direction'],['gateway','Gateway'],['createdAt','Time'],['duration','Length'],['status','Status']];
@@ -15,13 +16,13 @@ export function callTable(rows, query, gateways = []) {
       <button data-do="sort" data-id="${key}">${label}${query.sort === key ? icon(query.ascending ? 'up' : 'down') : ''}</button></th>`)}<th aria-label="Actions"></th></tr></thead>` : ''}
     <tbody>${rows.map(row => html`<tr>
       <td class="name"><div class="row">${avatar(row.name,row.direction)}<div>${link(row.name || row.number || 'Withheld','call',row.id)}
-        <small>${!query ? human(row.direction) : ''}${row.name && row.number ? (query ? '' : ' · ') + row.number : ''}</small></div></div></td>
+        <small>${[row.voicemailState ? 'Voicemail' : !query ? human(row.direction) : '',row.name && row.number].filter(Boolean).join(' · ')}</small></div></div></td>
       ${query ? html`<td class="direction">${human(row.direction)}</td>
         <td class="gateway">${lineName(row.gateway,row.gatewayName || gateways.find(g=>g.id===row.gateway)?.name) || '—'}</td>` : ''}
       <td class="createdAt">${!query && new Date(row.createdAt).toDateString() === new Date().toDateString() ?
         time(row.createdAt) : stamp(row.createdAt)}</td>
       ${query ? html`<td class="duration">${duration(row.duration)}</td>` : ''}
-      <td class="status">${pill(row.status)}</td>
+      <td class="status">${pill(voicemailLabels[row.voicemailState] || row.status)}</td>
       <td class="links">${!row.contactId && dialable(row.number) ? html`<button class="icon" title="Add contact" aria-label="Add contact" data-do="newContact" data-id="${row.number}">${icon('personAdd')}</button>` :
       html`<button class="icon" aria-label="Call details" data-do="call" data-id="${row.id}">${icon('next')}</button>`}</td>
     </tr>`)}</tbody></table></div>`;
@@ -30,6 +31,7 @@ export function callTable(rows, query, gateways = []) {
 export function callDetails({ call, gatewayName, carrier, questions, party, legs = [], deliveries = [], timeline = [] }) {
   const number = call.remoteParty || (call.direction === 'outbound' ? call.destination : '');
   const decision = call.decision;
+  const message = call.voicemail && call.transcript.filter(e => e.role === 'caller').map(e => e.text).join('\n');
   const originalName = decision?.contactName || call.callerInfo?.name;
   modal(party.name || number || 'Call details', html`
     ${party.name ? html`<p class="muted">${number}</p>` : ''}
@@ -38,8 +40,10 @@ export function callDetails({ call, gatewayName, carrier, questions, party, legs
       ${dialable(number) ? link('Expect a call','expect',number) : ''}</div>
     <div class="row">${pill(call.status)} ${human(call.direction)} · ${stamp(call.createdAt)}</div>
     ${originalName && originalName !== party.name ? info('Contact at time of call',originalName) : ''}
-    ${info('Objective', call.objective)}${info('Summary', call.summary)}
-    ${info('Outcome', human(call.outcome || call.endReason))}
+    ${call.voicemail ? info('Voicemail', message || (call.outcome === 'voicemail_empty' ? 'No message was transcribed.' :
+      call.outcome === 'voicemail' ? 'The transcript is no longer available.' : human(call.endReason || call.status))) :
+      html`${info('Objective', call.objective)}${info('Summary', call.summary)}
+        ${info('Outcome', human(call.outcome || call.endReason))}`}
     ${info(call.direction === 'inbound' ? 'Incoming gateway' : 'Outgoing gateway', [lineName(call.gateway,gatewayName),
       ({fixed:'Preferred gateway',lowest_rate:'Lowest price',primary_tie:'Preferred at this price',unpriced_fallback:'No price available',
         any_available:'Free gateway',preferred_currency:'Preferred gateway for mixed currencies'})[call.gatewayReason]].filter(Boolean).join(' · '))}
@@ -72,7 +76,7 @@ export function callDetails({ call, gatewayName, carrier, questions, party, legs
     </details>
     ${questions.length ? html`<details><summary>Operator questions · ${questions.length}</summary>
       ${questions.map(q => info(q.question, q.answer || human(q.status)))}</details>` : ''}
-    <details open><summary>Transcript</summary>
+    <details ${call.voicemail ? '' : 'open'}><summary>Transcript</summary>
       ${call.transcript.length ? '' : empty('No conversation recorded.')}
       ${call.transcript.map(entry => html`<div class="utterance"><small>${human(entry.role)} · ${stamp(entry.t)}</small>${entry.text}</div>`)}
     </details>`);

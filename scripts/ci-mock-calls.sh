@@ -30,8 +30,8 @@ cp "$root"/prompts/{base,operator-rules}.md prompts/
 cp -R "$root/asterisk/templates" asterisk/
 cp "$root"/{.env.example,docker-compose.yml} .
 ./scripts/init-env.sh
-perl -pi -e 's/^HOST_LAN_IP=.*/HOST_LAN_IP=127.0.0.2/; s/^E2E_ISOLATED=.*/E2E_ISOLATED=true/' .env
-for setting in GROK_MODE=mock ENABLE_REAL_WORLD_DIALLING=false ANDROID_GW_ENABLED=false \
+perl -pi -e 's/^HOST_LAN_IP=.*/HOST_LAN_IP=127.0.0.2/; s/^E2E_ISOLATED=.*/E2E_ISOLATED=true/; s/^VOICEMAIL_EXTENSION=.*/VOICEMAIL_EXTENSION=3199/' .env
+for setting in VOICEMAIL_EXTENSION=3199 GROK_MODE=mock ENABLE_REAL_WORLD_DIALLING=false ANDROID_GW_ENABLED=false \
                HT813_GW_ENABLED=false SIPERB_ENABLED=false XAI_API_KEY= CALL_WEBHOOK_URL=; do
   grep -Fxq "$setting" .env || { echo "Unsafe test configuration: ${setting%%=*}" >&2; exit 1; }
 done

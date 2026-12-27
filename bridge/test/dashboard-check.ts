@@ -219,6 +219,13 @@ try {
   assert(gatewayCalls.rows.every((row:{gateway:string})=>row.gateway==='android'));
   assert.equal((await (await post('status')).json()).hourly.reduce((a:number,b:number) => a+b),29);
   assert.equal((await post('history',{sort:'unexpected'})).status,400);
+  for (const outcome of ['voicemail','voicemail_empty']) {
+    writeCall(db, { id:outcome, createdAt:new Date().toISOString(), direction:'inbound', status:'completed',
+      remoteParty:'1003', voicemail:true, outcome, transcript:[], summary:'Private test detail' },null);
+  }
+  const messages = await (await post('history',{direction:'voicemail',sort:'createdAt'})).json();
+  assert.deepEqual(messages.rows.map((row:{voicemailState:string})=>row.voicemailState).sort(),['empty','received']);
+  assert(!JSON.stringify(messages).includes('Private test detail'));
   assert.equal((await post('deleteContact', { id: saved.id })).status, 200);
   const plan = { number:'+14155550123', objective:'Confirm timing for order 123456', request:{
     purpose:'Delivery time', permitted_actions:['Choose a slot'], constraints:'No fees', expires_in_hours:3,

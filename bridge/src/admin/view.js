@@ -64,9 +64,9 @@ export const button = (label, action, id = '', kind = '', glyph = '') =>
   html`<button type="button" class="${kind}" data-do="${action}" data-id="${id}">${glyph ? icon(glyph) : ''}${label}</button>`;
 export const link = (label, action, id) => button(label, action, id, 'link');
 export const pill = state => {
-  const tone = ['open','online','completed','success','answered','connected'].includes(state) ? 'green' :
+  const tone = ['open','online','completed','Message saved','success','answered','connected'].includes(state) ? 'green' :
     ['failed','offline','rejected','busy','disconnected'].includes(state) ? 'red' :
-    ['pending','ringing','stale','no_answer'].includes(state) ? 'amber' : '';
+    ['pending','ringing','stale','no_answer','No transcript'].includes(state) ? 'amber' : '';
   return html`<span class="badge ${tone}">${human(state || 'unknown')}</span>`;
 };
 export const options = (entries, value) => entries.map(entry => {

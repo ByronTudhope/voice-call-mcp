@@ -8,7 +8,7 @@ import { listContacts } from '../phone-book.ts';
 export const historyRequest = z.object({
   action: z.literal('history'), offset: z.int().nonnegative().default(0), search: z.string().max(200).default(''),
   recent: z.boolean().default(false),
-  direction: z.enum(['', 'inbound', 'outbound']).default(''),
+  direction: z.enum(['', 'inbound', 'outbound', 'voicemail']).default(''),
   gateway: z.string().max(60).default(''),
   status: z.enum(['', 'active', 'queued', 'ringing', 'answered', 'completed', 'failed', 'busy', 'no_answer', 'rejected']).default(''),
   sort: z.enum(['createdAt', 'direction', 'status', 'name', 'duration', 'gateway']).default('createdAt'),
@@ -61,15 +61,22 @@ export function history(query = historyRequest.parse({ action: 'history' }), lim
     SELECT id, created_at AS createdAt, direction, status,
       coalesce(nullif(remote_party,''), CASE WHEN direction = 'outbound' THEN destination END) AS number,
       original_name AS originalName, line_id AS gateway, gateway_name(line_id,gateway_name) AS gatewayName,
+      CASE WHEN json_extract(metadata,'$.voicemail') = 1 THEN
+        CASE WHEN content_removed_at IS NOT NULL THEN 'removed'
+             WHEN json_extract(metadata,'$.outcome') = 'voicemail_empty' THEN 'empty'
+             WHEN json_extract(metadata,'$.outcome') = 'voicemail' THEN 'received'
+             ELSE 'pending' END
+      END AS voicemailState,
       max(0,unixepoch(ended_at) - unixepoch(answered_at)) AS duration
     FROM call_records WHERE created_at >= ?
   ), named AS (SELECT *, party_name(number, originalName) AS name FROM summary)
-  SELECT id, createdAt, direction, status, number, name, duration, gateway, gatewayName FROM named
-  WHERE (? = '' OR direction = ?) AND (? = '' OR status = ? OR (? = 'active' AND status IN ('queued','ringing','answered')))
+  SELECT id, createdAt, direction, status, number, name, duration, gateway, gatewayName, voicemailState FROM named
+  WHERE (? = '' OR direction = ? OR (? = 'voicemail' AND voicemailState IS NOT NULL))
+    AND (? = '' OR status = ? OR (? = 'active' AND status IN ('queued','ringing','answered')))
     AND (? = '' OR gateway = ?)
     AND (? = '' OR matches_party(name,number,id))
   ORDER BY ${order} ${query.ascending ? 'ASC' : 'DESC'}, id DESC LIMIT ? OFFSET ?`)
-    .all(since, query.direction, query.direction, query.status, query.status, query.status,
+    .all(since, query.direction, query.direction, query.direction, query.status, query.status, query.status,
       query.gateway,query.gateway,search,limit + 1, query.offset);
   return {
     rows: rows.slice(0, limit).map(row => ({ ...row, contactId: identify(String(row.number)).contactId })),

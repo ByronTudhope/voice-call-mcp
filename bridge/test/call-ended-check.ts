@@ -5,8 +5,9 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { mock } from 'node:test';
 import { EventEmitter } from 'node:events';
-import { tone } from '../src/audio.ts';
+import { tone, silence } from '../src/audio.ts';
 
 const hooks: { headers: http.IncomingHttpHeaders; raw: string; json: any }[] = [];
 const sink = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push({ headers: req.headers, raw: b, json: JSON.parse(b) }); res.end('ok'); }); });
@@ -118,7 +119,7 @@ const hangup = async (ari: FakeAri, id: string) => { ari.emit('event', { type: '
   event('response.output_audio.delta', { delta: '/w==' });
   event('response.output_audio.done');
   event('response.done');
-  ok(audio.length === 2 && audio[0].equals(Buffer.from([255])) && audio[1].equals(tone(1000, 200)),
+  ok(audio.length === 2 && audio[0].equals(Buffer.from([255])) && audio[1].equals(Buffer.concat([silence(160), tone(1000, 400), silence(40)])),
     'one audible beep follows the greeting');
   ok(!rt.voicemailListening, 'message clock waits for the greeting and beep to play');
   media.emit('control', { event: 'MEDIA_BUFFERING_COMPLETED' });
@@ -133,6 +134,32 @@ const hangup = async (ari: FakeAri, id: string) => { ari.emit('event', { type: '
   ok(result.remote_party === '1001' && result.outcome === 'voicemail' && result.transcript.some(e => e.role === 'caller' && e.text === 'Please call me.'),
     'MCP result contains caller and voicemail');
   ok(notices.length === 1 && notices[0].json.type === 'voicemail' && !notices[0].json.transcript, 'one webhook without transcript unless explicitly enabled');
+
+  // Neither the provider nor the PBX sends a completion notification.
+  const second = { ...channel, id: 'missing-events' };
+  ari.emit('event', { ...inbound, channel: second });
+  await sleep(10);
+  const pending = [...calls.calls.values()].find(call => call.callerChannelId === second.id)!;
+  const phone = Object.assign(new EventEmitter(), { callId: pending.rec.id, command() {}, sendAudio: media.sendAudio, close() {} });
+  calls.attachMedia(phone as any);
+  try {
+    GrokSession.prototype.connect = async function () {};
+    await (calls as any).startGrok(pending);
+    mock.timers.enable({apis:['setTimeout','Date'], now:Date.now()});
+    pending.grok!.emit('binary_audio', tone(1200, 2000));
+    mock.timers.tick(1200); // provider went idle, with 800 ms still queued
+    mock.timers.tick(1200); // partway through the cue
+    ok(!pending.voicemailListening && audio.length === 4, 'missing audio.done still queues one cue and waits for playback');
+    mock.timers.tick(400);
+    ok(!!pending.voicemailListening, 'a missing PBX acknowledgment cannot leave voicemail muted');
+    pending.grok!.emit('event', { type:'response.done' });
+    phone.emit('control', { event:'MEDIA_BUFFERING_COMPLETED' });
+    ok(audio.length === 4, 'late events do not repeat the cue');
+  } finally {
+    mock.timers.reset();
+    GrokSession.prototype.connect = connect;
+    ari.emit('event', { type:'StasisEnd', channel:second });
+  }
 }
 
 fs.rmSync(dataDir, { recursive: true, force: true });
