@@ -43,13 +43,40 @@ function nextExtensionNumber(system:PhoneSystem) {
   throw new Error('Enter an unused extension number.');
 }
 
-export function publicEquipment(env:NodeJS.ProcessEnv) {
+// Compare the private snapshots here. Only identifiers, field names and the
+// display names of removed items leave this function, never old credentials.
+function equipmentChanges(before:PhoneSystem, after:PhoneSystem) {
+  const changes:{collection:string;id?:string;removed?:string;added?:boolean;keys:string[]}[] = [];
+  const changed = (a:object, b:object) => {
+    const old = new Map(Object.entries(a)), next = new Map(Object.entries(b));
+    return [...new Set([...old.keys(),...next.keys()])].filter(key=>
+      JSON.stringify(old.get(key)) !== JSON.stringify(next.get(key)));
+  };
+  for (const collection of ['extensions','gateways','providers','assistants'] as const) {
+    const previous = before[collection], current = after[collection];
+    for (const row of current) {
+      const prior = previous.find(p=>p.id===row.id);
+      const keys = changed(prior ?? {},row);
+      if (keys.length) changes.push({collection,id:row.id,added:!prior,keys});
+    }
+    for (const row of previous) {
+      if (!current.some(r=>r.id===row.id)) changes.push({collection,removed:row.name,keys:[]});
+    }
+  }
+  const policy = changed(before.policy,after.policy);
+  if (policy.length) changes.push({collection:'policy',keys:policy});
+  if (before.serviceNumber!==after.serviceNumber) changes.push({collection:'serviceNumber',keys:[]});
+  return changes;
+}
+
+export function publicEquipment(env:NodeJS.ProcessEnv, installedEnv = env) {
   const {data,revision,pending} = equipment(env);
   const incomplete = incompleteAccounts(data);
   const unassigned = readPlan(env.INBOUND_SCHEDULE).rules.flatMap((r,i)=>missingRule(data,r) ? [i] : []);
   const contacts = listContacts({reportAccessFailure:false});
   const contactByNumber = new Map(contacts.flatMap(c=>c.numbers.map(n=>[n.number,c] as const)));
   return {
+    changes:pending ? equipmentChanges(equipment(installedEnv,false).data,data) : [],
     revision, pending, incomplete, installedRevision:env.PHONE_SYSTEM_REVISION || '',
     lastApply:revision ? readSystemApplyResult(env.DATA_DIR || '/data',revision) : undefined, unassigned, unlinked:unlinkedRoutes(data,env),
     policy:data.policy, serviceNumber:data.serviceNumber, nextExtensionNumber:nextExtensionNumber(data), providers:data.providers, assistantTypes,

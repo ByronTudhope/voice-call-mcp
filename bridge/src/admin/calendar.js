@@ -1,5 +1,4 @@
 import { $, html, input, select, button, check, icon, link, empty, modal, displayDate } from './view.js';
-import { notices } from './settings.js';
 
 const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const dateText = date => displayDate(date+'T12:00',{day:'numeric',month:'short',year:'numeric'});
@@ -42,7 +41,7 @@ export function calendarPage(settings) {
           link('Use in routing','assignSchedule',s.id) : link('View routing','page','routing')}</div>
     </section>`;
   });
-  return html`${notices(settings)}<div class="row muted">${icon('clock')}${zone}${link('Change time zone','goSettings','identity')}</div>
+  return html`<div class="row muted">${icon('clock')}${zone}${link('Change time zone','goSettings','identity')}</div>
     ${cards.length ? html`<div class="schedule-grid">${cards}</div>` :
       html`<div class="panel">${empty('No schedules yet.')}</div>`}`;
 }

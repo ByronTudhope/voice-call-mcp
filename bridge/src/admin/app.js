@@ -1,11 +1,11 @@
 import { installPickers } from './picker.js';
-import { $, dateStyle, displayDate, html, values, human, icon, stamp, time, button, link, empty, pill, textArea, tabs, input, modal, finder, options } from './view.js';
+import { $, dateStyle, displayDate, html, values, human, icon, stamp, time, button, link, empty, pill, textArea, input, modal, finder, options } from './view.js';
 import { callTable, callDetails, directory, contactForm, contactInput, contactKind, numberRow, suggestion, tasks, taskDetails, expectForm, expectationData, expectationFields, endTask } from './directory.js';
 import { calendarPage, calendarEditor, periodFields, periodRow, readCalendar } from './calendar.js';
 import { equipmentEditor, equipmentFields, equipmentData, insertPrefix } from './equipment.js';
 import { routing, phoneNames, routeName, routeResult, ruleEditor, ruleVisibility, readRule } from './routing.js';
 import { languages, settingsPage, sectionMenu, formChanges, prepareFields, dependencies, entry } from './settings.js';
-import { libraryData, profileEditor, openingRow, instructionFields, assistantName } from './profiles.js';
+import { libraryData, profileEditor, openingRow, prepareAssistant, assistantName } from './profiles.js';
 import { friendlyError, lineSections } from './labels.js';
 import { agentLimitsEditor, clientEditor, passwordEditor, showClientToken } from './clients.js';
 
@@ -17,11 +17,9 @@ const pages = {
 const subtitles = {
   tasks:'Let a contact or number through screening for a limited time.',
 };
-const prompts = { inbound:'Answering calls', default:'Standing instructions', rules:'Operator replies', base:'Advanced' };
 const content = $('#content'), actions = $('#actions'), details = $('#details');
-let page = 'overview', routeTab = 'inbound', promptTab = 'inbound', section = 'identity', selectedLine = '', continueRule;
-let instructionProfile = '';
-let settings, book, promptData, lastStatus, noticeTimer, sessionTimer, socket, retry, filterTimer;
+let page = 'overview', routeTab = 'inbound', section = 'identity', selectedLine = '', continueRule;
+let settings, book, lastStatus, noticeTimer, sessionTimer, socket, retry, filterTimer;
 let signed = false, revision = 0, dirty = false, fieldSearch = '', filterSeq = 0, previewSeq = 0, firstSignIn = false;
 let requests = new AbortController();
 let streaming = false;
@@ -53,7 +51,7 @@ function signOut() {
   revision++;
   details.close();
   details.replaceChildren();
-  settings = continueRule = book = promptData = lastStatus = undefined;
+  settings = continueRule = book = lastStatus = undefined;
   clearTimeout(retry);
   clearTimeout(filterTimer);
   socket?.close();
@@ -62,7 +60,6 @@ function signOut() {
   query = initialQuery();
   setMenu(false);
   section = 'identity';
-  instructionProfile = '';
   fieldSearch = '';
   liveMarkup = new WeakMap();
   $('#connection').replaceChildren();
@@ -127,8 +124,8 @@ function notify(text, error = false) {
 function report(error) {
   if (error.name === 'AbortError') return;
   if (!signed) $('#loginError').textContent = error.message;
-  else if (details.open || $('#settings .error')) {
-    const box = details.open ? $('#details .form-error') : $('#settings .error');
+  else if (details.open || $('.savebar .error')) {
+    const box = details.open ? $('#details .form-error') : $('.savebar .error');
     if (!box) return notify(error.message,true);
     box.textContent = error.message;
     const field = details.open && /sign-in name|username/i.test(error.message) ? $('#details [name=username]') : null;
@@ -301,40 +298,26 @@ function connect() {
   };
 }
 
-function promptEditor() {
-  const mount = $('#instructions');
-  if (!mount) return;
-  mount.innerHTML = html`<div class="panel"><div class="panelhead"><h2>Instructions</h2><div id="instructionSelect"></div></div></div><div class="stack" id="instructionBody"></div>`;
-  const actions = $('#instructionSelect'), content = $('#instructionBody');
-  const rows = promptData.library?.profiles || [];
-  const current = rows.find(r=>r.id===instructionProfile);
-  if (!current) instructionProfile = '';
-  actions.innerHTML = rows.length ? html`<select aria-label="Assistant" id="instructionProfile">
-    ${options([['','Shared instructions'],...rows.map(r=>[r.id,r.name])],instructionProfile)}</select>` : '';
-  if (current) {
-    content.innerHTML = html`<form id="profilePrompt" data-kind="profiles" data-id="${current.id}" class="panel">
-      <div class="panelhead"><h2>${current.name}</h2></div>
-      <div class="padded stack">${instructionFields(current)}</div>
-      <div class="savebar"><button class="primary" disabled>Save changes</button></div></form>`;
-    return;
-  }
-  const p = promptData[promptTab];
-  const editors = {
-    inbound:['How to answer','These instructions apply when the assistant picks up an incoming call.'],
-    default:['Standing instructions','These apply across calls. Only include information appropriate for every conversation.'],
-    rules:['Replies to the assistant','How the operator should respond when the assistant asks for help.'],
-    base:['Conversation template','Controls the underlying conversation. Keep the placeholders and privacy instructions intact.'],
-  };
-  const [title,description] = editors[promptTab];
-  const context = promptTab === 'default' || promptTab === 'inbound';
-  content.innerHTML = html`${tabs(prompts, promptTab, 'promptTab')}<form id="prompt" class="panel">
-    <div class="stack padded"><div><h2>${title}</h2><p class="muted">${description}</p></div>
-    ${/E2E-(?:STANDING-INSTRUCTION|PROFILE-MARKER)/.test([p.instructions,p.profile].join(' ')) ?
-      html`<div class="notice">Sample instructions
-        ${link('Remove test text','clearTest')}</div>` : ''}
-    ${context ? textArea('Instructions','instructions',p.instructions,6) : ''}
-    ${textArea(context ? promptTab === 'default' ? 'Private profile for outgoing calls to you' : 'Background for incoming calls' : title,'text',context ? p.profile ?? p.context : p.text,context ? 5 : 18)}
-    </div><div class="savebar"><button class="primary" disabled>Save changes</button></div></form>`;
+function promptEditor(promptData) {
+  const {inbound,default:standing,base,rules} = promptData;
+  $('#instructions').innerHTML = html`<div class="stack padded">
+    ${/E2E-(?:STANDING-INSTRUCTION|PROFILE-MARKER)/.test([standing.instructions,standing.profile].join(' ')) ?
+      html`<div class="notice">Sample instructions ${link('Remove test text','clearTest')}</div>` : ''}
+    ${textArea('On every call','standing',standing.instructions,4)}
+    ${textArea('When answering an incoming call','answering',inbound.instructions,5)}
+    ${textArea('Background for incoming calls','background',inbound.context)}
+    ${textArea('Private background for calls to you','owner',standing.profile)}
+  </div><details class="advanced"><summary>Advanced</summary><div class="stack padded">
+    ${textArea('Operator replies','operator',rules.text,4)}
+    ${textArea('Conversation template','base',base.text,14)}
+  </div></details>`;
+}
+
+function promptChanges(form) {
+  const inputs = form.querySelectorAll('#instructions textarea');
+  const changes = {};
+  for (const el of inputs) if (el.value!==el.defaultValue) changes[el.name]=el.value;
+  return changes;
 }
 
 function searchCalls() {
@@ -366,7 +349,7 @@ function discard() {
 
 async function navigate(next, force = false, filters = {}) {
   if (!force && !discard()) return;
-  if (next==='schedules' || next==='prompts') { section=next; next='settings'; }
+  if (next==='schedules') { section=next; next='settings'; }
   const current = ++revision;
   dirty = false;
   details.close();
@@ -410,23 +393,23 @@ async function showSettings() {
   dateStyle(settings.fields.find(f=>f.key==='DASHBOARD_DATE_FORMAT').value);
   content.innerHTML = page === 'settings' ? settingsPage(settings,section,fieldSearch) :
     routing(settings,routeTab,selectedLine);
-  if ($('#scheduleList')) $('#scheduleList').innerHTML = calendarPage({...settings,restart:false});
+  if ($('#scheduleList')) $('#scheduleList').innerHTML = calendarPage(settings);
+  prepareAssistant(settings);
+  prepareFields(page === 'settings' ? fieldSearch : '');
   if ($('#instructions')) {
     const target = $('#instructions');
     const result = await api('prompts');
     if (!target.isConnected) return;
-    promptData = result;
-    promptEditor();
+    promptEditor(result);
   }
-  prepareFields(page === 'settings' ? fieldSearch : '');
   if ($('#previewSchedule')) await preview();
 }
 
-async function apply(changes) {
+async function apply(changes, instructions = {}) {
   for (const {key,value,secret} of settings.fields) {
     if (!secret && changes[key] === value) delete changes[key];
   }
-  if (!Object.keys(changes).length) {
+  if (!Object.keys(changes).length && !Object.keys(instructions).length) {
     details.close();
     await showSettings();
     return notify('No changes to save.');
@@ -434,7 +417,7 @@ async function apply(changes) {
   const current = revision;
   const previousSchedule = 'INBOUND_SCHEDULE' in changes ? settings.fields.find(f=>f.key==='INBOUND_SCHEDULE').value : undefined;
   const previous = Object.fromEntries(settings.fields.filter(f=>!f.secret && Object.hasOwn(changes,f.key)).map(f=>[f.key,f.value]));
-  const result = await api('saveSettings',{ changes, previousSchedule, previous });
+  const result = await api('saveSettings',{ changes, previousSchedule, previous, instructions });
   if (current !== revision) return;
   settings = result;
   details.close();
@@ -702,29 +685,24 @@ async function action(name,id,target) {
       await api('suggestion',{id,decision:'dismiss'});
       return changed('Suggestion dismissed.');
     case 'clearTest':
-      for (const el of document.querySelectorAll('#prompt textarea')) {
+      for (const el of document.querySelectorAll('#instructions textarea')) {
         el.value = el.value.replace('E2E-STANDING-INSTRUCTION','').replace('E2E-PROFILE-MARKER: Alex prefers afternoons.','');
       }
       target.closest('.notice').remove();
       return edited();
-    case 'promptTab':
     case 'routingTab':
       if (!discard()) return;
-      if (name === 'promptTab') { promptTab = id; dirty=false; return promptEditor(); }
-      else routeTab = id;
+      routeTab = id;
       return navigate(page,true);
-    case 'profileInstructions':
-      if (!discard()) return;
-      instructionProfile = id;
-      return navigate('prompts',true);
     case 'library': return profileEditor(settings,id,languages);
     case 'addOpening': {
       const container = $('#openings');
+      edited();
       container.insertAdjacentHTML('beforeend',openingRow(languages));
       container.lastElementChild.querySelector('input').focus();
       return;
     }
-    case 'removeOpening': return target.closest('.opening').remove();
+    case 'removeOpening': edited(); return target.closest('.opening').remove();
     case 'deleteProfile': {
       const [collection,key] = id.split(':');
       const row = settings.library[collection].find(r=>r.id===key);
@@ -842,25 +820,12 @@ async function submit(form) {
     case 'suggestion':
       await api('suggestion',{id,decision:'approve',edits:data});
       return changed('Contact updated.');
-    case 'prompt':
-      promptData = await api('savePrompt',{ key:promptTab, ...data });
-      dirty = false;
-      return notify('Instructions saved.');
-    case 'profilePrompt':
     case 'library': {
-      const change = libraryData(form,form.id==='profilePrompt'?promptData.library:settings.library);
-      const result = await api('saveProfile',change);
+      const result = await api('saveProfile',libraryData(form,settings.library));
       if (!form.isConnected) return;
       details.close();
-      dirty = false;
-      if (form.id==='profilePrompt') {
-        settings.library = result.library;
-        promptData.library = result.library;
-        promptEditor();
-      } else {
-        settings = result;
-        await showSettings();
-      }
+      settings = result;
+      await showSettings();
       return notify('Saved.');
     }
     case 'retention': {
@@ -871,7 +836,7 @@ async function submit(form) {
       await showSettings();
       return notify('Saved.');
     }
-    case 'settings': return apply(formChanges(form));
+    case 'settings': return apply(formChanges(form),promptChanges(form));
     case 'rates': {
       const changes = {};
       const lineName = id=>settings.system.gateways.find(g=>g.id===id)?.name || 'Gateway';
@@ -939,11 +904,6 @@ document.addEventListener('input', ({target}) => {
       if (!row.hidden) matches++;
     }
     $('#noMatches').hidden = !!matches || !rows.length;
-  } else if (target.id === 'instructionProfile') {
-    if (!discard()) { target.value=instructionProfile; return; }
-    instructionProfile=target.value;
-    dirty=false;
-    promptEditor();
   } else if (target.id === 'sectionPicker') {
     const next = target.value;
     target.value = section;
@@ -957,7 +917,11 @@ document.addEventListener('input', ({target}) => {
   else if (target.closest('#expect')) expectationFields();
   else if (target.closest('#contact') && target.name === 'kind') contactKind();
   else if (target.closest('#previewSchedule')) preview().catch(report);
-  else if (target.closest('#settings,#prompt,#profilePrompt,#retention')) {
+  else if (target.closest('#settings,#library[data-kind=profiles],#retention')) {
+    if (target.name==='AGENT_NAME') {
+      $('#assistantTitle').textContent = target.value.trim() || 'Assistant';
+      $('[name=AI_CALLER_ID_NAME]').placeholder = target.value;
+    }
     const row = target.closest('.setting');
     edited(row);
     const fallback = row?.querySelector('.default');

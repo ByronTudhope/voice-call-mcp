@@ -14,7 +14,7 @@ import { legacySystem } from '../phone-system.ts';
 import { previewLocal, previewSchedule } from '../schedules.ts';
 import { gatewayCurrency, availableGateways, chooseGateway, permitsNumber, screeningFor } from '../gateways.ts';
 import { carrierEstimate, lookupRate } from '../rates.ts';
-import { libraryEdit, selectedProfile, voiceLibrary } from '../profiles.ts';
+import { libraryEdit, selectedProfile } from '../profiles.ts';
 import { equipmentEdit } from './equipment.ts';
 import { editProfile, saveEquipment, activatePreferences, discardDeployment, discardPendingSetting, previewConfig, saveSettings, settingsView } from './settings.ts';
 
@@ -22,6 +22,10 @@ export class InvalidEdit extends Error {}
 const string = z.string();
 const id = string.min(1).max(120);
 const changes = z.record(string, string);
+const guidance = z.strictObject({
+  standing:string, owner:string, answering:string, background:string,
+  operator:string.trim().min(1).max(100000), base:string.min(20).max(100000),
+}).partial();
 const retainedDays = z.int().min(1).max(36500).nullable();
 const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal(['status', 'contacts', 'settings', 'prompts', 'tasks', 'checkUpdates', 'activatePreferences', 'discardDeployment']) }),
@@ -40,7 +44,7 @@ const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('suggestion'), id, decision: z.enum(['approve', 'dismiss']), edits: z.unknown() }),
   z.object({ action: z.literal('closeTask'), id, status: z.enum(['completed', 'cancelled']) }),
   z.object({ action: z.literal('savePrompt'), key: z.enum(['base', 'rules', 'default', 'inbound']), text: string, instructions: string.optional() }),
-  z.object({ action: z.literal('saveSettings'), changes, previousSchedule:string.optional(), previous:changes.optional() }),
+  z.object({ action: z.literal('saveSettings'), changes, previousSchedule:string.optional(), previous:changes.optional(), instructions:guidance.optional() }),
   z.object({ action: z.literal('discardPendingSetting'), key:id, version:string.regex(/^[a-f0-9]{64}$/) }),
   z.object({ action: z.literal('schedule'), changes, line:id, at:z.iso.datetime({offset:true}).optional(), local:string.max(16).optional() }),
   z.object({ action: z.literal('rates'), changes, destination: string.trim().max(20) }),
@@ -59,7 +63,17 @@ function routeView(current: typeof config, line:string, date:Date|string) {
 
 function promptView(calls: CallManager) {
   const { text, source } = calls.getBasePrompt();
-  return { library:voiceLibrary(), base: { text, source }, rules: { text: readOperatorRules() }, default: calls.defaults, inbound: calls.inbound };
+  return { base: { text, source }, rules: { text: readOperatorRules() }, default: calls.defaults, inbound: calls.inbound };
+}
+
+function saveGuidance(calls:CallManager, input:z.infer<typeof guidance>) {
+  const {standing,owner,answering,background,operator,base} = input;
+  if ((answering ?? calls.inbound.instructions).length + (background ?? calls.inbound.context).length > config.maxPackChars)
+    throw new Error('Shorten the incoming call instructions or background.');
+  if (base!==undefined) calls.setBasePrompt(base);
+  if (operator!==undefined) saveDocument('rules',operator);
+  if (standing!==undefined || owner!==undefined) calls.setDefaultContext({instructions:standing,profile:owner});
+  if (answering!==undefined || background!==undefined) calls.setInboundContext({instructions:answering,context:background});
 }
 
 function phoneBook() {
@@ -222,7 +236,17 @@ export function adminApi(calls: CallManager, ari: Ari) {
       case 'discardPendingSetting': return edit(() => discardPendingSetting(data.key,data.version));
       case 'saveSettings':
       case 'activatePreferences': {
-        const view = edit(() => data.action === 'saveSettings' ? saveSettings(data.changes,data.previousSchedule,data.previous) : settingsView());
+        const view = edit(() => {
+          if (data.action!=='saveSettings') return settingsView();
+          const {instructions} = data;
+          if (!instructions || !Object.keys(instructions).length) return saveSettings(data.changes,data.previousSchedule,data.previous);
+          try {
+            return saveSettings(data.changes,data.previousSchedule,data.previous,()=>saveGuidance(calls,instructions));
+          } catch (error) {
+            calls.reloadContexts();
+            throw error;
+          }
+        });
         if (view.preferences && !ari.connected && !config.ariPassword && calls.idleForUpdate()) return edit(activatePreferences);
         if (!view.preferences || !calls.idleForUpdate() || !ari.connected) return view;
         // A scheduled call may be ringing in the dialplan, outside CallManager.

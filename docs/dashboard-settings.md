@@ -6,7 +6,7 @@ only the fields you edited. Keep secret inputs empty to leave credentials unchan
 
 ## First phone setup
 
-Choose **Phone server/PBX** and enter the Asterisk address and account. Save phone settings as you go. When ready, choose **Apply configuration** below the form. Device setup shows the address the phone can reach. Use **Settings → Schedules** to define hours and **Call routing** to set priority or match outside those hours.
+Choose **Phone server/PBX** and enter the Asterisk address and account. Save phone settings as you go. Under **Saved changes**, check the new values and the devices being added, changed or removed. Passwords and keys show only their status. Use **Undo** beside an individual change or **Apply configuration** to install the draft. Device setup shows the address the phone can reach. Use **Settings → Schedules** to define hours and **Call routing** to set priority or match outside those hours.
 
 ## Preferences
 
@@ -21,22 +21,21 @@ choose **Apply preferences** once it is idle. A restart also loads saved prefere
 Changes to contacts, caller access and instructions are available immediately.
 The overview shows active routing. The simulator includes saved changes awaiting activation.
 
-## Assistants and voice accounts
+## Assistant and voice accounts
 
-Under **Voice providers**, choose an account to edit its voices and languages. Test or Live mode and the API key take effect for new calls without reinstalling the phone server. A live account needs its own key.
-Use **Voice presets** to save a voice, model, language hint, interruption behavior and greeting delay.
-Several assistants can share a preset. The editor names the affected assistants before you save.
-Provider keys are stored in the private `voice-keys.sqlite` file, separately from call history.
+Open **Settings → Assistant settings** to edit the name, voice, languages, greetings, AI disclosure
+and instructions together. Choose **Save changes** once. The private background is only for
+outgoing calls identified as calls to you. Operator replies and the conversation template are under
+**Advanced** in Instructions.
 
-In **Assistant profiles**, choose a preset or use the existing shared voice. Choose the connected agent
-and event recipient independently. Under **Assistant settings**, select the name of the assistant to edit.
-Each call takes a snapshot of its profile when it starts. Owner background is restricted to outgoing
-calls explicitly identified as calls to the owner.
+**Call routing** controls when the assistant answers. There is no assistant picker when you create
+a gateway or rule. Existing installations keep any explicit route assignments and their access limits.
+The dashboard edits the previously shared assistant, or the installation’s assistant if none was selected.
+Other saved profiles remain in SQLite.
 
-An answering rule takes precedence over the gateway's assigned assistant, followed by the shared
-profile and then the original installation settings. A gateway can turn notifications off completely.
-Otherwise its explicit recipient takes precedence over the profile recipient and the shared recipient.
-A delivery failure never selects a different recipient.
+Under **Voice providers**, manage service credentials and voice presets. Provider keys are stored in
+the private `voice-keys.sqlite` file, separately from call history. Set the default notification recipient
+in **Agent connections**. Each gateway can choose another recipient or disable notifications.
 
 ## Phones and agent connections
 

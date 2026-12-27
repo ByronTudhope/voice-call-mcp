@@ -5,6 +5,9 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Edit one assistant’s name, voice, languages, greetings, disclosure and instructions on one page.
+- Review saved values, routing rules and individual phone changes before applying them. Credentials remain hidden.
+
 - Apply saved phones and routing from Phone server/PBX, verify the Asterisk revision and retry failed reloads from the dashboard.
 - Link extensions to existing contacts or create a contact while adding a phone. Caller permissions remain separate.
 - Group MCP tokens, service limits and optional notifications by agent. Show connection instructions when issuing a token.

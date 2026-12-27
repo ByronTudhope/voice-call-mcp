@@ -135,6 +135,16 @@ try {
   assert.equal(config.agentName, 'New name');
   assert.equal((await post('saveSettings', { changes: { OWNER_NAME:'Owner test' } })).status, 200);
   assert.match(manager.inbound.instructions, /Owner test/);
+  const assistantSave = await post('saveSettings',{changes:{AGENT_NAME:'Reception'},instructions:{
+    standing:'Use short sentences.',answering:'Take a message.',owner:'Private test background.',
+  }});
+  assert.equal(assistantSave.status,200);
+  assert.equal(config.agentName,'Reception');
+  assert.equal(manager.inbound.instructions,'Take a message.');
+  assert.equal(manager.defaults.profile,'Private test background.');
+  assert.equal((await post('saveSettings',{changes:{AGENT_NAME:'Rejected'},instructions:{base:' '.repeat(30)}})).status,400);
+  assert.equal(config.agentName,'Reception');
+  assert.equal(manager.defaults.instructions,'Use short sentences.');
   mock.connected = false;
   const stale = await (await post('status')).json();
   assert(!stale.connected && stale.stale && stale.refreshed === renamed.refreshed);

@@ -75,7 +75,7 @@ export function settingsView() {
     return { ...field, ...(field.secret ? {} : { value, fallback }), configured: !!raw, source, pending,
       deployment: key in changes, ...(key in changes ? { undo: undoVersion(key,draft,env), undoFields:undoFields(key,draft) } : {}) };
   });
-  const system = publicEquipment({ ...env, ...changes });
+  const system = publicEquipment({ ...env, ...changes }, env);
   const apply = system.pending || Object.keys(changes).length > 0;
   const restart = system.pending || rows.some(f => f.pending);
   const pbx = system.pending || rows.some(f => f.pending && f.pbx);
@@ -202,7 +202,7 @@ export function saveEquipment(input:Parameters<typeof editEquipment>[0]) {
   return settingsView();
 }
 
-export function saveSettings(changes: Record<string, string>, previousSchedule?:string, previous?:Record<string,string>) {
+export function saveSettings(changes: Record<string, string>, previousSchedule?:string, previous?:Record<string,string>, saveInstructions?:()=>void) {
   if (changes.INBOUND_SCHEDULE) {
     for (const rule of readPlan(changes.INBOUND_SCHEDULE).rules) if (rule.profileId) selectedProfile(undefined,undefined,rule.profileId);
   }
@@ -227,7 +227,9 @@ export function saveSettings(changes: Record<string, string>, previousSchedule?:
       changes = {...Object.fromEntries(Object.entries(pending).filter(([k])=>k==='GROK_MODE' || k==='XAI_API_KEY')),...changes};
       if ('XAI_API_KEY' in changes) attachKeys(database(),config.dataDir);
     }
-    return stageSettings(changes);
+    const draft = Object.keys(changes).length ? stageSettings(changes) : saveDraft(pendingDraft());
+    saveInstructions?.();
+    return draft;
   });
 }
 

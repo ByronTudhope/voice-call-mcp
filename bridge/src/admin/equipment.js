@@ -12,7 +12,7 @@ const badges = gateway=>html`<div class="badges">
   ${gateway.outgoing ? html`<span>${icon('outbound')}Outgoing</span>` : ''}
   ${!gateway.incoming && !gateway.outgoing ? html`<span>Off</span>`:''}</div>`;
 const assistantChoices = (system,inherit = false)=>[
-  ...(inherit ? [['','Follow shared setting',lookup(system.assistants,system.policy.assistantId)?.name || 'No notifications']] : []),
+  ...(inherit ? [['','Use default recipient',lookup(system.assistants,system.policy.assistantId)?.name || 'No notifications']] : []),
   [inherit ? 'off':'','No notifications'],
   ...system.assistants.map(a=>[a.id,a.name,system.assistantTypes[a.kind]])];
 const rowEdit = (kind,id) => button('Edit','equipment',kind+':'+id);
@@ -27,7 +27,7 @@ function equipmentRow(system,kind,item) {
       <div>${link(item.name,'equipment',kind+':'+item.id)}${label ? html`<small>${label}</small>` : ''}
         ${kind === 'extensions' && item.contactId && item.contactName ? html`<small>${link(item.contactName,'contact',item.contactId)}</small>` : ''}
         ${system.incomplete?.includes(item.id) ? html`<small class="error">Finish setup</small>` : ''}
-        ${kind === 'assistants' ? html`<small>${[item.hasAddress?'Webhook on':'Webhook off',item.id===system.policy.assistantId?'Unassigned calls':'',...assigned.map(g=>g.name)].filter(Boolean).join(' · ')}</small>`:''}
+        ${kind === 'assistants' ? html`<small>${[item.hasAddress?'Webhook on':'Webhook off',item.id===system.policy.assistantId?'Default recipient':'',...assigned.map(g=>g.name)].filter(Boolean).join(' · ')}</small>`:''}
       </div></div>
     <div class="row">${kind === 'gateways' ? html`${badges(item)}${button(item.setupConfirmed?'Setup confirmed':'Device setup','equipment',kind+':'+item.id+':setup','link')}` : ''}${rowEdit(kind,item.id)}</div></div>`;
 }
@@ -57,8 +57,7 @@ export function equipmentPanel(settings,kind) {
   ${kind === 'extensions' ? html`<div class="panel"><div class="line"><div><strong>Call the assistant</strong><small>Dial ${system.serviceNumber} from an internal phone</small></div>
     ${button('Edit','equipment','serviceNumber')}</div></div>` : ''}
   ${kind === 'assistants' ? html`<section class="panel">
-    ${list.length ? html`<div class="line"><div><strong>Calls without an assignment</strong><small>${lookup(list,policy.assistantId)?.name || 'No notifications'}</small>
-      <small>Applies to calls that follow the shared setting and have no agent selected on their assistant profile.</small></div>
+    ${list.length ? html`<div class="line"><div><strong>Default notification recipient</strong><small>${lookup(list,policy.assistantId)?.name || 'No notifications'}</small></div>
       ${button('Edit','equipment','recipient')}</div>
       <div class="foot">${link('Choose recipients by gateway','section','gateways')}</div>` : ''}
     <div class="line"><div><strong>Shared MCP settings</strong><small>Default limits and listener</small></div>
@@ -123,7 +122,6 @@ function gatewayFields(settings,row,focus) {
   ${input('Associated phone number (optional)','callback',row.callback,'tel')}
   <small>The number people can call back on this line, including its country code. Outgoing calls still use the number provided by the carrier.</small>
   ${select('Select agent','assistantId',assistantChoices(system,true),row.notifications===false ? 'off':row.assistantId)}
-  ${settings.library?.profiles.length ? select('Assistant on this line','profileId', [['','Use shared assistant'],...settings.library.profiles.filter(a=>a.enabled).map(a=>[a.id,a.name])],row.profileId):''}
   <details ${!editing ? 'open':''}><summary>Gateway sign-in</summary>
     <div class="fields">${input('Username','username',row.username,'text',true)}${password(row)}</div>
     ${button('Generate password','generatePassword','','link')}
@@ -249,8 +247,8 @@ function assistantFields(system,row) {
       'No notifications','Events')}</label>
     <label>Delivery timeout in seconds<input type="number" min="1" max="25" name="timeoutSeconds" value="${row.timeoutSeconds ?? 3}" required></label>
     ${switchRow('Send transcripts after calls','transcript',row.transcript)}
-    ${switchRow('Use for unassigned calls','primary',!!row.id && row.id===system.policy.assistantId,
-      'Send events here when the gateway follows the shared setting and the assistant profile has no agent selected.')}
+    ${switchRow('Make this the default recipient','primary',!!row.id && row.id===system.policy.assistantId,
+      'Gateways can send notifications to a different agent.')}
     </div>
   `;
 }
@@ -290,7 +288,7 @@ export function equipmentEditor(settings,token) {
   const title = titlesByType[kind] || (row.id ? 'Edit ' : 'Add ')+titles[kind];
   const fields = {
     policy:()=>policyFields(system),
-    recipient:()=>select('Calls without an assignment','assistantId',assistantChoices(system),system.policy.assistantId),
+    recipient:()=>select('Default notification recipient','assistantId',assistantChoices(system),system.policy.assistantId),
     serviceNumber:()=>input('Extension to call the assistant','number',system.serviceNumber,'tel',true),
     gateways:()=>gatewayFields(settings,row,focus),extensions:()=>extensionFields(system,row),
     providers:()=>providerFields(row),assistants:()=>assistantFields(system,row),
@@ -367,7 +365,6 @@ export function equipmentData(form,system) {
     const all = new FormData(form);
     fields = { name:data.name,kind:data.kind,username:data.username,
       incoming:!!data.incoming,screening:data.screening,outgoing:!!data.outgoing,notifications:data.assistantId!=='off',
-      profileId:data.profileId || '',
       ...(form.elements.setupConfirmed && form.elements.setupConfirmed.checked !== lookup(system.gateways,id)?.setupConfirmed ? {setupConfirmed:!!data.setupConfirmed}:{}),
       assistantId:data.assistantId==='off'?'':data.assistantId || '',
       dialFormat:data.dialFormat,callback:data.callback.replace(/[ ().-]/g,''),

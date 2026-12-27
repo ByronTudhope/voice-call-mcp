@@ -12,6 +12,7 @@ import { changeAgentLimits, clientView, disableClient, issueClient } from './cli
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/review.js', ['review.js', 'text/javascript']],
   ['/settings.js', ['settings.js', 'text/javascript']],
   ['/labels.js', ['labels.js', 'text/javascript']],
   ['/equipment.js', ['equipment.js','text/javascript']],

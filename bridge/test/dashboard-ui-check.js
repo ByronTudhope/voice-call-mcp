@@ -33,7 +33,7 @@ for (const { key } of settings.fields) {
   assert.ok(!friendlyError('Invalid ' + key).includes(key), key);
 }
 assert.doesNotMatch(all,/synthetic-|Grok AI|>undefined<|>\[\]<|Installation name in Docker|Default ·| \(ms\)|the owner/);
-assert.match(pages.assistant,/Test &amp; &quot;Voice&quot;/);
+assert.match(pages.profiles,/Test &amp; &quot;Voice&quot;/);
 assert.match(pages.phones,/Phone server\/PBX/);
 assert.match(pages.phones,/value="asterisk"[^>]*>Asterisk/);
 assert.match(pages.voicemail,/Enable voicemail/);
@@ -46,16 +46,37 @@ assert.match(pages.dashboard,/role="switch" name="DASHBOARD_LAN_ENABLED"/);
 assert.match(pages.dashboard,/name="DASHBOARD_DATE_FORMAT"/);
 assert.match(pages.transfer,/<select multiple name="HANDOFF_ALLOWED_MODES"/);
 assert.match(pages.transfer,/Brief me first/);
-assert.match(pages.voice,/Custom voice ID/);
-assert.match(pages.voice,/value="eve"\s+selected>Eve/);
-assert.equal((pages.voice.match(/>Akan<\/option>/g) || []).length,4);
-assert.match(pages.voice,/<select multiple name="VOICE_LANGUAGES"/);
+assert.match(pages.profiles,/Custom voice ID/);
+assert.match(pages.profiles,/value="eve"\s+selected>Eve/);
+assert.equal((pages.profiles.match(/>Akan<\/option>/g) || []).length,4);
+assert.match(pages.profiles,/<select multiple name="VOICE_LANGUAGES"/);
 assert.match(pages.safeguards,/5 minutes/);
 assert.match(pages.gateways,/Add gateway/);
 assert.match(pages.extensions,/Owner phone[\s\S]+1005/);
 assert.match(pages.providers,/Add SIP provider/);
 assert.match(pages.assistants,/Add agent connection/);
-assert.match(pages.profiles,/Add assistant/);
+assert.doesNotMatch(pages.profiles,/Add assistant|Answers unassigned calls|Edit name|Shared instructions/);
+assert.match(pages.profiles,/Assistant name.*Voice &amp; languages.*Greetings.*AI disclosure.*Instructions.*Save changes/s);
+assert.equal((pages.profiles.match(/Save changes/g)||[]).length,1);
+const old = {...settings,library:{...settings.library,profiles:[{id:'old',name:'Archived test',enabled:true,shared:false}]}};
+assert.doesNotMatch(String(settingsPage(old,'profiles')),/Archived test|Add assistant/);
+const active = {...old,library:{...old.library,profiles:[...old.library.profiles,
+  {name:'Reception',id:'current',shared:true,enabled:true,languages:[],greetings:[],inbound:'en',outbound:'en'}]}};
+const primary = String(settingsPage(active,'profiles'));
+assert.match(primary,/Reception.*Voice &amp; languages.*Greetings.*AI disclosure.*Instructions.*Save changes/s);
+assert.doesNotMatch(primary,/Archived test|Add assistant|Use when no assistant/);
+const draft = {...settings,restart:true,apply:true,fields:settings.fields.map(f=>({
+  ...f,pending:['AGENT_NAME','HANDOFF_TARGET','INBOUND_SCHEDULE','XAI_API_KEY','HOME_COUNTRY_CODE','GROK_MODE'].includes(f.key),
+  value:({HANDOFF_TARGET:'1005',HOME_COUNTRY_CODE:'971',GROK_MODE:'live',XAI_API_KEY:'synthetic-key'})[f.key] ?? f.value,
+  configured:true,
+})),system:{...settings.system,pending:true,changes:[{collection:'extensions',id:settings.system.extensions[0].id,keys:['password']}]}};
+const review = String(settingsPage(draft,'phones')).split('Review changes')[1];
+assert.match(review,/Assistant name.*Test &amp; &quot;Voice&quot;.*Ring this phone.*Owner phone · 1005/s);
+assert.match(review,/Desk &amp; lobby.*Ring Owner phone/s);
+assert.match(review,/United Arab Emirates .*971/);
+assert.match(review,/Live voice/);
+assert.match(review,/Extension updated.*Password updated/s);
+assert.doesNotMatch(review,/synthetic|profileId|scheduleId|Phones &amp; connections/);
 assert.match(pages.accounts,/Add account/);
 assert.match(pages.dashboard,/Change password/);
 assert.doesNotMatch(pages.assistants,/Add client/);

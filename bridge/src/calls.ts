@@ -159,7 +159,7 @@ export { trunkCallerAllowed } from './screening.ts';
 
 export class CallManager extends EventEmitter {
   ari: Ari;
-  defaults: DefaultContext;
+  defaults!: DefaultContext;
   eventLog: CallEvent[] = [];
   eventSeq = 0;
   private pendingRings = new Map<string,PhoneRing>();
@@ -199,8 +199,7 @@ export class CallManager extends EventEmitter {
         void this.startGrok(rt, true, 'callback');
       },
     });
-    this.defaults = readDocument<DefaultContext>('default') ?? { profile: '', instructions: '' };
-    this.savedInbound = readDocument<InboundContext>('inbound');
+    this.reloadContexts();
     expireQuestions(database());
     for (const row of database().prepare('SELECT record FROM questions ORDER BY asked_at DESC,id DESC LIMIT 200').all().reverse()) {
       const q: OperatorQuestion = JSON.parse(String(row.record));
@@ -284,6 +283,11 @@ export class CallManager extends EventEmitter {
       pending_questions: this.pendingQuestions(o.callId).map((q) => this.serveQuestion(q, rules)),
       call: call ? { call_id: call.id, status: call.status, ended: TERMINAL.includes(call.status), end_reason: call.endReason } : undefined,
     };
+  }
+
+  reloadContexts() {
+    this.defaults = readDocument<DefaultContext>('default') ?? { profile: '', instructions: '' };
+    this.savedInbound = readDocument<InboundContext>('inbound');
   }
 
   getBasePrompt(): { path: string; source: 'file' | 'sqlite' | 'builtin'; text: string; chars: number } {

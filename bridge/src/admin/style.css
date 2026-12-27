@@ -170,6 +170,13 @@ summary:hover { color:var(--accent) }
 .advanced[open] > summary { background:var(--soft) }
 .savebar { padding:15px var(--pad); border-top:1px solid var(--line); justify-content:flex-end; background:white; position:sticky; bottom:0; z-index:1; border-radius:0 0 16px 16px }
 .savebar button { flex:none }
+.assistant-form .savebar { border:1px solid var(--line); border-radius:14px; box-shadow:0 -3px 14px #1b163009 }
+.assistant-form .panelhead { min-height:56px }
+.assistant-form .panelhead h2 { overflow-wrap:anywhere }
+.assistant-form .setting:has(.collection) > div:first-child { display:none }
+.assistant-form .entry + .entry { border-top:1px solid var(--line); padding-top:16px }
+.assistant-form textarea { line-height:1.55 }
+.assistant-form .setting:has(textarea) { align-items:start }
 .notice,.route-result { padding:15px 18px; background:var(--tint); border-radius:12px; color:#463684; font-size:13px }
 .notice p { margin-top:8px }
 .notice ol { padding-left:20px; margin-bottom:0 }
@@ -422,6 +429,11 @@ dialog .buttons { padding-top:10px }
 .pending-review summary { padding:16px var(--pad); cursor:pointer; color:var(--ink); font-weight:600 }
 .pending-review .line { border-top:1px solid var(--line); padding-block:12px }
 .apply-error { color:#992b39; background:#fff2f3; border-radius:10px; margin:16px var(--pad); padding:12px 16px; font-size:14px }
+.review-value { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere }
+.review-value + .review-value { margin-top:10px }
+.review-value strong { font-weight:550; color:var(--ink); white-space:pre-line; line-height:1.55 }
+.pending-review .line > div { min-width:0 }
+.pending-review .line > button { flex-shrink:0; color:var(--accent) }
 .deployment .panelhead button { min-width:140px }
 #library details[open] > summary { margin-bottom:14px }
 #library .opening { padding:12px 0; align-items:start }

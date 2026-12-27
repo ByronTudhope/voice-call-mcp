@@ -1,6 +1,5 @@
 import { html, $, button, link, input, select, check, values, tabs, icon, empty, modal, displayDate, time } from './view.js';
 import { assistantName } from './profiles.js';
-import { notices } from './settings.js';
 import { scheduleText } from './calendar.js';
 import { durationMenu, extensionChoices, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
 
@@ -93,12 +92,13 @@ function incoming(settings,selected) {
     </div>`;
 }
 
+export const outgoingModes = {fixed:'Always use one gateway',any:'Any free gateway',auto:'Lowest available price'};
 function outgoing(settings) {
   const {system} = settings;
   const {gateways,policy} = system;
   const on = get(settings,'ENABLE_REAL_WORLD_DIALLING')==='true';
   const preferred = gatewayName(system,policy.fixed);
-  const mode = {fixed:'Always use one gateway',any:'Any free gateway',auto:'Lowest available price'}[policy.mode];
+  const mode = outgoingModes[policy.mode];
   return html`<div class="split">
     <div class="stack">
       <section class="panel"><div class="panelhead"><h2>Outgoing calls</h2>${link('Permissions','goSettings','outgoing')}</div>
@@ -127,10 +127,10 @@ function outgoing(settings) {
 
 export function routing(settings,tab,selected) {
   const top = tabs({inbound:'Incoming',outbound:'Outgoing'},tab,'routingTab');
-  if (!settings.system.gateways.length) return html`${top}${notices(settings)}
+  if (!settings.system.gateways.length) return html`${top}
     <section class="panel padded stack"><h2>Add a gateway to start routing calls</h2>
     <div>${button('Add gateway','equipment','gateways','primary','add')}</div></section>`;
-  return html`${top}${notices(settings)}${tab==='outbound'?outgoing(settings):incoming(settings,selected)}`;
+  return html`${top}${tab==='outbound'?outgoing(settings):incoming(settings,selected)}`;
 }
 
 export function ruleEditor(settings,index = '',draft = {}) {
@@ -166,8 +166,7 @@ export function ruleEditor(settings,index = '',draft = {}) {
       </div>
       ${!system.extensions.length ? html`<small id="noExtension">Add a phone in Settings → Extensions to make it ring here.</small>`:''}
       <div id="fallback">${select('If no one answers','fallback',[['agent','Assistant'],['voicemail','Voicemail']],rule.fallback)}</div>
-      ${settings.library?.profiles.some(p=>p.enabled) ? html`<div id="ruleProfile">
-        ${select('Assistant','profileId',[['','Use line setting · '+agent],...settings.library.profiles.filter(p=>p.enabled).map(p=>[p.id,p.name])],rule.profileId)}</div>`:''}
+      ${rule.profileId ? html`<input type="hidden" name="profileId" value="${rule.profileId}">`:''}
       <div id="priority">${check('Send expected calls straight to the assistant','callbackPriority',rule.callbackPriority)}
         <small>Applies to numbers with an open request in Expected calls.</small></div>
       <div class="buttons">${existing && !regular ? button('Remove rule','removeRule',index,'danger'):button('Cancel','close')}
@@ -196,11 +195,6 @@ export function ruleVisibility(settings) {
   $('#ring').hidden = !['direct','ring-first'].includes(route);
   $('#fallback').hidden = route!=='ring-first';
   $('#priority').hidden = route==='agent' || route==='inherit';
-  if ($('#ruleProfile')) {
-    $('#ruleProfile').hidden = route==='inherit' || !(route==='agent' || form.elements.callbackPriority.checked ||
-      (route==='ring-first' && form.elements.fallback.value==='agent'));
-    form.elements.profileId.options[0].textContent = 'Use line setting · '+assistantName(settings,line);
-  }
   if ($('#noExtension')) $('#noExtension').hidden = $('#ring').hidden;
   for (const el of form.querySelectorAll('input,select')) el.disabled = !!el.closest('[hidden]');
   const needsSchedule = !schedule || schedule.disabled;

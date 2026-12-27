@@ -1,7 +1,8 @@
 import { $, html, icon, human, button, options, select, input, check, finder, link } from './view.js';
 import { countryOptions, multi, extensionChoices, durationControl, lengthText } from './controls.js';
 import { clientsSection, passwordSection } from './clients.js';
-import { libraryPanel, retentionPanel } from './profiles.js';
+import { libraryPanel, retentionPanel, savedAssistant } from './profiles.js';
+import { changeReview } from './review.js';
 import { equipmentPanel } from './equipment.js';
 import { sections, lineSections, names, hints, choices, groups } from './labels.js';
 
@@ -27,10 +28,9 @@ const meta = (settings, key) => settings.fields.find(f => f.key === key);
 const get = (settings, key) => meta(settings,key).value;
 const fieldsFor = section => sections[section] || lineSections[section];
 
-export function notices(settings, serverPage = false) {
-  if (!serverPage || !settings.restart) return '';
+function notices(settings) {
+  if (!settings.restart) return '';
   const {system,plan} = settings;
-  const pending = settings.fields.filter(f => f.pending && (!f.undoFields || f.undoFields[0]===f.key));
   const missing = system.unlinked ?? [];
   const fixes = [
     ...['providers','extensions','gateways','assistants'].flatMap(key=>system[key]
@@ -45,13 +45,7 @@ export function notices(settings, serverPage = false) {
       ${settings.apply ? button('Apply configuration','applyPhones','','primary','check') : button('Apply preferences','activate','','primary')}</div>
     <div class="apply-error" role="alert" hidden></div>
     ${fixes.length ? html`<div class="line wrap">${fixes}</div>` : ''}
-    <details class="pending-review"><summary>Review changes (${pending.length + Number(system.pending)})</summary>
-      ${system.pending ? html`<div class="line">Phones &amp; connections</div>` : ''}
-      ${pending.map(field => html`<div class="line"><span>${(field.undoFields || [field.key]).map(key=>names[key]).join(' + ')}</span>
-      ${field.undo ? html`<button type="button" class="link" data-do="discardPendingSetting" data-id="${field.key}"
-        aria-label="Undo ${(field.undoFields || [field.key]).map(key=>names[key]).join(' and ')}">Undo</button>` : ''}</div>`)}
-      ${settings.apply ? html`<div class="foot">${button('Discard server changes','discardDeployment','','link danger')}</div>` : ''}
-    </details></section>`;
+    ${changeReview(settings,choicesFor)}</section>`;
 }
 
 export function entry(key, value = '') {
@@ -59,7 +53,7 @@ export function entry(key, value = '') {
   if (key === 'VOICE_GREETINGS') {
     const item = value || {};
     controls = html`<div class="stack compact"><div class="fields">${input('Short name','id',item.id,'text',true)}
-      ${select('For','direction',['inbound','outbound'],item.direction)}</div>
+      ${select('For','direction',[['inbound','Incoming calls'],['outbound','Outgoing calls']],item.direction)}</div>
       ${select('Language','language',languageOptions(item.language || 'en'),item.language || 'en')}
       ${input('When to use it (optional)','when',item.when)}
       <label>Opening line<textarea name="text" rows="3" required maxlength="1000">${item.text}</textarea></label></div>`;
@@ -157,6 +151,7 @@ function field(f,settings) {
     const placeholder = key === 'AI_CALLER_ID_NAME' ? get(settings,'AGENT_NAME') : key === 'OWNER_NAME' ? 'Your name' : '';
     const text = key === 'OWNER_NAME' && value === 'the owner' ? '' : value;
     control = html`<input name="${key}" type="${numeric?'number':'text'}" value="${text}" autocomplete="off"
+      ${key==='AGENT_NAME'?'required':''}
       step="${key.startsWith('COST_')?'any':'1'}" placeholder="${placeholder}">`;
   }
   const fallback = key.endsWith('_SECONDS') ? lengthText(+f.fallback) : key.endsWith('_MS') ? lengthText(+f.fallback/1000) :
@@ -263,6 +258,29 @@ export function dependencies() {
   show('UPDATE_MAINTENANCE_WINDOW',field('UPDATE_AUTO_INSTALL')?.querySelector('input').checked);
 }
 
+function assistantForm(settings, search) {
+  const profile = settings.library.profiles.find(row=>row.shared && row.enabled);
+  if (profile) return savedAssistant(settings,profile,languages);
+  const render = key=>field(meta(settings,key),settings);
+  const advanced = sections.profiles[3].split(' ');
+  return html`<form id="settings" class="stack assistant-form">
+    <section class="panel"><div class="panelhead"><div class="row"><span class="phone-icon">${icon('activity')}</span>
+      <h2 id="assistantTitle">${get(settings,'AGENT_NAME')}</h2></div></div>
+      ${render('AGENT_NAME')}${render('AI_CALLER_ID_NAME')}
+    </section>
+    <section class="panel"><div class="panelhead"><h2>Voice &amp; languages</h2>${link('Voice providers','section','accounts')}</div>
+      ${['GROK_VOICE','INBOUND_VOICE_LANGUAGE','OUTBOUND_VOICE_LANGUAGE','VOICE_LANGUAGES'].map(render)}
+      <details class="advanced" ${search && advanced.some(key=>match(key,search))?'open':''}><summary>Advanced</summary>${advanced.map(render)}</details>
+    </section>
+    <section class="panel"><div class="panelhead"><h2>Greetings</h2></div>${render('VOICE_GREETINGS')}</section>
+    <section class="panel"><div class="panelhead"><h2>AI disclosure</h2></div>
+      ${['DISCLOSURE_GREETING','INBOUND_DISCLOSURE_TEXT','DISCLOSURE_TEXT'].map(render)}
+    </section>
+    <section class="panel"><div class="panelhead"><h2>Instructions</h2></div><div id="instructions" aria-live="polite"></div></section>
+    <div class="savebar"><span class="error" role="alert"></span><button class="primary" disabled>Save changes</button></div>
+  </form>`;
+}
+
 export function settingsForm(settings, section, search = '') {
   const [heading,,main,advanced] = fieldsFor(section);
   const render = keys => keys.split(' ').filter(Boolean).map(key => field(meta(settings,key),settings));
@@ -280,13 +298,13 @@ export function settingsForm(settings, section, search = '') {
 function match(key,query) {
   return [names[key],key,hints[key]].join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }
-const parents = {assistant:'profiles',prompts:'profiles',presets:'accounts',voice:'accounts',greetings:'profiles',disclosure:'profiles',provider:'accounts',outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
+const parents = {presets:'accounts',provider:'accounts',outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
 export function sectionMenu(current,query = '') {
   const selected = parents[current] || current;
   const item = id=>{
     const [label,glyph,main,advanced] = fieldsFor(id);
     const synonyms = {gateways:'android landline gateway rates costs calling limits',extensions:'phones siperb extension',
-      assistants:'notifications webhook openclaw dots hermes',profiles:'instructions assistant name guidance',accounts:'languages voice presets',providers:'siperb',voice:'language'};
+      assistants:'notifications webhook openclaw dots hermes',profiles:'instructions assistant name guidance operator replies greetings AI disclosure voice languages conversation template',accounts:'voice presets',providers:'siperb'};
     const matches = (main + ' ' + advanced).split(' ').filter(k=>k && match(k,query));
     if (query && !matches.length && ![label,synonyms[id]].join(' ').toLowerCase().includes(query.toLowerCase())) return [];
     return html`<button type="button" data-do="section" data-id="${id}" class="nav ${id === selected?'current':''}" aria-pressed="${id === selected}">
@@ -305,15 +323,15 @@ export function sectionMenu(current,query = '') {
 export function settingsPage(settings,current,search = '') {
   const parent = parents[current];
   const panel = current==='schedules' ? html`<div class="panel"><div class="panelhead"><h2>Schedules</h2>${button('New schedule','schedule','','primary','add')}</div></div><div id="scheduleList" class="stack"></div>` :
-    current==='prompts' ? html`<div id="instructions" class="stack"></div>` :
-    ['profiles','presets','accounts'].includes(current) ? libraryPanel(settings,current) :
+    current==='profiles' ? assistantForm(settings,search) :
+    ['presets','accounts'].includes(current) ? libraryPanel(settings,current) :
     current==='retention' ? retentionPanel(settings.retention) :
     ['gateways','extensions','providers','assistants'].includes(current) ? equipmentPanel(settings,current) : settingsForm(settings,current,search);
   return html`<div class="settings-layout">
     <div class="settings-menu">${finder('fieldSearch','Find a setting',search)}<div id="sections">${sectionMenu(current,search)}</div></div>
     <div class="stack">${parent ? link('← '+sections[parent][0],'section',parent):''}${panel}
-      ${current==='provider'?html`<section class="panel"><div class="line">${link('Voice & languages','section','voice')}</div></section>`:''}
-      ${notices(settings,current==='phones')}
+      ${current==='provider'?html`<section class="panel"><div class="line">${link('Voice & languages','section','profiles')}</div></section>`:''}
+      ${current==='phones'?notices(settings):''}
       ${current==='dashboard'?passwordSection():current==='assistants'?clientsSection(settings):''}
     </div></div>`;
 }
