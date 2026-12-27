@@ -1,0 +1,18 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+    <parameter name="arch" required="true" />
+  </parameters>
+  <zip-file>
+    <msi-file path="voice-call-manager_${version}_windows_${arch}.msi" subject="Voice Call MCP" author="Voice Call MCP">
+      <pe-file-set product-name="Voice Call MCP" product-version="${version}" company-name="Voice Call MCP">
+        <include path="**/voice-call-manager.exe" min-matches="1" max-matches="1" />
+        <include path="**/VoiceCallMCP.exe" min-matches="1" max-matches="1" />
+        <for-each>
+          <authenticode-sign />
+        </for-each>
+      </pe-file-set>
+      <authenticode-sign />
+    </msi-file>
+  </zip-file>
+</artifact-configuration>

@@ -27,6 +27,7 @@ echo 'Signing the upgrade, repository metadata and manifest with disposable test
     VOICE_REQUIRE_SIGNING=1 bash manager/release/build-native.sh linux "$version" amd64 "$signed"
   bash manager/packaging/build-linux-repos.sh development "$signed" "$RUNNER_TEMP/repositories"
   repo="$RUNNER_TEMP/repositories/development"
+  cp "$repo/voice-call-mcp.asc" "$out/"
   pub="$repo/apt/voice-call-mcp.gpg"
   gpgv --keyring "$pub" "$repo/apt/dists/development/InRelease"
   xml="$repo/rpm/x86_64/repodata/repomd.xml"
@@ -44,6 +45,7 @@ echo 'Signing the upgrade, repository metadata and manifest with disposable test
 echo 'Installing, upgrading and removing the RPM on AlmaLinux'
 docker run --rm --network none --mount "type=bind,src=$out,dst=/packages,readonly" \
   --entrypoint /bin/bash almalinux/9-init@sha256:6de7473609dba81c4d4dd93e47deebb7fbb0fa2c5bc79f965b024b67ad8ec5b9 -euc '
+  rpm --import /packages/voice-call-mcp.asc
   for n in 1 2; do
     rpm -U "/packages/voice-call-manager_0.0.0-dev.${n}_linux_amd64.rpm"
     voice-call-manager status --offline --json | grep -Fq "\"version\":\"0.0.0-dev.$n\""

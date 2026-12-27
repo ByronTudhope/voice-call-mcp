@@ -41,10 +41,11 @@ function Assert-InstalledManager([string]$Version) {
 }
 
 foreach ($version in '0.0.0-dev.1','0.0.0-dev.2') {
-    & ./manager/release/build-native-windows.ps1 -Version $version -Arch amd64 -OutputDir $out
+    & ./manager/packaging/build-windows.ps1 -Version $version -Arch amd64 -OutputDir $out
 }
 $first = Join-Path $out 'voice-call-manager_0.0.0-dev.1_windows_amd64.msi'
 $second = Join-Path $out 'voice-call-manager_0.0.0-dev.2_windows_amd64.msi'
+& ./manager/release/verify-windows.ps1 -Package $second -Version '0.0.0-dev.2' -InspectUnsigned
 
 Write-Host 'Installing the per-user MSI and enabling startup'
 Invoke-InstallerCheck '/i' $first

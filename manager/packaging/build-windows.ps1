@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Version,
     [Parameter(Mandatory)][ValidateSet('amd64','arm64')][string]$Arch,
-    [Parameter(Mandatory)][string]$OutputDir
+    [Parameter(Mandatory)][string]$OutputDir,
+    [switch]$StageForSignPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +24,10 @@ $msiVersion = "$major.$minor.$build"
 $windowsArch = if ($Arch -eq 'amd64') { 'x64' } else { 'arm64' }
 $releaseKey = $env:VOICE_RELEASE_KEY
 $thumbprint = $env:WINDOWS_SIGNING_THUMBPRINT
-if ($env:VOICE_REQUIRE_SIGNING -eq '1' -and (!$releaseKey -or !$thumbprint)) {
+if ($StageForSignPath -and (!$releaseKey -or $thumbprint)) {
+    throw 'SignPath staging requires a release verification key and an unsigned input.'
+}
+if ($env:VOICE_REQUIRE_SIGNING -eq '1' -and (!$releaseKey -or (!$thumbprint -and !$StageForSignPath))) {
     throw 'A Windows release requires a signing certificate and the release verification key.'
 }
 
@@ -32,13 +36,13 @@ function Invoke-Tool($Program, $Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "Build command failed ($LASTEXITCODE): $Program" }
 }
 
-function Find-SignTool {
-    $onPath = Get-Command signtool.exe -ErrorAction SilentlyContinue
+function Find-SdkTool($Name) {
+    $onPath = Get-Command $Name -ErrorAction SilentlyContinue
     if ($onPath) { return $onPath.Source }
     $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-    $found = Get-ChildItem $kits -Filter signtool.exe -Recurse -File |
+    $found = Get-ChildItem $kits -Filter $Name -Recurse -File |
         Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
-    if (!$found) { throw 'The Windows SDK signing tool is required.' }
+    if (!$found) { throw "Install $Name from the Windows SDK." }
     return $found.FullName
 }
 
@@ -62,17 +66,65 @@ try {
     $managerExe = Join-Path $temp 'voice-call-manager.exe'
     $trayExe = Join-Path $temp 'VoiceCallMCP.exe'
     $stagedMSI = Join-Path $temp $packageName
+    # Both executables carry the product and release version checked by SignPath.
+    $rc = Join-Path $temp 'manager.rc'
+    $res = Join-Path $temp 'manager.res'
+    $object = Join-Path $temp 'manager.syso'
+    $overlay = Join-Path $temp 'overlay.json'
+    $resourcePath = Join-Path $managerRoot "version_windows_$Arch.syso"
+    @"
+1 VERSIONINFO
+FILEVERSION $major,$minor,$build,0
+PRODUCTVERSION $major,$minor,$build,0
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Voice Call MCP\0"
+      VALUE "FileDescription", "Voice Call MCP Manager\0"
+      VALUE "FileVersion", "$msiVersion.0\0"
+      VALUE "OriginalFilename", "voice-call-manager.exe\0"
+      VALUE "ProductName", "Voice Call MCP\0"
+      VALUE "ProductVersion", "$Version\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
+"@ | Set-Content -LiteralPath $rc -Encoding ASCII
+    Invoke-Tool (Find-SdkTool 'rc.exe') @('/nologo', '/fo', $res, $rc)
+    Invoke-Tool 'llvm-cvtres.exe' @("/machine:$windowsArch", "/out:$object", $res)
+    @{ Replace = @{ $resourcePath = $object } } | ConvertTo-Json | Set-Content -LiteralPath $overlay -Encoding utf8NoBOM
     Push-Location $managerRoot
-    try { Invoke-Tool 'go' @('build', '-trimpath', "-ldflags=-X main.releaseKey=$releaseKey -X main.managerVersion=$Version", '-o', $managerExe, '.') }
+    try { Invoke-Tool 'go' @('build', '-trimpath', "-overlay=$overlay", "-ldflags=-X main.releaseKey=$releaseKey -X main.managerVersion=$Version", '-o', $managerExe, '.') }
     finally { Pop-Location }
 
     $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $native = Join-Path $managerRoot 'native\windows'
+    $metadata = Join-Path $temp 'AssemblyInfo.cs'
+    @"
+using System.Reflection;
+[assembly: AssemblyProduct("Voice Call MCP")]
+[assembly: AssemblyCompany("Voice Call MCP")]
+[assembly: AssemblyTitle("Voice Call MCP")]
+[assembly: AssemblyFileVersion("$msiVersion.0")]
+[assembly: AssemblyInformationalVersion("$Version")]
+"@ | Set-Content -LiteralPath $metadata -Encoding ASCII
     Invoke-Tool $compiler @('/nologo', '/utf8output', '/target:winexe', '/platform:anycpu', '/optimize+',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
-        "/out:$trayExe", (Join-Path $native 'Manager.cs'), (Join-Path $native 'Tray.cs'))
+        "/out:$trayExe", $metadata, (Join-Path $native 'Manager.cs'), (Join-Path $native 'Tray.cs'))
 
-    if ($thumbprint) { $signTool = Find-SignTool }
+    foreach ($exe in $managerExe, $trayExe) {
+        $info = (Get-Item -LiteralPath $exe).VersionInfo
+        if ($info.ProductName -cne 'Voice Call MCP' -or $info.ProductVersion -cne $Version) {
+            throw "Incorrect Windows product metadata in $exe."
+        }
+    }
+    if ($thumbprint) { $signTool = Find-SdkTool 'signtool.exe' }
     Sign-File $managerExe
     Sign-File $trayExe
     Invoke-Tool 'wix' @('build', '-arch', $windowsArch, '-d', "MsiVersion=$msiVersion", '-d', "ReleaseVersion=$Version",
