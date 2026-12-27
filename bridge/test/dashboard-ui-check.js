@@ -11,7 +11,7 @@ import { questionTimeout } from '../src/admin/clients.js';
 import { equipmentData, extensionSetup } from '../src/admin/equipment.js';
 import { storagePanel } from '../src/admin/manager.js';
 import { deviceStatus, reachable } from '../src/admin/pbx.js';
-import { callTable, tasks } from '../src/admin/directory.js';
+import { callTable, tasks, voicemailList } from '../src/admin/directory.js';
 
 const dir = testDataDir();
 process.env = {
@@ -170,6 +170,12 @@ const mailbox = String(callTable(['received','empty'].map(voicemailState => ({
   id:voicemailState, status:'completed', direction:'inbound', voicemailState, number:'1003', createdAt:new Date().toISOString()
 }))));
 assert.match(mailbox,/Voicemail.*Message saved.*Voicemail.*No transcript/s);
+const voicemailRow = {id:'vm', createdAt:new Date().toISOString(), name:'Caller', preview:'<private> & message'};
+const unread = voicemailList([voicemailRow],{mailbox:'all'}).join('');
+assert.match(unread,/unread-dot.*&lt;private&gt; &amp; message.*data-do="markRead"/s);
+const seen = voicemailList([{...voicemailRow, voicemailReadAt:'today'}],{mailbox:'all'}).join('');
+assert.doesNotMatch(seen,/unread-dot/);
+assert.match(seen,/data-do="markUnread"/);
 const past = String(tasks([{id:'past',status:'completed',name:'Sample',objective:'Delivery & <pickup>',last_inbound:Date.now()}]));
 assert.match(past,/Delivery &amp; &lt;pickup&gt;.*Called /s);
 assert.doesNotMatch(past,/Deadline/);

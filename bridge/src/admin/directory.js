@@ -8,6 +8,29 @@ export const avatar = (name, direction) => html`<span class="avatar tone${(name?
 
 const lineName = (id, name) => name || (id === 'android' ? 'Android' : id === 'landline' ? 'Landline' : id ? 'Former gateway' : '');
 const voicemailLabels = { received:'Message saved', empty:'No transcript', removed:'Transcript removed' };
+const unreadDot = html`<span class="unread-dot" role="img" aria-label="Unread"></span>`;
+export function voicemailList(rows, query) {
+  if (!rows.length) return empty(query.search ? 'No matching voicemails.' : query.mailbox === 'unread' ?
+    'No unread voicemails.' : query.mailbox === 'read' ? 'No read voicemails.' : 'No voicemails yet.');
+  return rows.map(row => {
+    const unread = !row.voicemailReadAt;
+    const action = unread ? 'Mark as read' : 'Mark as unread';
+    const name = row.name || row.number || 'Withheld';
+    return html`<div class="voicemail-row ${unread ? 'unread' : ''}">
+      <button type="button" class="voicemail-open" data-do="call" data-id="${row.id}">
+        ${avatar(row.name)}
+        <span class="voicemail-copy">
+          <span class="voicemail-from">${unread ? unreadDot : ''}<span>${name}</span></span>
+          <small>${[row.name && row.number,row.gatewayName].filter(Boolean).join(' · ')}</small>
+          <span class="voicemail-preview">${row.preview}</span>
+        </span>
+        <time datetime="${row.createdAt}">${stamp(row.createdAt)}</time>
+      </button>
+      <button type="button" class="icon" data-do="${unread ? 'markRead' : 'markUnread'}" data-id="${row.id}"
+        aria-label="${action} · ${name}" title="${action}">${icon(unread ? 'envelopeOpen' : 'envelope')}</button>
+    </div>`;
+  });
+}
 export function callTable(rows, query, gateways = []) {
   if (!rows.length) return empty(query?.search || query?.status || query?.direction || query?.gateway || query?.recent ? 'No calls match these filters.' : 'No calls yet.');
   const headings = [['name','Contact'],['direction','Direction'],['gateway','Gateway'],['createdAt','Time'],['duration','Length'],['status','Status']];
@@ -15,7 +38,7 @@ export function callTable(rows, query, gateways = []) {
     ${query ? html`<thead><tr>${headings.map(([key,label]) => html`<th class="${key}" aria-sort="${query.sort !== key ? 'none' : query.ascending ? 'ascending' : 'descending'}">
       <button data-do="sort" data-id="${key}">${label}${query.sort === key ? icon(query.ascending ? 'up' : 'down') : ''}</button></th>`)}<th aria-label="Actions"></th></tr></thead>` : ''}
     <tbody>${rows.map(row => html`<tr>
-      <td class="name"><div class="row">${avatar(row.name,row.direction)}<div>${link(row.name || row.number || 'Withheld','call',row.id)}
+      <td class="name"><div class="row">${avatar(row.name,row.direction)}<div>${row.voicemailState === 'received' && !row.voicemailReadAt ? unreadDot : ''}${link(row.name || row.number || 'Withheld','call',row.id)}
         <small>${[row.voicemailState ? 'Voicemail' : !query ? human(row.direction) : '',row.name && row.number].filter(Boolean).join(' · ')}</small></div></div></td>
       ${query ? html`<td class="direction">${human(row.direction)}</td>
         <td class="gateway">${lineName(row.gateway,row.gatewayName || gateways.find(g=>g.id===row.gateway)?.name) || '—'}</td>` : ''}
@@ -37,7 +60,8 @@ export function callDetails({ call, gatewayName, carrier, questions, party, legs
     ${party.name ? html`<p class="muted">${number}</p>` : ''}
     <div class="row wrap">${party.contactId ? link('Edit contact','contact',party.contactId) :
       dialable(number) ? button('Add contact','newContact',number,'link','personAdd') : ''}
-      ${dialable(number) ? link('Expect a call','expect',number) : ''}</div>
+      ${dialable(number) ? link('Expect a call','expect',number) : ''}
+      ${message && call.outcome === 'voicemail' ? link('Mark as unread','markUnread',call.id) : ''}</div>
     <div class="row">${pill(call.status)} ${human(call.direction)} · ${stamp(call.createdAt)}</div>
     ${originalName && originalName !== party.name ? info('Contact at time of call',originalName) : ''}
     ${call.voicemail ? info('Voicemail', message || (call.outcome === 'voicemail_empty' ? 'No message was transcribed.' :

@@ -72,6 +72,10 @@ nav,#sections { display:grid; gap:4px }
 .nav,#logout { width:100%; border:none; border-radius:9px; color:#565765; gap:12px; text-align:left; background:none; padding:12px; justify-content:flex-start; font-size:14px; font-weight:500 }
 .nav:hover,#logout:hover { background:var(--soft); color:var(--ink) }
 .nav.current { color:#5638c1; font-weight:600; background:var(--tint) }
+#voicemailAlert { margin-left:auto; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; background:var(--accent); color:white; border-radius:14px; font-size:12px; font-weight:650; line-height:1.4; white-space:nowrap }
+#voicemailAlert .glyph { width:14px; height:14px }
+#menu { position:relative }
+#shell:has(#voicemailAlert:not([hidden])) #menu::after { content:""; position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 2px white }
 .settings-nav { position:relative }
 .settings-nav .nav { padding-right:46px }
 .pbx-alert { position:relative; margin-left:auto; width:34px; height:34px; padding:0; border:1px solid #f7d490; border-radius:10px; color:#894505; background:#fff1cf }
@@ -166,6 +170,21 @@ td.status { text-align:right }
 .history td.status { text-align:left }
 .history td.direction small { overflow-wrap:anywhere; max-width:170px }
 td.createdAt,td.duration { white-space:nowrap }
+.unread-dot { display:inline-block; background:var(--accent); width:8px; height:8px; border-radius:50%; flex:none; margin-right:7px; vertical-align:middle }
+.voicemail-row { display:flex; align-items:center; gap:8px; padding:0 var(--pad); background:white }
+.voicemail-row + .voicemail-row { border-top:1px solid var(--line) }
+.voicemail-row.unread { background:#faf9ff }
+.voicemail-row:hover { background:var(--soft) }
+.voicemail-open { flex:1; display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px; padding:18px 0; text-align:left; border:none; background:transparent; font-weight:400; font-size:14px }
+.voicemail-open:hover { background:transparent }
+.voicemail-open time { color:var(--muted); font-size:12.5px; white-space:nowrap }
+.voicemail-from { display:flex; align-items:center; font-weight:520 }
+.voicemail-from span:last-child,.voicemail-preview { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.voicemail-copy small { overflow-wrap:anywhere; margin-top:2px }
+.voicemail-copy small:empty { display:none }
+.voicemail-preview { display:block; margin-top:5px; color:var(--muted) }
+.unread .voicemail-from { font-weight:680 }
+.unread .voicemail-preview { color:var(--ink) }
 .avatar { position:relative; display:inline-grid; place-items:center; width:38px; height:38px; border-radius:50%; background:#f0f1f6; color:#5a6077; font-size:13px; font-weight:600; flex:none }
 .tone1 { background:#faecdf; color:#965526 }
 .tone2 { background:#e8efff; color:#395fa4 }
@@ -240,6 +259,8 @@ dialog .buttons { padding-top:10px }
 #notice.warning { background:#932e42 }
 @media (max-width:1220px) {
   :root { --rail:198px; --pad:18px }
+  .nav[data-id=voicemails] { gap:8px; padding-right:6px }
+  #voicemailAlert { padding-inline:5px; gap:2px }
   #page { padding-inline:24px }
   .settings-layout { grid-template-columns:210px minmax(0,1fr); gap:18px }
   .recent .row { gap:9px }
@@ -291,7 +312,11 @@ dialog .buttons { padding-top:10px }
   :root { --pad:14px }
   h1 { font-size:25px }
   .title { align-items:flex-start }
-  .title:has(#subtitle:not(:empty)) { flex-wrap:wrap }
+  .voicemail-open { grid-template-columns:minmax(0,1fr); gap:5px; padding-block:14px }
+  .voicemail-open .avatar { display:none }
+  .voicemail-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; overflow-wrap:anywhere }
+  .voicemail-open time { font-size:12px }
+  .title:has([data-id=voicemail]),.title:has(#subtitle:not(:empty)) { flex-wrap:wrap }
   .title:has(#actions:empty) #actions { display:none }
   h2 { font-size:16px }
   #page { padding-inline:12px }
@@ -376,6 +401,7 @@ dialog .buttons { padding-top:10px }
 @media (max-width:760px) { .picker[data-for=sectionPicker] { display:flex } }
 @media (max-width:560px) {
   #search .picker { width:100% }
+  #search .picker[data-for=mailbox] { max-width:100% }
   #search:not(:has([name=gateway])) .picker[data-for=period] { grid-column:1/-1; max-width:100% }
   .picker-options [role=option] { padding-block:12px; font-size:15px }
   .picker-popover .finder input { font-size:16px }

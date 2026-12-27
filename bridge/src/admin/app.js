@@ -1,7 +1,7 @@
 import { reviewCleanup, softwarePanel, storagePanel } from './manager.js';
 import { installPickers } from './picker.js';
 import { $, dateStyle, displayDate, html, values, human, icon, stamp, time, button, link, empty, pill, textArea, input, modal, finder, options } from './view.js';
-import { callTable, callDetails, directory, contactForm, contactInput, contactKind, numberRow, suggestion, tasks, taskDetails, expectForm, expectationData, expectationFields, endTask } from './directory.js';
+import { callTable, voicemailList, callDetails, directory, contactForm, contactInput, contactKind, numberRow, suggestion, tasks, taskDetails, expectForm, expectationData, expectationFields, endTask } from './directory.js';
 import { calendarPage, calendarEditor, periodFields, periodRow, readCalendar } from './calendar.js';
 import { equipmentEditor, equipmentFields, equipmentData, insertPrefix } from './equipment.js';
 import { routing, phoneNames, routeName, routeResult, ruleEditor, ruleVisibility, readRule } from './routing.js';
@@ -15,7 +15,7 @@ installPickers();
 const setupClaim = globalThis.location?.hash?.startsWith('#setup=') ? location.hash.slice(7) : '';
 if (setupClaim) history.replaceState(null,'',location.pathname);
 const pages = {
-  overview: 'Overview', calls: 'Call history', tasks: 'Expected calls', contacts: 'Contacts',
+  overview: 'Overview', calls: 'Call history', voicemails: 'Voicemails', tasks: 'Expected calls', contacts: 'Contacts',
   routing: 'Call routing', settings: 'Settings',
 };
 const subtitles = {
@@ -42,13 +42,21 @@ let query = initialQuery();
 for (const box of document.querySelectorAll('[data-brand]')) box.append($('#brand').content.cloneNode(true));
 const pbxAlert = html`<button type="button" class="pbx-alert" data-do="reviewPhones" hidden
   title="Review pending PBX changes" aria-label="Review pending PBX changes">${icon('bell')}</button>`;
+const voicemailAlert = html`<span id="voicemailAlert" hidden>${icon('bell')}<span></span></span>`;
+function showUnread(count) {
+  const badge = $('#voicemailAlert');
+  badge.hidden = !count;
+  badge.querySelector('span').textContent = count > 99 ? '99+' : String(count);
+  badge.parentElement.setAttribute('aria-label', count ? `Voicemails, ${count} unread` : 'Voicemails');
+  badge.parentElement.title = count ? `${count} unread voicemail${count===1 ? '' : 's'}` : '';
+}
 function showPbxAlert(pending) {
   document.querySelectorAll('.pbx-alert').forEach(button => button.hidden = !pending);
 }
 $('nav').innerHTML = html`${Object.entries(pages).map(([key,label]) => html`
   ${key === 'routing' ? html`<small class="caption">Manage</small>` : ''}
   ${key==='settings' ? html`<div class="settings-nav">${button(label,'page',key,'nav',key)}${pbxAlert}</div>` :
-    button(label,'page',key,'nav',key)}`)}`;
+    button(key==='voicemails' ? html`${label}${voicemailAlert}` : label,'page',key,'nav',key)}`)}`;
 $('header').append($('.pbx-alert').cloneNode(true));
 $('#menu').innerHTML = icon('menu');
 $('#logout').innerHTML = html`${icon('logout')} Sign out`;
@@ -60,6 +68,7 @@ function signOut() {
   clearTimeout(noticeTimer);
   signed = false;
   showPbxAlert(false);
+  showUnread(0);
   revision++;
   details.close();
   details.replaceChildren();
@@ -114,6 +123,7 @@ async function api(action, data = {}) {
   signal.throwIfAborted();
   if (response.status === 401) signOut();
   if (!response.ok) throw new Error(friendlyError(body.error || 'Request failed.'));
+  if (body?.unreadVoicemails !== undefined) showUnread(body.unreadVoicemails);
   if (action==='status') showPbxAlert(body.pendingPbx);
   else if (body?.system && typeof body.apply==='boolean') showPbxAlert(body.apply);
   const remaining = response.headers.get('X-Session-Remaining');
@@ -265,7 +275,7 @@ async function refresh() {
       else if (section==='updates' && $('#softwareStatus')) renderLive($('#softwareStatus'),softwarePanel(settings.manager));
       else if (section==='storage' && !details.open && $('#storageStatus')) renderLive($('#storageStatus'),storagePanel(settings.manager));
     }
-    else if (page === 'calls' && $('#results')) await loadCalls();
+    else if ((page === 'calls' || page === 'voicemails') && $('#results')) await loadCalls();
     else if (page === 'tasks' && !details.open) {
       const current = revision;
       const list = await api('tasks');
@@ -348,24 +358,34 @@ function promptChanges(form) {
 }
 
 function searchCalls() {
+  if (page === 'voicemails') query.mailbox ??= 'all';
   content.innerHTML = html`<section class="panel"><div class="panelhead wrap" id="search">
     ${finder('callSearch','Search names, numbers or call IDs',query.search)}
-    <div class="row wrap"><select name="period" aria-label="Call date">${options([['','All dates'],['recent','Last 24 hours']],query.recent ? 'recent':'')}</select>
+    ${query.mailbox ? html`<select name="mailbox" aria-label="Read status">
+      ${options([['all','All messages'],'unread','read'],query.mailbox)}</select>` :
+    html`<div class="row wrap"><select name="period" aria-label="Call date">${options([['','All dates'],['recent','Last 24 hours']],query.recent ? 'recent':'')}</select>
     <select name="direction" aria-label="Call type">${options([['','All call types'],'inbound','outbound','voicemail'],query.direction)}</select>
     <select name="status" aria-label="Call status">${options([['','All statuses'],['active','All active'],'completed','no_answer','busy','failed','rejected','answered','ringing','queued'],query.status)}</select>
     ${lastStatus?.gateways?.length ? html`<select name="gateway" aria-label="Gateway">${options([['','All gateways'],
       ...lastStatus.gateways.map(g=>[g.id,g.name])],query.gateway)}</select>` : ''}
-    </div></div><div id="results"></div></section>`;
+    </div>`}</div><div id="results"></div></section>`;
   return loadCalls();
 }
 
 async function loadCalls() {
   const seq = ++filterSeq;
+  const current = revision;
   const data = await api('history',query);
-  if (seq !== filterSeq || page !== 'calls') return;
-  const body = html`${callTable(data.rows,query,lastStatus?.gateways)}
-    <div class="bar"><small role="status">${data.rows.length ? 'Showing ' + (query.offset+1) + '–' + (query.offset+data.rows.length) : '0 calls'}</small>
-    ${query.recent || query.search || query.direction || query.gateway || query.status ? link('Clear filters','clear') : ''}
+  if (seq !== filterSeq || current !== revision) return;
+  if (query.mailbox && !data.rows.length && query.offset) {
+    query.offset = Math.max(0, query.offset-25);
+    return loadCalls();
+  }
+  const filtered = query.recent || query.search || query.direction || query.gateway || query.status ||
+    (query.mailbox && query.mailbox !== 'all');
+  const body = html`${query.mailbox ? voicemailList(data.rows,query) : callTable(data.rows,query,lastStatus?.gateways)}
+    <div class="bar"><small role="status">${data.rows.length ? 'Showing ' + (query.offset+1) + '–' + (query.offset+data.rows.length) : query.mailbox ? '0 messages' : '0 calls'}</small>
+    ${filtered ? link('Clear filters','clear') : ''}
     <div class="row">${query.offset ? button('Previous','previous') : ''}${data.more ? button('Next','next') : ''}</div></div>`;
   renderLive($('#results'),body);
 }
@@ -401,7 +421,8 @@ async function navigate(next, force = false, filters = {}) {
     if (lastStatus) overview(lastStatus);
     return refresh();
   }
-  if (page === 'calls') return searchCalls();
+  if (page === 'voicemails') actions.innerHTML = button('Voicemail settings','goSettings','voicemail','','settings');
+  if (page === 'calls' || page === 'voicemails') return searchCalls();
   const data = await api(page==='routing' ? 'settings' : page);
   if (current !== revision) return;
   if (page === 'tasks') renderLive(content, tasks(data));
@@ -587,10 +608,15 @@ function edited(row) {
   if ($('.savebar .error')) $('.savebar .error').textContent = '';
 }
 
+async function updateVoicemail(id,read) {
+  await api('saveVoicemailRead',{id,read});
+  if (!streaming && socket?.readyState !== WebSocket.OPEN) await refresh();
+}
+
 async function action(name,id,target) {
   switch (name) {
     case 'page': return navigate(id);
-    case 'voicemails': return navigate('calls',false,{direction:'voicemail'});
+    case 'voicemails': return navigate('voicemails');
     case 'gatewayRouting':
       selectedLine = id;
       routeTab = lastStatus?.gateways?.find(g=>g.id===id)?.incoming ? 'inbound' : 'outbound';
@@ -751,7 +777,23 @@ async function action(name,id,target) {
     case 'removeEntry':
       edited(target.closest('.setting'));
       return target.closest('.entry').remove();
-    case 'call': return callDetails(await api('call',{id}));
+    case 'call': {
+      const current = revision;
+      const data = await api('call',{id});
+      if (current !== revision) return;
+      callDetails(data);
+      const {call} = data;
+      if (call.voicemail && call.outcome === 'voicemail' && !call.voicemailReadAt &&
+          call.transcript.some(entry => entry.role === 'caller' && entry.text.trim())) {
+        await updateVoicemail(id,true);
+      }
+      return;
+    }
+    case 'markRead':
+    case 'markUnread':
+      await updateVoicemail(id,name==='markRead');
+      if (details.contains(target)) details.close();
+      return;
     case 'next': query.offset += 25; return loadCalls();
     case 'previous': query.offset = Math.max(0,query.offset-25); return loadCalls();
     case 'clear': query = initialQuery(); return searchCalls();
@@ -1022,14 +1064,17 @@ document.addEventListener('input', ({target}) => {
   }
   if (target.closest('#search')) {
     query.search = $('#callSearch').value;
-    query.recent = !!$('#search [name=period]').value;
-    query.status = $('#search [name=status]').value;
-    query.direction = $('#search [name=direction]').value;
-    query.gateway = $('#search [name=gateway]')?.value || '';
+    if (page === 'voicemails') query.mailbox = $('#search [name=mailbox]').value;
+    else {
+      query.recent = !!$('#search [name=period]').value;
+      query.status = $('#search [name=status]').value;
+      query.direction = $('#search [name=direction]').value;
+      query.gateway = $('#search [name=gateway]')?.value || '';
+    }
     query.offset = 0;
     filterSeq++;
     clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => { if (page === 'calls') loadCalls().catch(report); },130);
+    filterTimer = setTimeout(() => { if (page === 'calls' || page === 'voicemails') loadCalls().catch(report); },130);
   } else if (target.id === 'contactSearch' || target.name === 'accessFilter') {
     const rows = document.querySelectorAll('.contact');
     const term = $('#contactSearch').value.trim().toLowerCase();

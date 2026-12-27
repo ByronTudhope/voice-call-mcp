@@ -219,13 +219,32 @@ try {
   assert(gatewayCalls.rows.every((row:{gateway:string})=>row.gateway==='android'));
   assert.equal((await (await post('status')).json()).hourly.reduce((a:number,b:number) => a+b),29);
   assert.equal((await post('history',{sort:'unexpected'})).status,400);
-  for (const outcome of ['voicemail','voicemail_empty']) {
-    writeCall(db, { id:outcome, createdAt:new Date().toISOString(), direction:'inbound', status:'completed',
-      remoteParty:'1003', voicemail:true, outcome, transcript:[], summary:'Private test detail' },null);
-  }
+  const voicemailRecord = { id:'call_20261220120100_abc123', createdAt:new Date().toISOString(), direction:'inbound' as const,
+    status:'completed' as const, remoteParty:'1003', voicemail:true, outcome:'voicemail', summary:'Private test detail',
+    transcript:[{role:'assistant' as const, text:'Leave a message', t:new Date().toISOString()},
+      {role:'caller' as const, text:'Synthetic caller text', t:new Date().toISOString()}] };
+  writeCall(db,voicemailRecord,null);
+  writeCall(db,{...voicemailRecord, id:'empty', outcome:'voicemail_empty', transcript:[]},null);
   const messages = await (await post('history',{direction:'voicemail',sort:'createdAt'})).json();
   assert.deepEqual(messages.rows.map((row:{voicemailState:string})=>row.voicemailState).sort(),['empty','received']);
-  assert(!JSON.stringify(messages).includes('Private test detail'));
+  assert(!JSON.stringify(messages).includes('Private test detail') && !JSON.stringify(messages).includes('Synthetic caller text'));
+  const inbox = async (mailbox:string) => (await (await post('history',{mailbox})).json()).rows;
+  const setRead = (read:boolean,id=voicemailRecord.id) => post('saveVoicemailRead',{id,read});
+  assert.equal((await (await post('status')).json()).unreadVoicemails,1);
+  const unread = await inbox('unread');
+  assert.equal(unread.length,1);
+  assert.equal(unread[0].preview,'Synthetic caller text');
+  assert.equal((await setRead(true,'empty')).status,400);
+  assert.equal((await setRead(true,'call_20261220120000_000000')).status,400);
+  assert.equal((await (await setRead(true)).json()).unreadVoicemails,0);
+  writeCall(db,voicemailRecord,null); // a late call save must not reset read status
+  assert.equal((await inbox('unread')).length,0);
+  assert.equal((await inbox('read')).length,1);
+  assert.ok((await (await post('call',{id:voicemailRecord.id})).json()).call.voicemailReadAt);
+  assert.equal((await (await setRead(false)).json()).unreadVoicemails,1);
+  db.prepare('UPDATE call_records SET content_removed_at=? WHERE id=?').run(new Date().toISOString(),voicemailRecord.id);
+  assert.equal((await inbox('all')).length,0);
+  assert.equal((await (await post('status')).json()).unreadVoicemails,0);
   assert.equal((await post('deleteContact', { id: saved.id })).status, 200);
   const plan = { number:'+14155550123', objective:'Confirm timing for order 123456', request:{
     purpose:'Delivery time', permitted_actions:['Choose a slot'], constraints:'No fees', expires_in_hours:3,

@@ -5,6 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Add a Voicemails inbox with message previews, an unread count in the sidebar and read status shared across browsers.
 - Play the voicemail beep directly on the caller’s Asterisk channel after the greeting. Fall back to a separate audio cue if the PBX rejects playback.
 - Start listening for voicemail even if a playback notification is missing.
 - Filter call history by voicemail and read the caller’s message at the top of call details.

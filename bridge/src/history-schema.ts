@@ -165,7 +165,10 @@ export function writeCall(db: DatabaseSync, r: HistoryWrite, markdown: string | 
     config_version_id,event_agent_id,routing_snapshot,ringing_at,answered_at,ended_at,original_name,gateway_name,metadata)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,
       contact_id=excluded.contact_id,expected_call_id=excluded.expected_call_id,ringing_at=excluded.ringing_at,
-      answered_at=excluded.answered_at,ended_at=excluded.ended_at,metadata=excluded.metadata`).run(
+      answered_at=excluded.answered_at,ended_at=excluded.ended_at,
+      -- A later call save must preserve the dashboard's read marker.
+      metadata=CASE WHEN json_extract(call_records.metadata,'$.voicemailReadAt') IS NULL THEN excluded.metadata
+        ELSE json_set(excluded.metadata,'$.voicemailReadAt',json_extract(call_records.metadata,'$.voicemailReadAt')) END`).run(
     r.id,r.createdAt,r.direction,r.status,r.destination ?? null,r.remoteParty ?? null,r.gateway ?? null,r.contactId ?? null,
     r.callbackTaskId ?? null,r.decision?.versionId ?? null,r.decision?.recipientId ?? null,decisionJson(r.decision),
     r.ringingAt ?? null,r.answeredAt ?? null,r.endedAt ?? null,caller?.name ?? r.decision?.contactName ?? null,
