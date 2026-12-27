@@ -17,7 +17,11 @@ $entry
 EOF
 [ "$uid" = "$actual_uid" ] || exit 0
 case "$home" in /*) ;; *) exit 0 ;; esac
-[ -f "$home/.config/Voice Call MCP/installation.json" ] || exit 0
+# The manager can already be running or enabled at login before the owner
+# finishes installing the application and writes the first inventory.
+state="$home/.config/Voice Call MCP"
+[ -f "$state/installation.json" ] || [ -f "$state/.service" ] ||
+    [ -L "$home/.config/systemd/user/default.target.wants/voice-call-manager.service" ] || exit 0
 
 as_owner() {
     runuser -u "$account" -- /usr/bin/env -i HOME="$home" USER="$account" LOGNAME="$account" \

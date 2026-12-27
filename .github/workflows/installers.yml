@@ -1,0 +1,48 @@
+name: Installers
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/installers.yml'
+      - 'manager/**'
+      - 'scripts/ci-install-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    name: Install, upgrade and remove (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: manager/go.mod
+          cache: false
+      - name: Exercise DEB and RPM packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rpm
+          bash scripts/ci-install-linux.sh
+      - name: Exercise the per-user MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install wix --version 6.0.2 --tool-path "$env:RUNNER_TEMP\voice-wix"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install WiX.' }
+          $env:PATH = "$env:RUNNER_TEMP\voice-wix;$env:PATH"
+          ./scripts/ci-install-windows.ps1
