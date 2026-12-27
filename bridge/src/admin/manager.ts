@@ -17,6 +17,7 @@ const statusSchema=z.object({
   app:component, pbx:component, manager:component, address:z.string(), mediaPort:z.int().min(1024).max(65535).optional(), policy,
   result:z.string().optional(), checkedAt:z.string().optional(), busy:z.string().optional(),
   storage:z.object({images:bytes, phone:bytes, previous:bytes, data:bytes, history:bytes.nullable(),
+    unmeasured:z.array(z.enum(['images','phone','previous','obsolete'])).optional(),
     temporary:bytes, obsolete:bytes, measured:z.boolean(), logs:bytes.nullable(), shared:z.boolean(), rollback:z.boolean(), rollbackBytes:bytes.optional(), checkedAt:z.string()}).optional(),
 });
 type Status=z.infer<typeof statusSchema>;

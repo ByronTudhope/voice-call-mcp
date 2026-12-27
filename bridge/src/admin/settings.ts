@@ -2,7 +2,8 @@ import { attachKeys, sharedVoiceKey } from '../voice-keys.ts';
 import { voiceLibrary, saveProfile, selectedProfile } from '../profiles.ts';
 import { retentionPolicy } from './history.ts';
 import { countryRegions } from '../gateways.ts';
-import { missingRule, unlinkedRoutes } from '../system-store.ts';
+import { hasManager } from './manager.ts';
+import { missingRule, phoneSettings, unlinkedRoutes } from '../system-store.ts';
 import { readPlan } from '../schedules.ts';
 import { voiceProviders } from '../voice-catalog.ts';
 import { publicEquipment, equipment, editEquipment, discardEquipment } from './equipment.ts';
@@ -39,7 +40,25 @@ const defaults: Record<string, string> = {
 };
 
 const managedKeys = () => readDocument<string[]>('dashboard-keys') ?? [];
-export const pendingDraft = () => deploymentDraft(database(), draftPath());
+const phoneChange = (key:string) => phoneSettings.has(key) || settingKeys.has(key) || key==='XAI_API_KEY';
+function keepChanges(draft:Draft, keep:(key:string)=>boolean) {
+  for (const key of Object.keys(draft.changes)) if (!keep(key)) {
+    delete draft.changes[key];
+    delete draft.expected[key];
+  }
+  return draft;
+}
+
+export function pendingDraft() {
+  const draft = deploymentDraft(database(),draftPath());
+  // Older desktop builds offered the container bind address as a user setting.
+  // A reset to the already published loopback endpoint needs no deployment.
+  if (hasManager() && process.env.MCP_LISTEN_HOST==='0.0.0.0' && draft.changes.MCP_LISTEN_HOST==='127.0.0.1') {
+    delete draft.changes.MCP_LISTEN_HOST;
+    delete draft.expected.MCP_LISTEN_HOST;
+  }
+  return draft;
+}
 const undoKey = randomBytes(32);
 const credentialPairs = [
   ['CALL_WEBHOOK_URL','CALL_WEBHOOK_SECRET'], ['XAI_REALTIME_URL','XAI_API_KEY'], ['ARI_URL','ARI_PASSWORD'],
@@ -73,10 +92,10 @@ export function settingsView() {
     if (!value && fallback && !['PSTN_NATIONAL_PREFIX','HANDOFF_ALLOWED_MODES','OUTBOUND_GREET_WAIT_MS'].includes(key)) value = fallback;
     if (value && options?.includes('false')) value = /^(1|true|yes|on)$/i.test(value) ? 'true' : 'false';
     return { ...field, ...(field.secret ? {} : { value, fallback }), configured: !!raw, source, pending,
-      deployment: key in changes, ...(key in changes ? { undo: undoVersion(key,draft,env), undoFields:undoFields(key,draft) } : {}) };
+      deployment: key in changes, hostOnly: key in changes && !phoneChange(key), ...(key in changes ? { undo: undoVersion(key,draft,env), undoFields:undoFields(key,draft) } : {}) };
   });
   const system = publicEquipment({ ...env, ...changes }, env);
-  const apply = system.pending || Object.keys(changes).length > 0;
+  const apply = system.pending || Object.keys(changes).some(phoneChange);
   const restart = system.pending || rows.some(f => f.pending);
   const pbx = system.pending || rows.some(f => f.pending && f.pbx);
   const preferencesPending = rows.some(f => f.pending && (settingKeys.has(f.key) || f.key==='XAI_API_KEY') && !(f.key in changes));
@@ -207,6 +226,9 @@ export function saveSettings(changes: Record<string, string>, previousSchedule?:
     for (const rule of readPlan(changes.INBOUND_SCHEDULE).rules) if (rule.profileId) selectedProfile(undefined,undefined,rule.profileId);
   }
   if ('XAI_API_KEY' in changes) attachKeys(database(),config.dataDir);
+  if (hasManager() && ['MCP_LISTEN_HOST','MCP_LISTEN_PORT','DASHBOARD_PORT','DASHBOARD_ORIGIN','DASHBOARD_LAN_ENABLED'].some(key=>key in changes)) {
+    throw new Error('The installation manager sets the dashboard and MCP addresses.');
+  }
   if ('COMPOSE_PROJECT_NAME' in changes) throw new Error('The installation name is managed by the host.');
   return updateDraft(() => {
     if (previous) {
@@ -300,7 +322,7 @@ export function activatePreferences() {
 }
 
 export function installationSettings(overrides:NodeJS.ProcessEnv = {}, includeDraft = true) {
-  const draft = includeDraft ? pendingDraft() : {changes:{},expected:{}} as Draft;
+  const draft = includeDraft ? keepChanges(pendingDraft(),phoneChange) : {changes:{},expected:{}} as Draft;
   const active = effective(preferences());
   for (const [key,value] of Object.entries(draft.changes)) {
     if (active[key] !== value && fingerprint(active[key]) !== draft.expected[key]) {
@@ -328,5 +350,15 @@ export function commitPhonePreferences(changes:Record<string,string>) {
     }
   }
   saveDocument('dashboard-keys', JSON.stringify([...managed]));
-  database().prepare("DELETE FROM documents WHERE key='deployment'").run();
+  const remaining = keepChanges(pendingDraft(),key=>!phoneChange(key));
+  // saveDraft separates credentials from the main database. The credential
+  // file is updated only after the phone transaction commits.
+  saveDraft(remaining);
+}
+
+export function finishPhoneCredentials() {
+  const file = draftPath();
+  const secrets = keepChanges(readDraft(file),key=>!phoneChange(key) && fields.some(field=>field.key===key && field.secret));
+  writeCredentials(file,secrets);
+  if (fs.existsSync(oldDraft(file))) fs.unlinkSync(oldDraft(file));
 }

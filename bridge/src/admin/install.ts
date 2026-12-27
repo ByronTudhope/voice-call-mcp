@@ -3,14 +3,13 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { Ari } from '../ari.ts';
 import type { CallManager } from '../calls.ts';
-import { config, settingKeys } from '../config.ts';
+import { config } from '../config.ts';
 import { startMediaServer } from '../media.ts';
 import { renderPhones } from '../render-phones.ts';
 import { PhoneSetupError } from '../pbx-generation.ts';
 import { transaction } from '../store.ts';
 import { incompleteAccounts, installSystem, phoneSettings, unlinkedRoutes } from '../system-store.ts';
-import { clearDraft, draftFile } from './fields.ts';
-import { activatePreferences, commitPhonePreferences, installationSettings, settingsView } from './settings.ts';
+import { activatePreferences, commitPhonePreferences, finishPhoneCredentials, installationSettings, settingsView } from './settings.ts';
 import { applyManagedPbx, isManagedPbx, managedInstaller } from './pbx.ts';
 
 export { PhoneSetupError };
@@ -89,8 +88,6 @@ export async function applyPhones(calls:CallManager, ari:Ari, version:string) {
     const runtime:Record<string,string> = {PHONE_SYSTEM_REVISION:system.revision};
     for (const [key,value] of Object.entries(draft.changes)) {
       if (phoneSettings.has(key)) runtime[key] = value;
-      else if (!settingKeys.has(key) && key!=='XAI_API_KEY')
-        throw new PhoneSetupError('Undo unrelated installation changes before applying phone settings.');
     }
     server = new Ari(next.ariUrl,next.ariUser,next.ariPassword,next.ariApp);
     if (config.ariPassword && ari.base !== server.base) await checkIdle(ari);
@@ -117,7 +114,7 @@ export async function applyPhones(calls:CallManager, ari:Ari, version:string) {
     },runtime));
     restore = undefined;
     Object.assign(process.env,runtime);
-    clearDraft(join(config.dataDir,draftFile));
+    finishPhoneCredentials();
     const result = activatePreferences();
     if (media) { ari.emit('mediaReady',media); media = undefined; }
     ari.reconnect(server,system.revision);

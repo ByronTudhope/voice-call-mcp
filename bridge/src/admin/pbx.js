@@ -1,14 +1,32 @@
-import { html, button, modal, input, info, stamp } from './view.js';
+import { html, button, modal, input, icon, stamp } from './view.js';
 
 const statusLabels = {
   running:'Running', stopped:'Stopped', absent:'Not installed', unhealthy:'Needs attention',
 };
 
-function registered(devices, stale) {
-  return devices.map(device=>html`<div class="line">
-    <strong>${[device.name,device.number].filter(Boolean).join(' · ') || device.id}</strong>
-    <span>${stale ? 'Unknown' : device.channels ? 'In use' : device.state === 'online' ? 'Registered' : 'Not registered'}</span>
-  </div>`);
+function deviceList(settings,status,kind) {
+  const extensions = kind==='extensions';
+  const items = settings.system[kind];
+  const live = (extensions ? status?.devices : status?.gateways) ?? [];
+  return html`<section class="pbx-devices">
+    <div class="bar"><h3>${extensions?'Extensions':'Gateways'}</h3>
+      ${button(extensions?'Add extension':'Add gateway','equipment',kind,'link','add')}</div>
+    ${items.map(item=>{
+      const device = live.find(d=>extensions ? d.extensionId===item.id || d.number===item.number : d.id===item.id);
+      const pending = settings.system.changes?.some(c=>c.collection===kind && c.id===item.id);
+      const stale = !settings.pbx.connected || status?.stale || !status;
+      const online = !stale && (device?.state==='online' || !!device?.channels);
+      const label = extensions ? 'Ext. '+item.number :
+        item.kind==='android' ? 'Android' : 'Landline';
+      const state = pending ? 'Pending changes' : !extensions && !item.incoming && !item.outgoing ? 'Off' :
+        stale ? 'Unknown' : device?.channels ? 'In use' : online ? 'Registered' : 'Not registered';
+      return html`<button type="button" class="line device" data-do="equipment" data-id="${kind}:${item.id}:setup">
+        <span class="row"><span class="phone-icon">${icon(extensions || item.kind==='android'?'device':'calls')}</span>
+          <span><span class="device-name">${item.name}</span><small>${label}${device?.provider?' · '+device.provider:''}</small></span></span>
+        <span class="state"><i class="signal ${online && !pending?'':'lost'}"></i>${state}${icon('next')}</span>
+      </button>`;
+    })}
+  </section>`;
 }
 
 export function phoneServerPanel(settings, status) {
@@ -18,42 +36,40 @@ export function phoneServerPanel(settings, status) {
   const existing = p.mode === 'external';
   const progress = p.operation?.state === 'running';
   const running = !p.managerConnected ? 'Unknown' : statusLabels[p.managerState];
+  const server = managed ? ['Managed Asterisk',p.version].filter(Boolean).join(' ') : existing ? 'Existing Asterisk' : 'No phone server configured';
+  const canManage = (managed || p.recoveryPending) && p.managerConnected;
+  const present = managed && p.managerState!=='absent';
+  const showDevices = managed || existing || settings.system.extensions.length || settings.system.gateways.length;
   return html`
     <div class="panelhead wrap"><h2>Phone server/PBX</h2>
-      <span class="state"><i class="signal ${p.connected?'':'lost'}"></i>${p.connected?'Connected':'Offline'}</span>
+      <span class="state"><i class="signal ${p.connected?'':'lost'}"></i>${p.connected?'Connected':managed && running!=='Running'?running:'Offline'}</span>
     </div>
-    <div class="stack padded">
-      ${info('Server',managed?'Managed Asterisk':existing?'Existing Asterisk':p.mode==='detached'?'Phone server removed':'No phone server configured')}
-      ${managed ? info('Service',running) : ''}
-      ${info('Device address',p.address)}
-      ${existing && p.mediaPort ? info('Audio tunnel on this computer','127.0.0.1:'+p.mediaPort) : ''}
-      ${managed && p.version ? info('Asterisk version',p.version) : ''}
-      ${p.revision && p.connected && !p.revisionMismatch ? info('Installed configuration',p.revision) : ''}
-      ${p.revisionMismatch ? html`<p class="notice">Calls are paused while the phone server and bridge have different configuration versions.</p>` : ''}
-      ${managed && p.audioCheckedAt ? info('Last internal audio check',stamp(p.audioCheckedAt,true)) : ''}
-      ${p.recoveryPending ? html`<p class="notice">A phone server operation was interrupted. Use Repair to recover the last verified settings.</p>` : ''}
-      ${progress ? html`<p id="pbxProgress" role="status">${p.operation.step}</p>` : p.operation?.state==='failed'
-        ? html`<p id="pbxProgress" class="error" role="alert">${p.operation.error}</p>` : html`<p id="pbxProgress" role="status" hidden></p>`}
-      ${!p.managerConnected ? html`<p class="muted">Open Voice Call MCP on this computer to manage Asterisk.</p>` : ''}
-      <div class="buttons wrap">
-        ${!progress && (!managed || p.managerState==='absent') && p.managerConnected && !p.recoveryPending ?
-          button('Create phone server','openManagedPbx','','primary','add') : ''}
-        ${!progress && !existing && p.managerState==='absent' && !p.recoveryPending ?
-          button('Connect existing phone server','openExternalPbx') : !progress && existing ?
-          button('Change connection','openExternalPbx') : ''}
-        ${!progress && (managed || p.recoveryPending) && p.managerConnected ?
-          html`${managed && p.managerState!=='absent' ? button('Restart','restartManagedPbx','','','refresh') : ''}
-          ${button(p.recoveryPending?'Retry recovery':'Repair','repairManagedPbx')}
-          ${managed && p.managerState!=='absent' ? button('Remove phone server','removeManagedPbx','','danger') : ''}` : ''}
-        ${managed && p.connected && !progress ? button('Test internal audio','testManagedPbx') : ''}
+    <div class="pbx-summary padded stack">
+      <div class="row wrap"><div><strong>${server}</strong>
+        ${p.address ? html`<small>${p.address}</small>`:''}
+        ${existing && p.mediaPort ? html`<small>Audio tunnel · 127.0.0.1:${p.mediaPort}</small>`:''}
       </div>
-      ${p.connected ? html`<div class="row wrap">${button('Add extension','equipment','extensions','link','add')}
-        ${button('Add gateway','equipment','gateways','link','add')}</div>` : ''}
+      ${managed && p.connected && !progress ? button('Test internal audio','testManagedPbx','','','activity') : ''}
+      </div>
+      ${managed && p.audioCheckedAt ? html`<small>Audio verified ${stamp(p.audioCheckedAt,true)}</small>` : ''}
+      ${p.revisionMismatch ? html`<p class="notice">Calls paused. The phone server and dashboard have different settings.</p>` : ''}
+      ${p.recoveryPending ? html`<p class="notice">Setup was interrupted. Use Repair to restore the last working settings.</p>` : ''}
+      ${progress ? html`<p id="pbxProgress" role="status">${p.operation.step}</p>` : p.operation?.state==='failed' && !(p.operation.action==='Apply phone configuration' && settings.apply)
+        ? html`<p id="pbxProgress" class="error" role="alert">${p.operation.error}</p>` : ''}
+      ${!p.managerConnected ? html`<p class="muted">Open Voice Call MCP on this computer to manage Asterisk.</p>` : ''}
+      ${!progress && (!present || existing) && !p.recoveryPending ? html`<div class="row wrap">
+        ${p.managerConnected ? button('Create phone server','openManagedPbx','','primary','add') : ''}
+        ${!existing && p.managerState==='absent' ? button('Connect existing phone server','openExternalPbx') :
+          existing ? button('Change connection','openExternalPbx') : ''}
+      </div>` : ''}
     </div>
-    ${status?.devices?.length ? html`<details><summary>Extensions · ${status.devices.length}</summary>
-      ${registered(status.devices.map(d=>({...d,name:status.deviceNames?.[d.id]})),status.stale || !p.connected)}</details>` : ''}
-    ${status?.gateways?.length ? html`<details><summary>Gateways · ${status.gateways.length}</summary>
-      ${registered(status.gateways,status.stale || !p.connected)}</details>` : ''}`;
+    ${showDevices ? html`${deviceList(settings,status,'extensions')}${deviceList(settings,status,'gateways')}` : ''}
+    ${!progress && canManage ? html`<details class="advanced pbx-controls" ${p.recoveryPending?'open':''}>
+      <summary>Server controls</summary><div class="row wrap padded">
+        ${present ? button('Restart','restartManagedPbx','','','refresh') : ''}
+        ${button(p.recoveryPending?'Retry recovery':'Repair','repairManagedPbx')}
+        ${present ? button('Remove phone server','removeManagedPbx','','danger') : ''}
+      </div></details>` : ''}`;
 }
 
 export function phoneServerEditor(settings, managed) {

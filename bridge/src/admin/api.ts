@@ -10,6 +10,7 @@ import { database, saveDocument } from '../store.ts';
 import { readOperatorRules } from '../operator.ts';
 import { listContacts, listSuggestions, saveContact, removeDashboardContact, editDashboardContact, access, reviewSuggestion } from '../phone-book.ts';
 import { expectationSchema, expectCall, listCallbacks } from '../callbacks.ts';
+import { pendingExtensions } from '../system-store.ts';
 import { legacySystem } from '../phone-system.ts';
 import { previewLocal, previewSchedule } from '../schedules.ts';
 import { gatewayCurrency, availableGateways, chooseGateway, permitsNumber, screeningFor } from '../gateways.ts';
@@ -183,7 +184,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
           return {id,name,incoming,outgoing,state:device?.state,channels:device?.channels};
         });
         return {
-          revisionMismatch:ari.revisionMismatch, draftRoutes:!!draft?.system, devices:phones, deviceNames, phoneNames, gateways, aliases: names, dateFormat:config.dateFormat, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
+          revisionMismatch:ari.revisionMismatch, draftRoutes:!!draft?.system, pendingPhones:pendingExtensions(config.dataDir), devices:phones, deviceNames, phoneNames, gateways, aliases: names, dateFormat:config.dateFormat, track: updateTrack(), refreshed, stale, connected: ari.connected, mode: config.mode, agent: config.agentName,
           maintenance: maintenanceLocked(), update: lastUpdateCheck(),
           active: calls.activeCount(), counts, hourly, callbacks: open?.n, timezone: config.timezone,
           recent: history(undefined, 7).rows,

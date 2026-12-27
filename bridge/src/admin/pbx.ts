@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Ari } from '../ari.ts';
 import type { CallManager } from '../calls.ts';
-import { config, log, settingKeys } from '../config.ts';
+import { config, log } from '../config.ts';
 import { maintenanceLocked } from '../maintenance.ts';
 import { database, transaction } from '../store.ts';
 import { managedPhoneAddress } from '../render-phones.ts';
@@ -14,8 +14,7 @@ import { testPbxAudio } from '../pbx-probe.ts';
 import { activateAttachedPhoneSettings, clearManagedPbxTransition, incompleteAccounts, loadPhoneSettings, phoneSettings,
   markManagedPbxRemoval, pendingManagedPbxRemoval, readDetachedPbxCredentials, readManagedPbxTransition, recordManagedApplyFailure,
   stageSystem, unlinkedRoutes, withPhoneSettings, writeManagedPbxTransition, type ManagedPbxTransition } from '../system-store.ts';
-import { clearDraft, draftFile } from './fields.ts';
-import { commitPhonePreferences, installationSettings, reloadPreferences, settingsView } from './settings.ts';
+import { commitPhonePreferences, finishPhoneCredentials, installationSettings, reloadPreferences, settingsView } from './settings.ts';
 import { hasManager, managerStatus, requestManager } from './manager.ts';
 
 const controlUrl = 'http://pbx:8088';
@@ -199,8 +198,6 @@ function selectRuntime(target:PbxControl, settings:PhoneSettings, rendering:stri
   const out:Record<string,string> = {};
   for (const [key,value] of Object.entries(settings.draft.changes)) {
     if (phoneSettings.has(key)) out[key] = value;
-    else if (!settingKeys.has(key) && key!=='XAI_API_KEY')
-      throw new PhoneSetupError('Undo unrelated installation changes before applying phone settings.');
   }
   return { ...out,
     ...(settings.env.HOST_LAN_IP ? {HOST_LAN_IP:settings.env.HOST_LAN_IP} : {}),
@@ -220,7 +217,7 @@ function saveRuntime(settings:PhoneSettings, runtime:Record<string,string>, useD
 
 function finishRuntime(useDraft:boolean) {
   reloadPreferences();
-  if (useDraft) clearDraft(join(config.dataDir,draftFile));
+  if (useDraft) finishPhoneCredentials();
   return settingsView();
 }
 

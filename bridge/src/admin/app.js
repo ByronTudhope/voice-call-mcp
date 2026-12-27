@@ -187,12 +187,15 @@ function renderLive(container, body) {
 function phoneLabel(device,name) {
   const {id,number,provider} = device;
   const secondary = [number && 'Ext. ' + number, provider].filter(Boolean).join(' · ') || id;
-  return html`<span><span class="device-name">${name}${icon('edit')}</span>
+  return html`<span><span class="device-name">${name}${icon(device.extensionId?'next':'edit')}</span>
     <small>${secondary}</small></span>`;
 }
 
 function overview(s) {
-  const online = s.devices.filter(d => d.state === 'online').length;
+  const pending = s.pendingPhones ?? [];
+  const installed = s.devices.filter(d=>!pending.some(p=>p.extensionId===d.extensionId));
+  const online = installed.filter(d => d.state === 'online').length;
+  const phones = [...installed,...pending.map(p=>({...p,pending:true}))];
   const metrics = [
     ['Calls in 24 hours',s.counts.recent,'calls'],
     ['In progress',s.active,'activity'],
@@ -211,10 +214,10 @@ function overview(s) {
             ${routeName(r,'expected') !== routeName(r) ? html`<small>Expected calls · ${routeName(r,'expected')}</small>` : ''}</div></div>`)}
       </section></div>
       <div class="stack"><section class="panel"><div class="panelhead"><h2>Phones</h2>
-        <small>${s.stale ? (s.refreshed ? 'Last seen ' + time(s.refreshed) : link('Set up phone server','goSettings','phones')) : online + ' of ' + s.devices.length + ' online'}</small></div>
-        ${s.devices.length ? s.devices.map(d => html`<button class="line device" data-do="${d.extensionId?'phoneEdit':'rename'}" data-id="${d.extensionId||d.id}" title="Edit phone">
-          <span class="row"><span class="phone-icon">${icon('device')}</span>${phoneLabel(d,s.deviceNames[d.id])}</span>
-          ${s.stale ? '' : html`<span class="state"><i class="signal ${d.state !== 'online' ? 'lost' : ''}"></i>${d.channels ? 'In use' : human(d.state)}</span>`}</button>`) : empty('No phones connected yet.')}
+        <small>${s.stale ? (s.refreshed ? 'Last seen ' + time(s.refreshed) : link('Set up phone server','goSettings','phones')) : installed.length ? online + ' of ' + installed.length + ' online' : ''}</small></div>
+        ${phones.length ? phones.map(d => html`<button class="line device" data-do="${d.extensionId?'phoneSetup':'rename'}" data-id="${d.extensionId||d.id}" title="${d.extensionId?'Connection details':'Edit phone'}">
+          <span class="row"><span class="phone-icon">${icon('device')}</span>${phoneLabel(d,d.pending?d.name:s.deviceNames[d.id])}</span>
+          ${d.pending ? html`<span class="pending">Pending setup</span>` : s.stale ? '' : html`<span class="state"><i class="signal ${d.state !== 'online' ? 'lost' : ''}"></i>${d.channels ? 'In use' : human(d.state)}</span>`}</button>`) : empty('No phones connected yet.')}
         <div class="foot">${link('Manage extensions','goSettings','extensions')}</div></section>
         ${s.gateways?.length ? html`<section class="panel"><div class="panelhead"><h2>Gateways</h2>${link('Manage','goSettings','gateways')}</div>
           ${s.gateways.map(g=>html`<div class="line device">
@@ -471,8 +474,10 @@ async function preview() {
 
 async function saveEquipment(change) {
   const current = revision;
-  const setup = $('#equipment')?.dataset.kind==='gateways' && !change.remove && !$('#equipment')?.dataset.setup;
-  const existing = settings.system.gateways.map(g=>g.id);
+  const kind = $('#equipment')?.dataset.kind;
+  const setup = !change.remove && !$('#equipment')?.dataset.setup &&
+    (kind==='gateways' || (kind==='extensions' && !change.id));
+  const existing = setup && new Set(settings.system[kind].map(item=>item.id));
   const result = await api('saveEquipment',change);
   if (current !== revision) return;
   settings = result;
@@ -482,8 +487,8 @@ async function saveEquipment(change) {
     await navigate('settings',true);
   } else await showSettings();
   if (setup) {
-    const id = change.id || result.system.gateways.find(g=>!existing.includes(g.id))?.id;
-    if (id) return equipmentEditor(settings,'gateways:'+id+':setup');
+    const id = change.id || result.system[kind].find(item=>!existing.has(item.id))?.id;
+    if (id) return equipmentEditor(settings,kind+':'+id+':setup');
   }
   notify('Saved.');
 }
@@ -605,9 +610,16 @@ async function action(name,id,target) {
     case 'deviceSetup':
       settings = await api('settings');
       return equipmentEditor(settings,'gateways:'+id+':setup');
-    case 'phoneEdit':
+    case 'phoneSetup':
       settings = await api('settings');
-      return equipmentEditor(settings,'extensions:'+id);
+      return equipmentEditor(settings,'extensions:'+id+':setup');
+    case 'reviewPhones':
+      if (!discard()) return;
+      section = 'phones';
+      await navigate('settings',true);
+      if ($('.pending-review')) $('.pending-review').open = true;
+      $('.deployment')?.scrollIntoView({block:'center'});
+      return;
     case 'rename':
       return modal('Name this phone',html`<form class="stack" id="rename" data-id="${id}">
         <p class="muted">${lastStatus.deviceNames[id]} · ${id}</p>

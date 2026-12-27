@@ -6,6 +6,10 @@ only the fields you edited. Keep secret inputs empty to leave credentials unchan
 
 ## First phone setup
 
+Adding an extension opens **Connection details**. To see them again, select the phone in **Overview**, **Phone server/PBX** or **Extensions**. For a local extension on managed Asterisk, use the extension number for both username and authentication ID, the extension password, and UDP on port 5060. Leave registrar and proxy overrides blank. Apply pending changes before signing in. Provider extensions use the provider’s app.
+
+On desktop installations, **Agent connections → Shared MCP settings** shows the MCP endpoint published by the manager. Applying phone settings leaves separate host changes untouched.
+
 Choose **Phone server/PBX** and enter the Asterisk address and account. Save phone settings as you go. Under **Saved changes**, check the new values and the devices being added, changed or removed. Passwords and keys show only their status. Use **Undo** beside an individual change or **Apply configuration** to install the draft. Device setup shows the address the phone can reach. Use **Settings → Schedules** to define hours and **Call routing** to set priority or match outside those hours.
 
 ## Preferences

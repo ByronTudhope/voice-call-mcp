@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,25 +10,27 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
 type Storage struct {
-	Images        int64  `json:"images"`
-	Phone         int64  `json:"phone"`
-	Previous      int64  `json:"previous"`
-	Data          int64  `json:"data"`
-	History       *int64 `json:"history"`
-	Temporary     int64  `json:"temporary"`
-	Obsolete      int64  `json:"obsolete"`
-	Logs          *int64 `json:"logs"`
-	Shared        bool   `json:"shared"`
-	Measured      bool   `json:"measured"`
-	Rollback      bool   `json:"rollback"`
-	RollbackBytes int64  `json:"rollbackBytes"`
-	CheckedAt     string `json:"checkedAt"`
+	Images        int64    `json:"images"`
+	Phone         int64    `json:"phone"`
+	Previous      int64    `json:"previous"`
+	Data          int64    `json:"data"`
+	History       *int64   `json:"history"`
+	Temporary     int64    `json:"temporary"`
+	Obsolete      int64    `json:"obsolete"`
+	Logs          *int64   `json:"logs"`
+	Shared        bool     `json:"shared"`
+	Measured      bool     `json:"measured"`
+	Unmeasured    []string `json:"unmeasured,omitempty"`
+	Rollback      bool     `json:"rollback"`
+	RollbackBytes int64    `json:"rollbackBytes"`
+	CheckedAt     string   `json:"checkedAt"`
 }
 
 func dirBytes(path string) int64 {
@@ -111,6 +114,52 @@ func (m *Manager) removable(a Asset) (bool, error) {
 const historyUsage = `const db=new (require("node:sqlite").DatabaseSync)("/data/voice.sqlite",{readOnly:true});
 console.log(db.prepare("SELECT COALESCE(SUM(pgsize),0) AS bytes FROM dbstat WHERE name IN (SELECT name FROM sqlite_schema WHERE tbl_name IN ('call_records','call_content','transcript_entries','operator_questions','unresolved_questions','call_legs','call_events','deliveries','call_costs'))").get().bytes);db.close()`
 
+// The engine may keep compressed logs inside a VM. Count the retained stream
+// without buffering its contents or passing any output to the dashboard.
+type logCounter int64
+
+func (n *logCounter) Write(p []byte) (int, error) {
+	*n += logCounter(len(p))
+	return len(p), nil
+}
+
+func (m *Manager) logBytes() *int64 {
+	ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
+	defer cancel()
+	var count logCounter
+	for _, role := range []string{"app", "pbx"} {
+		state, err := m.container(role)
+		if err != nil {
+			return nil
+		}
+		if state == "absent" {
+			continue
+		}
+		cmd := m.state.Engine.command(ctx, "logs", *m.resource(role))
+		cmd.Stdout, cmd.Stderr = &count, &count
+		if cmd.Run() != nil {
+			return nil
+		}
+	}
+	n := int64(count)
+	return &n
+}
+
+func (r *Storage) addImage(category string, total *int64, size imageSize) {
+	unique, ok := parseBytes(size.UniqueSize)
+	if !ok {
+		r.Measured = false
+		if !slices.Contains(r.Unmeasured, category) {
+			r.Unmeasured = append(r.Unmeasured, category)
+		}
+		return
+	}
+	if shared, _ := parseBytes(size.SharedSize); shared > 0 {
+		r.Shared = true
+	}
+	*total += unique
+}
+
 func (m *Manager) storage() (*Storage, error) {
 	if !m.ownsFiles() {
 		return nil, errors.New("check the installation folder before measuring storage")
@@ -127,39 +176,50 @@ func (m *Manager) storage() (*Storage, error) {
 			}
 		}
 	}
+	report.Logs = m.logBytes()
 	sizes := m.imageUsage()
+	var installed []string
+	var checked bool
 	seen := make(map[string]bool)
 	for _, a := range m.state.Assets {
 		if seen[a.ID] {
 			continue
 		}
 		seen[a.ID] = true
-		size := sizes[a.ID]
-		unique, ok := parseBytes(size.UniqueSize)
-		if !ok {
-			report.Measured = false
-		}
-		if shared, _ := parseBytes(size.SharedSize); shared > 0 {
-			report.Shared = true
-		}
+		size, found := sizes[a.ID]
 		switch {
 		case a.Ref == m.state.Current.App:
-			report.Images += unique
+			report.addImage("images", &report.Images, size)
 		case m.state.Address != "" && a.Ref == m.state.Current.PBX:
-			report.Phone += unique
+			report.addImage("phone", &report.Phone, size)
 		default:
+			// A local rebuild can retire an old digest. A missing image uses
+			// no space, but a failed size lookup is not evidence of removal.
+			if !found && !checked {
+				checked = true
+				if ids, err := m.engine("image", "ls", "--all", "--no-trunc", "--quiet"); err == nil {
+					installed = strings.Fields(ids)
+					if installed == nil {
+						installed = []string{}
+					}
+				}
+			}
+			if !found && installed != nil && !slices.Contains(installed, a.ID) && !slices.Contains(installed, strings.TrimPrefix(a.ID, "sha256:")) {
+				continue
+			}
 			safe, err := m.removable(a)
 			if err != nil {
 				return nil, err
 			}
 			if m.kept(a.Ref, true) {
-				report.Previous += unique
+				report.addImage("previous", &report.Previous, size)
 				if safe {
 					report.Rollback = true
+					unique, _ := parseBytes(size.UniqueSize)
 					report.RollbackBytes += unique
 				}
 			} else if safe {
-				report.Obsolete += unique
+				report.addImage("obsolete", &report.Obsolete, size)
 			}
 		}
 	}

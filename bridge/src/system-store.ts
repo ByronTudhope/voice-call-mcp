@@ -80,6 +80,24 @@ export function readSystem(dir:string, revision = '', includeDraft = false): Sys
   } finally { db?.close(); }
 }
 
+// Show new phones before installation without loading draft credentials or
+// including the phones in the active dialplan.
+export function pendingExtensions(dir:string) {
+  const db = open(dir);
+  try {
+    if (!db || systemFormat(db)!=='normalized') return [];
+    return db.prepare(`SELECT e.id,e.name,e.number,p.name AS provider
+      FROM config_versions v JOIN extensions e ON e.version_id=v.id
+      LEFT JOIN sip_providers p ON p.version_id=v.id AND p.id=e.provider_id
+      WHERE v.state='draft' AND NOT EXISTS (
+        SELECT 1 FROM extensions a JOIN config_versions av ON a.version_id=av.id
+        WHERE av.state='active' AND a.id=e.id
+      ) ORDER BY e.position`).all().map(row=>({
+        extensionId:String(row.id), name:String(row.name), number:String(row.number), provider:String(row.provider ?? ''),
+      }));
+  } finally { db?.close(); }
+}
+
 export function readSystemApplyResult(dir:string, revision?:string): SystemApplyResult | undefined {
   const db = open(dir);
   try {

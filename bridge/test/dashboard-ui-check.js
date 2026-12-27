@@ -8,7 +8,8 @@ import { calendarPage, scheduleText } from '../src/admin/calendar.js';
 import { durationOptions, lengthText } from '../src/admin/controls.js';
 import { routing, routeName } from '../src/admin/routing.js';
 import { questionTimeout } from '../src/admin/clients.js';
-import { equipmentData } from '../src/admin/equipment.js';
+import { equipmentData, extensionSetup } from '../src/admin/equipment.js';
+import { storagePanel } from '../src/admin/manager.js';
 import { callTable, tasks } from '../src/admin/directory.js';
 
 const dir = testDataDir();
@@ -92,6 +93,24 @@ const draft = {...settings,restart:true,apply:true,fields:settings.fields.map(f=
   value:({HANDOFF_TARGET:'1005',HOME_COUNTRY_CODE:'971',GROK_MODE:'live',XAI_API_KEY:'synthetic-key'})[f.key] ?? f.value,
   configured:true,
 })),system:{...settings.system,pending:true,changes:[{collection:'extensions',id:settings.system.extensions[0].id,keys:['password']}]}};
+const desktop = {...draft, pbx:{available:true,mode:'managed',managerConnected:true,connected:true,
+  managerState:'running',address:'192.0.2.19'},mcpUrl:'http://127.0.0.1:17990/mcp'};
+const phone = desktop.system.extensions[0];
+const setup = String(extensionSetup(desktop,phone));
+assert.match(setup,/Username.*1005.*Authentication ID.*1005.*192\.0\.2\.19.*5060.*UDP.*Review and apply/s);
+assert.doesNotMatch(setup,/synthetic-phone|TLS/);
+assert.match(pages.extensions,/Connection details/);
+const pbxPage = String(settingsPage({...desktop,system:settings.system},'phones','',
+  {devices:[{extensionId:phone.id,state:'online'}]}));
+assert.ok(pbxPage.includes('data-id="extensions:'+phone.id+':setup"'));
+assert.match(pbxPage,/Registered/);
+const clientsPage = String(settingsPage(desktop,'clients'));
+assert.ok(clientsPage.includes(desktop.mcpUrl));
+assert.doesNotMatch(clientsPage,/MCP_LISTEN_(HOST|PORT)/);
+const storage = String(storagePanel({connected:true,pbx:{state:'running'},storage:{measured:false,
+  unmeasured:['previous'],images:123000000,phone:400000000,previous:0,data:0,history:0,logs:2000,obsolete:0,temporary:0,checkedAt:new Date().toISOString()}}));
+assert.match(storage,/123 MB.*400 MB.*Previous versions.*Unavailable.*Container logs.*2 KB/s);
+assert.equal(storage.match(/Unavailable/g)?.length,1);
 const review = String(settingsPage(draft,'phones')).split('Review changes')[1];
 assert.match(review,/Assistant name.*Test &amp; &quot;Voice&quot;.*Ring this phone.*Owner phone · 1005/s);
 assert.match(review,/Desk &amp; lobby.*Ring Owner phone/s);

@@ -24,12 +24,13 @@ function equipmentRow(system,kind,item) {
   const assigned = system.gateways.filter(g=>g.assistantId===item.id);
   return html`<div class="line equipment-row">
     <div class="row"><span class="phone-icon">${icon(kind === 'gateways' && item.kind === 'android' ? 'device':sections[kind][1])}</span>
-      <div>${link(item.name,'equipment',kind+':'+item.id)}${label ? html`<small>${label}</small>` : ''}
+      <div>${link(item.name,'equipment',kind+':'+item.id+(kind==='extensions'?':setup':''))}${label ? html`<small>${label}</small>` : ''}
         ${kind === 'extensions' && item.contactId && item.contactName ? html`<small>${link(item.contactName,'contact',item.contactId)}</small>` : ''}
         ${system.incomplete?.includes(item.id) ? html`<small class="error">Finish setup</small>` : ''}
         ${kind === 'assistants' ? html`<small>${[item.hasAddress?'Webhook on':'Webhook off',item.id===system.policy.assistantId?'Default recipient':'',...assigned.map(g=>g.name)].filter(Boolean).join(' · ')}</small>`:''}
       </div></div>
-    <div class="row">${kind === 'gateways' ? html`${badges(item)}${button(item.setupConfirmed?'Setup confirmed':'Device setup','equipment',kind+':'+item.id+':setup','link')}` : ''}${rowEdit(kind,item.id)}</div></div>`;
+    <div class="row">${kind === 'gateways' ? html`${badges(item)}${button(item.setupConfirmed?'Setup confirmed':'Device setup','equipment',kind+':'+item.id+':setup','link')}` : ''}
+      ${kind==='extensions' ? link('Connection details','equipment','extensions:'+item.id+':setup'):''}${rowEdit(kind,item.id)}</div></div>`;
 }
 
 export function equipmentPanel(settings,kind) {
@@ -190,6 +191,36 @@ function deviceSetup(settings,row) {
     ${switchRow('I entered these settings on the device','setupConfirmed',row.setupConfirmed)}`;
 }
 
+export function extensionSetup(settings,row) {
+  const {system,pbx} = settings;
+  const provider = lookup(system.providers,row.providerId);
+  const address = prefix(settings,'HOST_LAN_IP') || pbx?.address;
+  const pending = system.changes?.some(c=>c.collection==='extensions' && c.id===row.id) ||
+    settings.fields.some(f=>f.key==='HOST_LAN_IP' && f.deployment);
+  const needsServer = pbx?.available && ['none','detached'].includes(pbx.mode);
+  const fields = provider ? [
+    ['Provider',provider.name],['Account username',row.username],['SIP server',provider.host],
+    ['Port',provider.port],['Transport','TLS'],
+  ] : [
+    ['Username',row.number],['Authentication ID',row.number],
+    ['Password',row.hasPassword?'Your extension password':'Set a password in Edit extension'],
+    ['Domain / SIP server',address || 'Set the phone server address'],
+    ['Port','5060'],['Transport','UDP'],['Display name',row.name],
+  ];
+  return html`<div class="stack">
+    <div class="row"><span class="phone-icon">${icon('device')}</span>
+      <div><strong>${row.name}</strong><small>Extension ${row.number}</small></div></div>
+    ${needsServer ? html`<p class="notice">Set up the phone server before connecting.</p>` :
+      pending ? html`<p class="notice">Apply the saved changes before connecting.</p>` : ''}
+    <dl class="connection-details">${fields.map(([label,value])=>html`<div><dt>${label}</dt><dd>${value}</dd></div>`)}</dl>
+    <small>${provider ? 'Asterisk connects to '+provider.name+'. Sign in to the provider’s app on your phone.' :
+      'Leave the registrar and outbound proxy blank.'}</small>
+    <div class="buttons">${button('Edit extension','equipment','extensions:'+row.id,'','edit')}
+      ${needsServer || !provider && !address ? button('Phone server/PBX','goSettings','phones','primary') :
+        pending ? button('Review and apply','reviewPhones','','primary') : button('Done','close','','primary')}</div>
+  </div>`;
+}
+
 function extensionFields(system,row) {
   const contacts = [...(system.extensionContacts ?? [])].sort((a,b)=>a.name.localeCompare(b.name));
   return html`<div class="fields">${input('Phone name','name',row.name,'text',true)}
@@ -278,6 +309,9 @@ export function equipmentEditor(settings,token) {
   }
   const row = id ? lookup(system[kind],id) : {};
   if (!row) throw new Error('This entry is no longer available.');
+  if (kind === 'extensions' && focus === 'setup' && row.id) {
+    return modal('Connection details',extensionSetup(settings,row));
+  }
   if (kind === 'gateways' && focus === 'setup' && row.id) {
     return modal('Set up '+row.name,html`<form id="equipment" data-setup="true" data-kind="gateways" data-id="${row.id}" class="stack">
       ${deviceSetup(settings,row)}

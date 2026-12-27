@@ -98,7 +98,8 @@ assert.equal(previewConfig({ ANDROID_GW_ENABLED: 'true' }).androidGwEnabled, tru
 assert.equal(saveSettings({ AGENT_NAME: 'Renamed' }).apply, false);
 assert.throws(() => saveSettings({ ANDROID_GW_ENABLED: 'true' }), /Android password/);
 assert.throws(() => saveSettings({ ANDROID_GW_PASSWORD: '' }), /Android password/);
-assert.equal(saveSettings({ UPDATE_TRACK: 'beta' }).apply, true);
+const hostOnly = saveSettings({ UPDATE_TRACK: 'beta' });
+assert(!hostOnly.apply && hostOnly.fields.some(f=>f.key==='UPDATE_TRACK' && f.hostOnly));
 assert(!fs.existsSync(pending));
 assert.match(applyDashboard(), /Updated/);
 assert.equal(readEnv(host).UPDATE_TRACK, 'beta');

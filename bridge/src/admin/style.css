@@ -119,6 +119,26 @@ header { display:none }
 .device:hover .device-name { color:var(--accent) }
 .phone-icon { display:grid; place-items:center; width:34px; height:38px; background:var(--soft); border-radius:9px; color:#626475; flex:none }
 .state { gap:8px; color:#5a5b6b; font-size:12.5px; font-weight:450; flex:none }
+.pbx-summary.stack { gap:8px }
+.pbx-summary > .row { justify-content:space-between }
+.pbx-devices .bar { background:var(--soft); padding-block:11px }
+.pbx-devices h3 { font-size:14px; margin:0 }
+.pbx-devices .device { flex-wrap:nowrap }
+.pbx-devices .state .glyph { width:15px; height:15px; color:var(--muted) }
+.pbx-devices:last-child > :last-child { border-radius:0 0 16px 16px }
+.pbx-controls .danger { margin-left:auto }
+.connection-details { margin:0; border:1px solid var(--line); border-radius:12px }
+.connection-details > div { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:12px; align-items:center; padding:12px 16px }
+.connection-details > div + div { border-top:1px solid var(--line) }
+.connection-details dt { font-size:13px; color:var(--muted) }
+.connection-details dd { margin:0; text-align:right; font-weight:560; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.connection-details dd,.endpoint { user-select:all }
+@media (max-width:520px) {
+  .pbx-devices .phone-icon { display:none }
+  .pbx-devices .state { gap:6px; font-size:12px }
+  .pbx-controls .danger { margin-left:0 }
+  .connection-details > div { padding:11px 12px; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) }
+}
 .update .padded { padding-top:17px }
 .update small { margin-top:4px }
 .scroll { overflow:auto; border-radius:0 0 16px 16px }

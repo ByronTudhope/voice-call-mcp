@@ -45,7 +45,7 @@ function notices(settings) {
   return html`<section class="panel deployment">
     <div class="panelhead wrap"><h2>Saved changes</h2>
       ${settings.apply ? settings.pbx?.available && (['none','detached'].includes(settings.pbx.mode) || (settings.pbx.mode==='managed' && settings.pbx.managerState==='absent'))
-        ? '' : button('Apply configuration','applyPhones','','primary','check') : button('Apply preferences','activate','','primary')}</div>
+        ? '' : button('Apply configuration','applyPhones','','primary','check') : settings.preferences ? button('Apply preferences','activate','','primary') : ''}</div>
     <div class="apply-error" role="alert" hidden></div>
     ${fixes.length ? html`<div class="line wrap">${fixes}</div>` : ''}
     ${changeReview(settings,choicesFor)}</section>`;
@@ -288,13 +288,16 @@ export function settingsForm(settings, section, search = '') {
   const [heading,,defaultMain,defaultAdvanced] = fieldsFor(section);
   const phoneManaged = section==='phones' && settings.pbx?.available;
   const main = phoneManaged ? 'HOST_LAN_IP' : defaultMain;
-  const advanced = phoneManaged ? '' : defaultAdvanced;
+  const managed = settings.pbx?.available;
+  const advanced = phoneManaged || (managed && section==='dashboard') ? '' :
+    managed && section==='clients' ? defaultAdvanced.split(' ').filter(key=>!key.startsWith('MCP_LISTEN_')).join(' ') : defaultAdvanced;
   const render = keys => keys.split(' ').filter(Boolean).map(key => field(meta(settings,key),settings));
   const advancedOpen = search && advanced.split(' ').some(k => match(k, search));
   return html`<form id="settings" class="panel">
     <div class="panelhead"><h2>${phoneManaged?'Device network':heading}</h2>${section === 'updates' ? button('Check for updates','checkUpdates','','','refresh') : ''}</div>
     ${section==='provider' && settings.fields.some(f=>f.deployment && ['GROK_MODE','XAI_API_KEY'].includes(f.key)) ?
       html`<div class="line"><span>Saved voice changes</span>${button('Use for new calls','saveVoice')}</div>`:''}
+    ${managed && section==='clients' ? html`<div class="line wrap"><strong>MCP endpoint</strong><span class="endpoint">${settings.mcpUrl}</span></div>` : ''}
     ${render(main)}
     ${advanced ? html`<details class="advanced" ${advancedOpen ? 'open' : ''}><summary>Advanced</summary>${render(advanced)}</details>` : ''}
     <div class="savebar"><span class="error" role="alert"></span><button class="primary" disabled>Save changes</button></div>

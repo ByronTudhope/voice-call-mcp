@@ -103,7 +103,7 @@ export function changeReview(settings,choicesFor) {
   return html`<details open class="pending-review"><summary>Review changes (${groups.length+equipment.length})</summary>
     ${groups.map(field=>{
       const keys = field.undoFields || [field.key];
-      return html`<div class="line"><div>${keys.map(key=>row([names[key],nextValue(fields.find(f=>f.key===key),settings,choicesFor)]))}</div>
+      return html`<div class="line"><div>${keys.map(key=>row([names[key],nextValue(fields.find(f=>f.key===key),settings,choicesFor)]))}${field.hostOnly?html`<small>Separate from phone setup</small>`:''}</div>
         ${field.undo ? html`<button type="button" class="link" data-do="discardPendingSetting" data-id="${field.key}"
           aria-label="Undo ${keys.map(key=>names[key]).join(' and ')}">Undo</button>`:''}</div>`;
     })}

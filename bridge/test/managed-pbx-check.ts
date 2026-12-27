@@ -19,14 +19,14 @@ for (const id of ['a'.repeat(24), '1600000000000']) {
   assert(validSetupClaim(id+'.'+mac));
   assert(!validSetupClaim('c'.repeat(24)+'.'+mac));
 }
-const { readSystem, loadPhoneSettings, readManagedPbxTransition, writeManagedPbxTransition,
+const { readSystem, pendingExtensions, loadPhoneSettings, readManagedPbxTransition, writeManagedPbxTransition,
   markManagedPbxRemoval } = await import('../src/system-store.ts');
 const { managedPbxFiles } = await import('../src/render-phones.ts');
 const { currentPbxGeneration, renderPbxGeneration, selectPbxGeneration } = await import('../src/pbx-generation.ts');
 const { Ari } = await import('../src/ari.ts');
 const { config } = await import('../src/config.ts');
 const { maintenanceStatus } = await import('../src/maintenance.ts');
-const { closeStore } = await import('../src/store.ts');
+const { closeStore,saveDocument } = await import('../src/store.ts');
 const { settingsView, saveEquipment, saveSettings } = await import('../src/admin/settings.ts');
 const { createManagedPbx, applyManagedPbx, restartManagedPbx, repairManagedPbx, removeManagedPbx,
   connectExternalPbx, pbxStatus, startPbxRecovery } = await import('../src/admin/pbx.ts');
@@ -126,9 +126,15 @@ try {
   assert.equal(readManagedPbxTransition(dir),undefined);
   const credentials = [config.ariUser,config.ariPassword,config.mediaPassword];
 
+  // Previously a desktop reset queued the published MCP address as a bind change.
+  process.env.MCP_LISTEN_HOST = '0.0.0.0';
+  saveDocument('deployment',JSON.stringify({changes:{MCP_LISTEN_HOST:'127.0.0.1',DASHBOARD_PORT:'48123'},expected:{}}));
+  assert(!settingsView().fields.find(f=>f.key==='MCP_LISTEN_HOST')?.deployment);
+  assert.throws(()=>saveSettings({MCP_LISTEN_HOST:'127.0.0.1'}),/installation manager/);
   const edit = saveEquipment({action:'saveEquipment',collection:'extensions',revision:phoneRevision(),
     values:{id:'ignored',name:'Office',number:'3100',providerId:'',username:'',password:'synthetic-device',owner:false,
       callable:true,localOnly:false,dialAssistant:true}});
+  assert.deepEqual(pendingExtensions(dir),[{extensionId:edit.system.extensions[0].id,name:'Office',number:'3100',provider:''}]);
   directCall = true;
   await assert.rejects(applyManagedPbx(calls,ari,edit.deploymentVersion,svc),/call is in progress/);
   directCall = false;
@@ -141,6 +147,9 @@ try {
   assert.equal(readManagedPbxTransition(dir),undefined);
   const applied = await applyManagedPbx(calls,ari,edit.deploymentVersion,svc);
   assert.equal(applied.apply,false);
+  assert.deepEqual(pendingExtensions(dir),[]);
+  assert(applied.fields.some(f=>f.key==='DASHBOARD_PORT' && f.hostOnly && 'value' in f && f.value==='48123'));
+  assert.equal(process.env.MCP_LISTEN_HOST,'0.0.0.0');
   assert.match(read('pjsip.conf'),/^\[3100\]\(ep-common\)/m);
   assert.match(read('pjsip.conf'),/^context=admit-from-internal$/m);
   assert.match(read('extensions.conf'),/^exten => 3100,1,/m);

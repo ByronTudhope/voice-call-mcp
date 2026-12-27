@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Show SIP connection details after adding an extension and when selecting it in Overview or phone settings. Group registered phones and gateways under their own headings.
+- Apply phone changes independently of host settings. Show the published MCP endpoint on managed installations.
+- Measure retained logs and keep available image sizes visible when an older container image is missing.
+
 - Fix saving agent connections with or without webhook notifications.
 - Keep the dashboard setup link valid until the first administrator password is set.
 - Run the managed distribution on a Mac from a checkout with Colima and a separate test database.

@@ -41,11 +41,11 @@ Stable is the initial release channel. Automatic updates are off initially. When
 
 ## Storage and removal
 
-Open **Settings → Storage** to review disk usage. The image figures exclude shared layers. Call history is included in the data figure. **Review cleanup** keeps previous images unless you select their removal. Change how long to keep calls separately under **Data retention**.
+Open **Settings → Storage** to review disk usage. The image figures exclude shared layers. Log sizes count retained messages before compression. Call history is included in the data figure. **Review cleanup** keeps previous images unless you select their removal. Change how long to keep calls separately under **Data retention**.
 
 **Export data** in the host app writes a passphrase-protected archive. Calls must have ended. The app stops briefly while creating the export. It includes settings, contacts, instructions, credentials, call history and managed phone server data. Container images, the engine and external servers stay outside the archive. Keep the passphrase separately. You will need it to restore.
 
-To remove just the managed phone server, use **Settings → Phone server/PBX → Remove phone server**. To remove the whole installation, use **Settings → Storage → Uninstall** or the host app. Confirm in the native window. Personal data is retained unless you explicitly choose to erase it. If the engine is offline, start the original engine and retry removal. Your engine, other projects, imported source and exported files remain in place.
+To remove just the managed phone server, use **Settings → Phone server/PBX → Server controls → Remove phone server**. To remove the whole installation, use **Settings → Storage → Uninstall** or the host app. Confirm in the native window. Personal data is retained unless you explicitly choose to erase it. If the engine is offline, start the original engine and retry removal. Your engine, other projects, imported source and exported files remain in place.
 
 | System | Private installation folder |
 | --- | --- |

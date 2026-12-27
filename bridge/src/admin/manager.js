@@ -64,18 +64,20 @@ const bytes = n => {
 };
 const disconnected = () => html`<section class="panel"><p class="padded">Open Voice Call MCP to reconnect the manager.</p></section>`;
 
+const measured = (s,key) => s.unmeasured ? !s.unmeasured.includes(key) : s.measured;
+
 export function storagePanel(m) {
   if (!m) return disconnected();
   const s = m.storage;
   const waiting = availability(m);
   const rows = s ? [
-    ['Application image',s.measured?s.images:null],
-    ...(m.pbx.state!=='absent' ? [['Asterisk image',s.measured?s.phone:null]] : []),
-    ['Previous versions',s.measured?s.previous:null],
+    ['Application image',measured(s,'images')?s.images:null],
+    ...(m.pbx.state!=='absent' ? [['Asterisk image',measured(s,'phone')?s.phone:null]] : []),
+    ['Previous versions',measured(s,'previous')?s.previous:null],
     ['Settings and data',s.data],
     ['Call history',s.history,'Included in settings and data'],
-    ['Container logs',s.logs,'Up to 50 MB per container'],
-    ['Unused images',s.measured?s.obsolete:null],
+    ['Container logs',s.logs,'Before compression'],
+    ['Unused images',measured(s,'obsolete')?s.obsolete:null],
     ['Temporary downloads',s.temporary],
   ] : [];
   return html`<section class="panel">
@@ -84,9 +86,8 @@ export function storagePanel(m) {
     ${waiting ? html`<p class="padded" role="status">${waiting}</p>` : ''}
     ${rows.map(([name,n,detail])=>html`<div class="line"><div>${name}${detail ? html`<small>${detail}</small>` : ''}</div><strong>${bytes(n)}</strong></div>`)}
     ${s?.shared ? html`<small class="padded">Image sizes exclude shared layers.</small>` : ''}
-    ${s && !s.measured ? html`<small class="padded">The engine could not measure individual image sizes.</small>` : ''}
     ${s ? html`<div class="line wrap">${link('Data retention','section','retention')}
-      ${!waiting && (s.rollback || s.temporary || s.obsolete || !s.measured) ? button('Review cleanup','reviewCleanup') : ''}</div>` : ''}
+      ${!waiting && (s.rollback || s.temporary || s.obsolete || !measured(s,'obsolete')) ? button('Review cleanup','reviewCleanup') : ''}</div>` : ''}
     </section>
     <section class="panel"><div class="line wrap">
     <div><strong>Uninstall Voice Call MCP</strong><small>Choose what to keep in the host app.</small></div>
@@ -96,9 +97,9 @@ export function storagePanel(m) {
 export function reviewCleanup(s) {
   const amount=s.temporary+s.obsolete;
   modal('Review cleanup',html`<form id="storageCleanup" class="stack">
-    <div>Unused images and temporary downloads<strong> · ${s.measured?bytes(amount):'Size unavailable'}</strong></div>
+    <div>Unused images and temporary downloads<strong> · ${measured(s,'obsolete')?bytes(amount):'Size unavailable'}</strong></div>
     ${s.rollback ? html`<div>${check('Also remove previous versions','rollback',false)}
-      <small>${s.measured?bytes(s.rollbackBytes ?? s.previous)+' · ':''}Removes the saved rollback images.</small></div>` : ''}
+      <small>${measured(s,'previous')?bytes(s.rollbackBytes ?? s.previous)+' · ':''}Removes the saved rollback images.</small></div>` : ''}
     <div class="buttons">${button('Cancel','close')}<button class="primary">Clean up</button></div>
   </form>`);
 }
