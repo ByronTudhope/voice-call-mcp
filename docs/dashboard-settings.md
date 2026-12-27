@@ -17,7 +17,24 @@ choose **Apply preferences now** once it is idle. A restart also loads saved pre
 Changes to contacts, caller access and instructions are available immediately.
 The overview shows active routing. The simulator includes saved changes awaiting activation.
 
-## Phones and assistant connections
+## Assistants and voice accounts
+
+Under **Voice providers**, add the account and choose Test or Live. A live account needs its own key.
+Use **Voice presets** to save a voice, model, language hint, interruption behavior and greeting delay.
+Several assistants can share a preset. The editor names the affected assistants before you save.
+Provider keys are stored in the private `voice-keys.sqlite` file, separately from call history.
+
+In **Assistant profiles**, choose a preset or use the existing shared voice. Choose the connected agent
+and event recipient independently. Under **Instructions**, select the name of the assistant to edit.
+Each call takes a snapshot of its profile when it starts. Owner background is restricted to outgoing
+calls explicitly identified as calls to the owner.
+
+An answering rule takes precedence over the gateway's assigned assistant, followed by the shared
+profile and then the original installation settings. A gateway can turn notifications off completely.
+Otherwise its explicit recipient takes precedence over the profile recipient and the shared recipient.
+A delivery failure never selects a different recipient.
+
+## Phones and agent connections
 
 The dashboard starts with accounts from the existing installation. It imports their settings
 when you first edit equipment. Review the extensions and their permissions before installing.
@@ -27,6 +44,10 @@ An unrestricted extension allowlist becomes individual permissions on imported e
 Gateways, SIP providers, extensions, assistant connections and outgoing policies are versioned
 in `data/phone-system.sqlite`. It contains private account credentials. Keep the file owner-only
 (mode 600) and out of exports. Repair or remove unfinished accounts before installation.
+Select **Device setup** next to a gateway to see its registration and forwarding values.
+The device still needs to be configured by hand. A password, destination or address change invalidates
+the confirmation. Registration is reported separately in Overview.
+
 Changing a provider’s address or port clears the passwords of its linked extensions in the draft.
 A new assistant URL needs its own credentials.
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { voiceCatalog } from '../voice-catalog.ts';
 import { isIP } from 'node:net';
+import { dashboardPasswordMeets, readDashboardPassword } from '../access-store.ts';
 
 const groups = {
   Dashboard: 'DASHBOARD_DATE_FORMAT DASHBOARD_PASSWORD DASHBOARD_PORT DASHBOARD_LAN_ENABLED DASHBOARD_ORIGIN',
@@ -60,14 +61,14 @@ export function privateAddress(ip: string) {
 
 export const passwordMinimum = (env:NodeJS.ProcessEnv) => env.DASHBOARD_ORIGIN ? 16 : 12;
 
-export function dashboardAccess(env: NodeJS.ProcessEnv) {
+export function dashboardAccess(env: NodeJS.ProcessEnv, hasVerifier = false) {
   const preview = env.UPDATE_TRACK === 'development' || env.UPDATE_TRACK === 'beta';
   const local = !env.DASHBOARD_ORIGIN && env.DASHBOARD_DESKTOP !== 'true';
   const lan = local && /^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED ?? '');
   const host = lan ? env.HOST_LAN_IP : '127.0.0.1';
   if (!host || (lan && !privateAddress(host))) throw new Error('Use a private HOST_LAN_IP for the dashboard.');
   const password = env.DASHBOARD_PASSWORD || (local && preview ? 'admin' : undefined);
-  return { host: env.DASHBOARD_PASSWORD ? host : '127.0.0.1', password };
+  return { host: env.DASHBOARD_PASSWORD || hasVerifier ? host : '127.0.0.1', password };
 }
 
 export function validateFields(changes: Record<string, string>, env: NodeJS.ProcessEnv, preview = false): void {
@@ -102,17 +103,22 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
   // Simulations never deploy a service or connect a line.
   if (preview) return;
   const touched = (...keys: string[]) => keys.some(key => Object.hasOwn(changes, key));
-  if (touched('DASHBOARD_LAN_ENABLED', 'DASHBOARD_ORIGIN', 'HOST_LAN_IP', 'UPDATE_TRACK')) dashboardAccess(env);
-  if (touched('DASHBOARD_ORIGIN','DASHBOARD_LAN_ENABLED') && env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD.trim().length < passwordMinimum(env)) {
-    throw new Error('Set a password of at least ' + passwordMinimum(env) + ' characters for this connection.');
+  const examineDashboard = touched('DASHBOARD_LAN_ENABLED', 'DASHBOARD_ORIGIN', 'HOST_LAN_IP', 'UPDATE_TRACK');
+  const verifier = examineDashboard ? readDashboardPassword(env.DATA_DIR || '/data') : undefined;
+  if (examineDashboard) dashboardAccess(env, !!verifier);
+  if (touched('DASHBOARD_ORIGIN','DASHBOARD_LAN_ENABLED')) {
+    const minimum = passwordMinimum(env);
+    if (verifier ? !dashboardPasswordMeets(verifier, minimum) : env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD.trim().length < minimum) {
+      throw new Error('Set a password of at least ' + minimum + ' characters for this connection.');
+    }
   }
   if (touched('DASHBOARD_LAN_ENABLED') && /^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED || '')) {
-    if (!env.DASHBOARD_PASSWORD) throw new Error('Set a dashboard password before allowing network access.');
+    if (!env.DASHBOARD_PASSWORD && !verifier) throw new Error('Set a dashboard password before allowing network access.');
     if (env.DASHBOARD_DESKTOP === 'true' || env.DASHBOARD_ORIGIN) throw new Error('Use the configured desktop or HTTPS address for this installation.');
   }
   if (touched('DASHBOARD_PASSWORD', 'MCP_TOKEN') && env.DASHBOARD_PASSWORD && env.DASHBOARD_PASSWORD === env.MCP_TOKEN) throw new Error('Use separate dashboard and MCP credentials.');
   if (touched('GROK_MODE', 'XAI_API_KEY') && env.GROK_MODE?.toLowerCase() === 'live' && !env.XAI_API_KEY) throw new Error('Live mode requires XAI_API_KEY.');
-  if (touched('UPDATE_TRACK', 'DASHBOARD_ORIGIN') && !dashboardAccess(env).password) {
+  if (touched('UPDATE_TRACK', 'DASHBOARD_ORIGIN') && !verifier && !dashboardAccess(env).password) {
     throw new Error('Set a dashboard password before changing to a channel or address that requires one.');
   }
   const enabled = (key: string) => /^(1|true|yes|on)$/i.test(env[key] ?? '');

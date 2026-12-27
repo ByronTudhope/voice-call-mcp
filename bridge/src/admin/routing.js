@@ -1,4 +1,5 @@
 import { html, $, button, link, input, select, check, values, tabs, icon, empty, modal, displayDate, time } from './view.js';
+import { assistantName } from './profiles.js';
 import { notices } from './settings.js';
 import { scheduleText } from './calendar.js';
 import { durationMenu, extensionChoices, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
@@ -43,8 +44,8 @@ function incoming(settings,selected) {
   const scheduled = rules.filter(r=>r.scheduleId);
   const regular = rules.find(r=>!r.scheduleId);
   const phones = phoneNames(settings);
-  const agent = get(settings,'AGENT_NAME');
-  const summarize = rule=>routeName({rule,ordinary:rule?.route||'default',agent,phones,
+  const agent = assistantName(settings,line.id);
+  const summarize = rule=>routeName({rule,ordinary:rule?.route||'default',agent:assistantName(settings,line.id,rule),phones,
     target:get(settings,'HANDOFF_TARGET'),seconds:get(settings,'VOICEMAIL_RING_SECONDS'),voicemail:get(settings,'VOICEMAIL_MODE')});
   const card = html`<div class="gateway-picks">${gateways.map(g=>html`<button type="button" data-do="incomingLine" data-id="${g.id}" aria-pressed="${g.id===line.id}">
       <span class="phone-icon">${icon(g.kind==='android'?'device':'calls')}</span>
@@ -56,7 +57,7 @@ function incoming(settings,selected) {
       ${!line.incoming ? html`<div class="line"><strong>Incoming calls are off</strong>${button('Edit gateway','equipment','gateways:'+line.id)}</div>`:''}
       <div class="line rule"><div><small>${scheduled.length?'Outside scheduled hours':'All calls'}</small>
         <strong>${summarize(regular)}</strong>
-        ${regular?.callbackPriority ? html`<small>Expected calls go to ${agent}.</small>`:''}</div>
+        ${regular?.callbackPriority ? html`<small>Expected calls go to ${assistantName(settings,line.id,regular)}.</small>`:''}</div>
         ${button('Edit','rule',regular ? String(regular.i) : 'regular:'+line.id)}</div>
       <div class="line rule"><div><small>Unknown callers${!line.screening || line.screening==='shared'?' · Shared setting':''}</small>
         <strong>${unknownCallerAction(settings,line.screening)}</strong></div>
@@ -69,7 +70,7 @@ function incoming(settings,selected) {
         return html`<div class="line rule"><div>${link(schedule.name,'schedule',schedule.id)}
           <small>${scheduleText(schedule)}</small>
           <div class="route-desc">${summarize(rule)}</div>
-          ${rule.callbackPriority?html`<small>Expected calls go to ${agent}.</small>`:''}</div>
+          ${rule.callbackPriority?html`<small>Expected calls go to ${assistantName(settings,line.id,rule)}.</small>`:''}</div>
           ${button('Edit','rule',rule.i)}</div>`;
       }) : empty('Add a rule to change who answers during a saved schedule.')}
       <div class="foot">${icon('calendar')}${link('Manage schedules','page','schedules')}${scheduled.length?'Specific dates take priority.':''}</div>
@@ -126,8 +127,8 @@ export function ruleEditor(settings,index = '',draft = {}) {
   const existing = index !== '' ? plan.rules[Number(index)] : undefined;
   const rule = {...existing,...draft};
   const regular = rule.scheduleId === '';
-  const agent = get(settings,'AGENT_NAME');
-  const labels = Object.entries(routes).map(([id,label])=>[id,id==='agent'?agent+' answers':label]);
+  const agent = assistantName(settings,rule.line);
+  const labels = Object.entries(routes).map(([id,label])=>[id,id==='agent'?'Assistant':label]);
   if (regular) labels.unshift(['inherit','Use screening & voicemail settings']);
   const gateways = system.gateways.filter(g=>g.incoming || g.id===rule.line);
   const choices = plan.schedules.map(s=>[s.id,s.name,scheduleText(s)]);
@@ -148,8 +149,10 @@ export function ruleEditor(settings,index = '',draft = {}) {
         ${durationMenu('Ring for','ringSeconds',rule.ringSeconds || 30)}
       </div>
       ${!system.extensions.length ? html`<small id="noExtension">Add a phone in Settings → Extensions to make it ring here.</small>`:''}
-      <div id="fallback">${select('If no one answers','fallback',[['agent',agent+' answers'],['voicemail','Voicemail']],rule.fallback)}</div>
-      <div id="priority">${check('Send expected calls straight to '+agent,'priority',rule.callbackPriority)}</div>
+      <div id="fallback">${select('If no one answers','fallback',[['agent','Assistant'],['voicemail','Voicemail']],rule.fallback)}</div>
+      ${settings.library?.profiles.some(p=>p.enabled) ? html`<div id="ruleProfile">
+        ${select('Assistant','profileId',[['','Use line setting · '+agent],...settings.library.profiles.filter(p=>p.enabled).map(p=>[p.id,p.name])],rule.profileId)}</div>`:''}
+      <div id="priority">${check('Send expected calls straight to the assistant','priority',rule.callbackPriority)}</div>
       <div class="buttons">${existing && !regular ? button('Remove rule','removeRule',index,'danger'):button('Cancel','close')}
         <button class="primary">Save rule</button></div>
     </form>`);
@@ -172,6 +175,11 @@ export function ruleVisibility(settings) {
   $('#ring').hidden = !['direct','ring-first'].includes(route);
   $('#fallback').hidden = route!=='ring-first';
   $('#priority').hidden = route==='agent' || route==='inherit';
+  if ($('#ruleProfile')) {
+    $('#ruleProfile').hidden = route==='inherit' || !(route==='agent' || form.elements.priority.checked ||
+      (route==='ring-first' && form.elements.fallback.value==='agent'));
+    form.elements.profileId.options[0].textContent = 'Use line setting · '+assistantName(settings,line);
+  }
   if ($('#noExtension')) $('#noExtension').hidden = $('#ring').hidden;
   for (const el of form.querySelectorAll('input,select')) el.disabled = !!el.closest('[hidden]');
   const needsSchedule = !schedule || schedule.disabled;
@@ -185,6 +193,7 @@ export function readRule(form,partial = false) {
   const f = values(form);
   if (!partial && f.scheduleId===undefined) throw new Error('Create a schedule first.');
   const rule = {line:f.line,scheduleId:f.scheduleId,route:f.route,callbackPriority:!!f.priority};
+  if (f.profileId) rule.profileId=f.profileId;
   if (['direct','ring-first'].includes(rule.route)) {
     if (!partial && !f.target) throw new Error('Choose the extension that should ring.');
     rule.target = f.target;

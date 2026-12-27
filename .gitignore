@@ -5,6 +5,7 @@
 *.bak
 *.log
 data/
+bridge/.local-dashboard/
 asterisk/etc/
 asterisk/moh/
 asterisk/db/

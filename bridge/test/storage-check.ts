@@ -30,6 +30,48 @@ assert.equal(fresh.prepare('SELECT 1 FROM sqlite_schema').get(), undefined);
 fresh.exec('PRAGMA max_page_count=100');
 migrate(fresh);
 assert.equal(fresh.prepare('SELECT COUNT(*) AS n FROM calls').get()?.n, 0);
+const { pruneHistory, recordDelivery, recordEvent, retentionPolicy, writeCall, writeQuestion } = await import('../src/history-schema.ts');
+const historicalId = 'call_20261201090000_abcdef';
+const started = '2026-12-01T09:00:00.000Z';
+const ended = '2026-12-01T09:01:10.000Z';
+writeCall(fresh,{
+  id:historicalId,createdAt:started,answeredAt:'2026-12-01T09:00:10.000Z',endedAt:ended,direction:'outbound',status:'completed',
+  destination:'+12025550100',gateway:'line-1',objective:'Synthetic private objective',summary:'Synthetic private summary',
+  instructions:'Synthetic private instruction',conversationContext:'Synthetic private context',
+  carrierRate:{currency:'GBP',prefix:'+1',perMinute:0.18},aiSeconds:45,textItems:2,
+  decision:{versionId:'version-1',gatewayName:'Desk gateway',recipientId:'notify-1',provider:'xai',model:'example',voice:'example'},
+  transcript:[{t:started,role:'caller',text:'Synthetic private transcript'},
+    {t:ended,role:'dtmf_in',text:'Synthetic keypad 1234#'}],
+},'Synthetic private transcript export');
+writeQuestion(fresh,{id:'synthetic-q',callId:historicalId,question:'Synthetic private question',urgency:'normal',askedAt:started,
+  status:'answered',answer:'Synthetic private reply',answeredAt:ended});
+recordEvent(fresh,{seq:4,at:ended,type:'call_ended',status:'completed',call_id:historicalId,
+  summary:'Synthetic private event summary'});
+recordDelivery(fresh,{callId:historicalId,agentId:'notify-1',eventType:'call_ended',status:'delivered',attemptedAt:ended,
+  includedTranscript:true,httpStatus:200});
+const record = () => JSON.parse(String(fresh.prepare('SELECT record FROM calls WHERE id=?').get(historicalId)?.record));
+assert.deepEqual(record().transcript.map((turn:{text:string}) => turn.text),['Synthetic private transcript','Keypad input']);
+assert.equal(fresh.prepare("SELECT amount_micros FROM call_costs WHERE kind='carrier'").get()?.amount_micros,180000);
+assert.equal(fresh.prepare('SELECT count(*) AS n FROM deliveries').get()?.n,1);
+assert.deepEqual(retentionPolicy(fresh),{historyDays:null,contentDays:null});
+pruneHistory(fresh,Date.parse('2026-12-27'));
+assert.equal(record().summary,'Synthetic private summary');
+fresh.exec('UPDATE retention_policy SET history_days=90,content_days=7');
+pruneHistory(fresh,Date.parse('2026-12-27'));
+assert.deepEqual(record().transcript,[]);
+assert.equal(record().objective,'');
+assert.equal(record().decision.gatewayName,'Desk gateway');
+assert.equal(record().decision.versionId,'version-1');
+assert.equal(fresh.prepare('SELECT count(*) AS n FROM questions').get()?.n,0);
+assert.equal(fresh.prepare('SELECT count(*) AS n FROM call_content').get()?.n,0);
+assert.equal(fresh.prepare('SELECT count(*) AS n FROM deliveries').get()?.n,1);
+assert.doesNotMatch(JSON.stringify(fresh.prepare('SELECT * FROM call_events').all()),/Synthetic private/);
+fresh.exec('UPDATE retention_policy SET history_days=8');
+pruneHistory(fresh,Date.parse('2026-12-27'));
+assert.equal(fresh.prepare('SELECT count(*) AS n FROM call_records').get()?.n,0);
+assert.equal(fresh.prepare('SELECT count(*) AS n FROM call_events').get()?.n,0);
+assert.equal(fresh.prepare('SELECT count(*) AS n FROM deliveries').get()?.n,0);
+assert.deepEqual(fresh.prepare('PRAGMA foreign_key_check').all(),[]);
 fresh.close();
 
 const id = 'call_20260616120000_abcdef';

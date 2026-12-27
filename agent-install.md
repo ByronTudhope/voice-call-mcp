@@ -111,12 +111,11 @@ The user runs `./scripts/set-xai-key.sh`. Then check `docker logs --tail 20 mcp-
 
 1. **Ask first**, then publish MCP on the tailnet only:
    `sudo tailscale serve --bg --https=8443 http://127.0.0.1:8790`. Never Funnel or a public proxy.
-2. The user adds an MCP connector with `https://<host>.<tailnet>.ts.net:8443/mcp` and the bearer token. Tell them to
-   copy `MCP_TOKEN` from `.env` themselves.
+2. The user issues a client bearer token under **Agent connections**, grants the required permissions,
+   and adds an MCP connector with `https://<host>.<tailnet>.ts.net:8443/mcp`.
 3. Set up the operator bot with [prompts/call-operator.md](prompts/call-operator.md).
-4. For a [Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client), the user sets
-   `CALL_WEBHOOK_URL` and `CALL_WEBHOOK_AUTH=bearer` in `.env` and enters the routine key alone via
-   `./scripts/set-webhook-secret.sh`. The helper restarts the bridge. Other webhook receivers may use HMAC.
+4. For a [Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client), the user saves
+   the notification address and routine key under **Agent connections** with bearer authentication.
 5. Verify: from the operator agent, call `get_system_status`. Then `make_call` to extension `1001` with
    `confirm: true`, after the user says they're ready to answer.
 

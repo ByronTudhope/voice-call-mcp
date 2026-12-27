@@ -165,12 +165,13 @@ try {
   const saved = await (await post('saveContact', { contact })).json();
   assert.equal((await (await post('contacts')).json()).contacts[0].id, saved.id);
   const db = database();
+  const { writeCall } = await import('../src/history-schema.ts');
   for (let i = 0; i < 30; i++) {
     const id = 'call_20261220120000_' + i.toString(16).padStart(6,'0');
     const createdAt = new Date(Date.now() - (i === 29 ? 90000000 : i * 60000)).toISOString();
-    const row = { id, createdAt, direction: i % 2 ? 'inbound' : 'outbound', remoteParty: i % 2 ? '1005' : '1003',
+    const row = { id, createdAt, direction: i % 2 ? 'inbound' as const : 'outbound' as const, remoteParty: i % 2 ? '1005' : '1003',
       transcript: [], gateway:i % 3 ? 'landline':'android', status:i % 2 ? 'rejected' : 'completed' };
-    db.prepare('INSERT INTO calls VALUES (?,?,?,NULL)').run(id, createdAt, JSON.stringify(row));
+    writeCall(db,{...row,status:i % 2 ? 'rejected' : 'completed'},null);
   }
   const result = await (await post('history',{ search:'sample', direction:'outbound', sort:'createdAt', ascending:true })).json();
   assert.equal(result.rows.length,15);

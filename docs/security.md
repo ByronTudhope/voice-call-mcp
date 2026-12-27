@@ -15,7 +15,7 @@ Voice Call MCP can make phone calls that cost money and can speak on your behalf
 - [ ] `DENIED_PREFIXES` covers premium-rate ranges for your country.
 - [ ] `MAX_CALL_SECONDS` and `MAX_CONCURRENT_CALLS` are set to limits you're comfortable paying for.
 - [ ] Review [caller access](configuration.md#trusted-callers) in Contacts. Grant Owner only to personal numbers.
-- [ ] Webhooks use `CALL_WEBHOOK_SECRET`. The receiver verifies the HMAC signature or, for a
+- [ ] Set credentials per webhook connection. The receiver verifies the HMAC signature or, for a
   [Grok Bot routine](setup.md#7-connect-grok-bot-or-another-mcp-client), the bearer token.
 - [ ] fail2ban or similar, if used, exempts your LAN and VPN ranges.
 
@@ -23,8 +23,10 @@ Voice Call MCP can make phone calls that cost money and can speak on your behalf
 
 `init-env.sh` generates `ARI_PASSWORD`, `MEDIA_WS_PASSWORD`, `MCP_TOKEN` and SIP passwords with
 `openssl rand -hex 24` and never prints them. `set-xai-key.sh` and `set-webhook-secret.sh` read values with hidden
-input. To rotate a secret, clear it in `.env`, run `./scripts/init-env.sh`, re-render, reload Asterisk and restart
-the bridge, then update any device or client that uses it.
+input. Rotate a dashboard password in Dashboard access. To replace an MCP token, issue a new
+client token in Agent connections and revoke the previous client. To rotate generated PBX
+credentials, clear the target value in `.env`, run `./scripts/init-env.sh`, re-render, reload Asterisk
+and restart the bridge, then update the device that uses it.
 
 Treat logs as sensitive. Caller numbers are masked in routine call logs, but provider errors and PBX diagnostics
 may include identifying details. Review and redact logs before sharing them.

@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { PhoneSystem } from './phone-system.ts';
+import { readLegacy, readNormalized, retireUnusedCredentials, systemFormat, upgradeSystem, writeSystem,
+  type SystemSlot, type SystemVersion } from './system-schema.ts';
 
 export const systemFile = 'phone-system.sqlite';
-type Version = { revision:string; base:string; data:unknown };
 
 // Let an administrator repair imported accounts one at a time. Never
 // install partial credentials, even if the dashboard is not running.
@@ -47,19 +48,29 @@ function open(dir:string, create = false) {
     fs.closeSync(fs.openSync(file, 'wx', 0o600));
   }
   const db = new DatabaseSync(file, { readOnly: !create });
-  db.exec('PRAGMA busy_timeout = 3000');
-  return db;
+  try {
+    db.exec('PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON');
+    systemFormat(db);
+    if (create) db.exec('PRAGMA secure_delete = ON');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
-function read(db:DatabaseSync, slot:'installed' | 'draft'): Version | undefined {
-  const row = db.prepare('SELECT revision, base, data FROM profiles WHERE slot=?').get(slot);
-  return row && { revision:String(row.revision), base:String(row.base), data:JSON.parse(String(row.data)) };
+function read(db:DatabaseSync, slot:SystemSlot): SystemVersion | undefined {
+  const format = systemFormat(db);
+  if (format === 'legacy') return readLegacy(db,slot);
+  if (format === 'normalized') return readNormalized(db,slot);
 }
 
-export function readSystem(dir:string, revision = '', includeDraft = false): Version | undefined {
+export function readSystem(dir:string, revision = '', includeDraft = false): SystemVersion | undefined {
   if (!revision && !includeDraft) return;
   const db = open(dir);
   try {
+    // Both slots must come from the same read snapshot while the host applies a draft.
+    db?.exec('BEGIN');
     const installed = db && read(db, 'installed');
     if ((installed?.revision ?? '') !== revision) throw new Error('Phone settings changed on the host. Restart the bridge before editing.');
     return (includeDraft && db && read(db,'draft')) || installed;
@@ -69,24 +80,22 @@ export function readSystem(dir:string, revision = '', includeDraft = false): Ver
 export function stageSystem(dir:string, base:string, expected:string, data:unknown) {
   const db = open(dir, true)!;
   try {
-    db.exec(`CREATE TABLE IF NOT EXISTS profiles (
-      slot TEXT PRIMARY KEY CHECK(slot IN ('installed','draft')), revision TEXT NOT NULL,
-      base TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data))
-    ) STRICT;
-    BEGIN IMMEDIATE`);
+    db.exec('BEGIN IMMEDIATE');
+    upgradeSystem(db);
     const current = read(db,'installed')?.revision ?? '';
     if (current !== base || expected !== (read(db,'draft')?.revision ?? current)) {
       throw new Error('These settings have changed. Reopen the page to get the latest version.');
     }
-    if (data === null) db.prepare("DELETE FROM profiles WHERE slot='draft'").run();
-    else db.prepare("INSERT OR REPLACE INTO profiles VALUES ('draft', ?, ?, ?)").run(randomUUID(),base,JSON.stringify(data));
+    db.exec("DELETE FROM config_versions WHERE state='draft'");
+    if (data !== null) writeSystem(db,randomUUID(),base,'draft',data as PhoneSystem);
+    retireUnusedCredentials(db);
     db.exec('COMMIT');
   } finally { db.close(); }
 }
 
 // The host selects one complete revision for both programs. If an interruption
 // occurs after writing .env, a retry can finish promoting that same revision.
-export function installSystem<T>(dir:string, current:string, apply:(next?:Version) => T) {
+export function installSystem<T>(dir:string, current:string, apply:(next?:SystemVersion) => T) {
   const db = open(dir);
   if (!db && !current) return apply();
   if (!db) throw new Error('The installed phone settings are missing.');
@@ -94,6 +103,7 @@ export function installSystem<T>(dir:string, current:string, apply:(next?:Versio
   const writer = open(dir,true)!;
   try {
     writer.exec('BEGIN IMMEDIATE');
+    upgradeSystem(writer);
     const active = read(writer,'installed')?.revision ?? '';
     const next = read(writer,'draft');
     if ((active !== current && next?.revision !== current) || (next && next.base !== active)) {
@@ -103,7 +113,13 @@ export function installSystem<T>(dir:string, current:string, apply:(next?:Versio
       throw new Error('Finish or remove incomplete accounts in the dashboard before installing.');
     }
     const result = apply(next);
-    if (next) writer.exec("DELETE FROM profiles WHERE slot='installed'; UPDATE profiles SET slot='installed' WHERE slot='draft'");
+    if (next) {
+      writer.exec(`UPDATE config_versions SET state='superseded' WHERE state='active';
+        UPDATE config_versions SET state='active', activated_at=CURRENT_TIMESTAMP WHERE state='draft';
+        INSERT INTO apply_results (version_id,target,attempt,state)
+          SELECT id,'host',1,'succeeded' FROM config_versions WHERE state='active'`);
+      retireUnusedCredentials(writer);
+    }
     writer.exec('COMMIT');
     return result;
   } finally { writer.close(); }

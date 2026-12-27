@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { database, readDocument } from '../store.ts';
+import { database, readDocument, transaction } from '../store.ts';
+import { pruneHistory, retentionPolicy as readRetentionPolicy } from '../history-schema.ts';
 import { normalizeNumber } from '../numbers.ts';
 import { config } from '../config.ts';
 import { listContacts } from '../phone-book.ts';
@@ -10,19 +11,31 @@ export const historyRequest = z.object({
   direction: z.enum(['', 'inbound', 'outbound']).default(''),
   gateway: z.string().max(60).default(''),
   status: z.enum(['', 'active', 'queued', 'ringing', 'answered', 'completed', 'failed', 'busy', 'no_answer', 'rejected']).default(''),
-  sort: z.enum(['createdAt', 'direction', 'status', 'name', 'duration']).default('createdAt'),
+  sort: z.enum(['createdAt', 'direction', 'status', 'name', 'duration', 'gateway']).default('createdAt'),
   ascending: z.boolean().default(false),
 });
 
 export const aliases = () => readDocument<Record<string, string>>('device-names') ?? {};
+export const retentionPolicy = () => readRetentionPolicy(database());
+
+export function saveRetentionPolicy(historyDays:number|null, contentDays:number|null) {
+  if (historyDays !== null && contentDays !== null && contentDays > historyDays) {
+    throw new Error('Private content cannot be kept longer than call history.');
+  }
+  return transaction(db => {
+    db.prepare('UPDATE retention_policy SET history_days=?,content_days=? WHERE id=1').run(historyDays,contentDays);
+    pruneHistory(db);
+    return readRetentionPolicy(db);
+  });
+}
 const knownPhones: Record<string, string> = {
   '1001': 'Softphone', '1003': 'Test phone', '1005': 'Owner phone', '1006': 'Siperb app',
   siperb: 'Siperb app', 'android-gw': 'Android', 'ht813-gw': 'Landline',
 };
 
-export function directoryIndex() {
+export function directoryIndex(observed = false) {
   const contacts = new Map(listContacts().flatMap(c => c.numbers.map(n => [n.number, { name: c.name, id: c.id }] as const)));
-  const names = new Map(Object.entries({ ...(config.system ? {} : knownPhones), ...aliases() }));
+  const names = new Map(Object.entries({ ...(config.system || (!observed && !config.ariPassword) ? {} : knownPhones), ...aliases() }));
   for (const ext of config.system?.extensions ?? []) names.set(ext.number,ext.name);
   return (number: string) => {
     const contact = contacts.get(normalizeNumber(number));
@@ -39,17 +52,19 @@ export function history(query = historyRequest.parse({ action: 'history' }), lim
   db.function('matches_party', (name, number, id) => Number(
     [name, number, id].some(value => String(value ?? '').toLowerCase().includes(search)) ||
     (/^[+\d ().-]+$/.test(search) && String(number).includes(search.replace(/[ ().-]/g, '')))));
+  const currentGatewayNames = new Map(config.gateways.lines.map(line => [line.id,line.name ?? line.kind ?? line.id]));
+  db.function('gateway_name', (id, saved) => saved || currentGatewayNames.get(String(id)) || id);
   const order = { name: 'coalesce(name,number) COLLATE NOCASE', createdAt: 'createdAt',
-    direction: 'direction', status: 'status', duration: 'duration' }[query.sort];
+    direction: 'direction', status: 'status', duration: 'duration', gateway: 'gatewayName COLLATE NOCASE' }[query.sort];
   const since = query.recent ? new Date(Date.now() - 86400000).toISOString() : '';
   const rows = db.prepare(`WITH summary AS (
-    SELECT id, created_at AS createdAt, record ->> 'direction' AS direction, record ->> 'status' AS status,
-      coalesce(nullif(record ->> 'remoteParty',''), CASE WHEN record ->> 'direction' = 'outbound' THEN record ->> 'destination' END) AS number,
-      record ->> '$.callerInfo.name' AS originalName, record ->> 'gateway' AS gateway,
-      max(0,unixepoch(record ->> 'endedAt') - unixepoch(record ->> 'answeredAt')) AS duration
-    FROM calls WHERE created_at >= ?
+    SELECT id, created_at AS createdAt, direction, status,
+      coalesce(nullif(remote_party,''), CASE WHEN direction = 'outbound' THEN destination END) AS number,
+      original_name AS originalName, line_id AS gateway, gateway_name(line_id,gateway_name) AS gatewayName,
+      max(0,unixepoch(ended_at) - unixepoch(answered_at)) AS duration
+    FROM call_records WHERE created_at >= ?
   ), named AS (SELECT *, party_name(number, originalName) AS name FROM summary)
-  SELECT id, createdAt, direction, status, number, name, duration, gateway FROM named
+  SELECT id, createdAt, direction, status, number, name, duration, gateway, gatewayName FROM named
   WHERE (? = '' OR direction = ?) AND (? = '' OR status = ? OR (? = 'active' AND status IN ('queued','ringing','answered')))
     AND (? = '' OR gateway = ?)
     AND (? = '' OR matches_party(name,number,id))

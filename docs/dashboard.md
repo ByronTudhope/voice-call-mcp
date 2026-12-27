@@ -1,9 +1,13 @@
 # Voice Calls dashboard
 
 The [dashboard](http://127.0.0.1:8789/) listens on this computer by default.
-On stable releases, set a separate `DASHBOARD_PASSWORD` to enable it. On Linux, development
-and beta accept `admin` only on loopback when no password has been set. Use at least 12
-characters for local access or 16 with a private HTTPS proxy. Never reuse `MCP_TOKEN`.
+For first-time setup on native loopback, set `DASHBOARD_PORT` and open the dashboard to choose
+an administrator password. You can also set an initial `DASHBOARD_PASSWORD` before starting
+the bridge. Use a configured password for Docker Desktop, LAN access or HTTPS proxy access.
+The bridge saves a password verifier. For later changes, open **Settings → Dashboard access →
+Change password**. On Linux, development and beta accept `admin` only on loopback when no
+password has been set. Use at least 12 characters for local access or 16 with a private HTTPS
+proxy. Use separate dashboard and MCP credentials.
 
 On a trusted private Linux network, set your password and enable **Settings → Dashboard →
 Allow access on the local network** on any release channel. This moves the listener to
@@ -26,6 +30,8 @@ the dashboard pauses edits until the bridge is ready.
 
 One administrator session lasts 30 minutes. Signing in replaces the previous session. Sign out on shared
 devices. Anyone with the password can see call content and edit routing. Keep this port private.
+Changing the password ends the current session. The private `access.sqlite` database contains
+the password and client token verifiers and stays outside ordinary configuration exports.
 
 With the listener on loopback, another device can use SSH forwarding or a private HTTPS reverse proxy.
 For a proxy set `DASHBOARD_ORIGIN` to the exact private origin, such as `https://calls.example.test`,
@@ -93,6 +99,8 @@ Review old entries before upgrading. Keep your installation files private.
   See [how changes take effect](dashboard-settings.md).
 
 ## Local preview
+
+For running the normal bridge on this Mac with a separate data directory, see [dashboard on macOS](local-dashboard.md).
 
 With Node 24 and the bridge dependencies installed, run `node test/dashboard-preview.ts` in
 `bridge/`. Open [the loopback preview](http://127.0.0.1:48879/) and use `admin`.

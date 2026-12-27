@@ -98,7 +98,8 @@ async function setup(callbackTask = true, number: string | null = '+447700900004
   const ari = new FakeAri();
   const calls = new CallManager(ari as unknown as Ari);
   const rec = await calls.makeCall({ destination: '1001', objective: 'PRIVATE-OBJECTIVE', confirm: true,
-    callback: callbackTask ? { purpose: 'appointment', constraints: 'PRIVATE-LIMITS', permitted_actions: ['confirm'] } : undefined,
+    // Each case leaves its own open callback in the shared test database.
+    callback: callbackTask ? { purpose: 'appointment ' + before, constraints: 'PRIVATE-LIMITS', permitted_actions: ['confirm'] } : undefined,
     contextPack: 'PRIVATE-PACK', outboundVoicemail: { ...message, callbackNumber: number ?? undefined } });
   ari.emit('event', { type: 'StasisStart', args: ['outbound', rec.id], channel: { id: `out-${rec.id}` } });
   await tick();

@@ -1,10 +1,12 @@
 import { $, html, icon, human, button, options, select, input, check, finder, link } from './view.js';
 import { countryOptions, multi, extensionChoices, durationControl, lengthText } from './controls.js';
+import { clientsSection, passwordSection } from './clients.js';
+import { libraryPanel, retentionPanel } from './profiles.js';
 import { equipmentPanel } from './equipment.js';
 import { sections, lineSections, names, hints, choices, groups } from './labels.js';
 
 const languageNames = new Intl.DisplayNames('en', { type: 'language', fallback: 'none' });
-const languages = [];
+export const languages = [];
 for (const first of 'abcdefghijklmnopqrstuvwxyz') {
   for (const last of 'abcdefghijklmnopqrstuvwxyz') {
     const code = first + last;
@@ -33,7 +35,7 @@ export function notices(settings) {
   const {system,plan} = settings;
   const missing = system.unlinked ?? [];
   const incomplete = system.pending && (system.incomplete?.length || missing.length);
-  return html`<details class="notice" ${incomplete?'open':''}><summary>${incomplete ? 'Finish setup before installing' : settings.apply ? 'Saved · Installation needed' : 'Saved · Waiting for the phone system to be idle'} (${pending.length + Number(settings.system.pending)})</summary>
+  return html`<details class="pending-review" ${incomplete?'open':''}><summary>${incomplete ? 'Finish setup before installing' : settings.apply ? 'Pending changes' : 'Waiting for calls to finish'} (${pending.length + Number(settings.system.pending)})</summary>
     ${settings.apply ? html`<p><strong>Installation</strong> · ${list(true)}</p>` : ''}
     ${settings.preferences ? html`<p><strong>Preferences</strong> · ${list(false)}</p>` : ''}
     ${incomplete ? html`<div class="row wrap">
@@ -117,7 +119,7 @@ function field(f,settings) {
     control = html`${multi(key,entries,picked,'Any language',label)}
       <details class="small-option" ${policy === 'blocklist' ? 'open':''}><summary>Language restrictions</summary>
         ${check('Block the selected languages','exclude',policy === 'blocklist')}</details>`;
-    hint = 'Leave empty to allow any language.';
+
   } else if (key === 'HANDOFF_ALLOWED_MODES') {
     control = multi(key,['warm','cold','monitored'].map(mode=>[mode,choices[mode]]),split(value),'Transfers off',label);
   } else if (key === 'UPDATE_MAINTENANCE_WINDOW') {
@@ -158,7 +160,7 @@ function field(f,settings) {
   const reset = !secret && !toggle && fallback && fallback.length < 65 && !['OWNER_NAME','AGENT_NAME','VOICE_GREETINGS',
     'HANDOFF_TARGET','HANDOFF_ALLOWED_MODES','DENIED_PREFIXES','VOICE_LANGUAGES','VOICE_PROVIDER','AI_CALLER_ID_NAME'].includes(key);
   return html`<div class="setting ${toggle?'toggle':''}" data-key="${key}">
-    <div><label id="label-${key}" for="field-${key}">${label}${f.pending ? html`<span class="pending">Pending</span>`:''}</label>
+    <div><label id="label-${key}" for="field-${key}">${label} ${f.pending ? html`<span class="pending">Pending</span>`:''}</label>
       ${hint ? html`<small id="hint-${key}">${hint}</small>`:''}
       ${reset ? html`<small class="default" ${value===f.fallback?'hidden':''}>${button('Reset to '+fallback,'resetField',key,'link')}</small>`:''}
     </div><div class="control">${control}</div></div>`;
@@ -270,7 +272,7 @@ export function settingsForm(settings, section, search = '') {
 function match(key,query) {
   return [names[key],key,hints[key]].join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }
-const parents = {outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
+const parents = {voice:'profiles',greetings:'profiles',disclosure:'profiles',provider:'accounts',outgoing:'gateways',safeguards:'gateways',clients:'assistants'};
 export function sectionMenu(current,query = '') {
   const selected = parents[current] || current;
   const item = id=>{
@@ -286,16 +288,20 @@ export function sectionMenu(current,query = '') {
     const results = Object.keys({...sections,...lineSections}).flatMap(item);
     return html`${results.length ? results : html`<p class="empty">No matching settings</p>`}`;
   }
-  return html`<select id="sectionPicker" aria-label="Settings section">${options(Object.keys(sections).map(id=>[id,sections[id][0]]),selected)}</select>
+  return html`<select id="sectionPicker" aria-label="Settings section">${options(groups.flatMap(([,ids])=>ids).map(id=>[id,sections[id][0]]),selected)}</select>
     <div class="section-links">${groups.map(([title,ids])=>html`<small>${title}</small>${ids.map(item)}`)}
-      <details ${selected === 'phones'?'open':''}><summary>Advanced</summary>${item('phones')}</details>
+
     </div>`;
 }
 
 export function settingsPage(settings,current,search = '') {
   const parent = parents[current];
-  const panel = ['gateways','extensions','providers','assistants'].includes(current) ? equipmentPanel(settings,current) : settingsForm(settings,current,search);
+  const panel = ['profiles','presets','accounts'].includes(current) ? libraryPanel(settings,current) :
+    current==='retention' ? retentionPanel(settings.retention) :
+    ['gateways','extensions','providers','assistants'].includes(current) ? equipmentPanel(settings,current) : settingsForm(settings,current,search);
   return html`${notices(settings)}<div class="settings-layout">
     <div class="settings-menu">${finder('fieldSearch','Find a setting',search)}<div id="sections">${sectionMenu(current,search)}</div></div>
-    <div class="stack">${parent ? link('← '+sections[parent][0],'section',parent):''}${panel}</div></div>`;
+    <div class="stack">${parent ? link('← '+sections[parent][0],'section',parent):''}${panel}
+      ${current==='dashboard'?passwordSection():current==='assistants'?clientsSection(settings):''}
+    </div></div>`;
 }

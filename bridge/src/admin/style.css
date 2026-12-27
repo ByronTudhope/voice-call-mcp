@@ -417,3 +417,19 @@ dialog .buttons { padding-top:10px }
   .hours { padding:12px }
   #calendar .fields input { padding-inline:5px; font-size:14px }
 }
+
+.pending-review { margin:0 0 18px; padding:0 0 12px; border-bottom:1px solid var(--line); color:var(--muted); font-size:13px }
+.pending-review summary { width:fit-content; cursor:pointer; color:var(--ink); font-weight:600 }
+.pending-review[open] summary { margin-bottom:12px }
+.pending-review p { margin-block:8px }
+.pending-review ol { padding-left:20px }
+#library details[open] > summary { margin-bottom:14px }
+#library .opening { padding:12px 0; align-items:start }
+#library .opening > div { flex:1; min-width:0 }
+#library .opening + .opening { border-top:1px solid var(--line) }
+#library .opening .icon { align-self:start }
+#library details { min-width:0 }
+#instructionProfile { min-width:165px }
+#profilePrompt textarea { min-height:82px }
+#equipment details .line { padding:10px 0; gap:12px; overflow-wrap:anywhere }
+#equipment details .line strong { text-align:right }

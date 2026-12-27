@@ -18,7 +18,7 @@ const countries = z.array(z.string().refine(code => /^\+\d+$/.test(code) && coun
 const gateway = z.strictObject({
   id, name, kind:z.enum(['android','landline']),
   endpoint:z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,48}$/), username, password,
-  incoming:z.boolean(), outgoing:z.boolean(),
+  incoming:z.boolean(), outgoing:z.boolean(), profileId:optionalId.optional(), setupFingerprint:z.string().max(64).optional(),
   screening:z.union([z.enum(['shared','busy']),number]).optional(),
   dialFormat:z.enum(['e164','pstn']), callback:z.string().regex(/^(?:\+[1-9]\d{7,14})?$/),
   allow:countries, block:countries, denied:z.array(z.string().regex(/^\+[1-9]\d{0,14}$/)).max(150),
@@ -34,7 +34,7 @@ const provider = z.strictObject({
 });
 const extension = z.strictObject({
   id, name, number, providerId:optionalId, username:z.union([username,z.literal('')]), password,
-  owner:z.boolean(), callable:z.boolean(), localOnly:z.boolean(),
+  owner:z.boolean(), dialExternal:z.boolean().optional(), dialAssistant:z.boolean().optional(), callable:z.boolean(), localOnly:z.boolean(),
 });
 const assistant = z.strictObject({
   id, name, kind:z.enum(Object.keys(assistantTypes) as (keyof typeof assistantTypes)[]),
@@ -44,6 +44,8 @@ const assistant = z.strictObject({
   }),
   auth:z.enum(['hmac','bearer','none']), secret:z.string().max(2000).regex(/^[\x20-\x7e]*$/),
   transcript:z.boolean(),
+  events:z.array(z.enum(['call_started','call_ended','missed_call_screened','handoff_unanswered','voicemail'])).max(5).optional(),
+  timeoutSeconds:z.int().min(1).max(25).optional(),
 });
 const policy = z.strictObject({
   mode:z.enum(['fixed','auto']), fixed:optionalId, fallback:optionalId, assistantId:optionalId,
@@ -145,7 +147,9 @@ export function legacySystem(env:NodeJS.ProcessEnv, names:Record<string,string>)
     const kind = line.id === 'android' ? 'android' : 'landline';
     const prefix = kind === 'android' ? 'ANDROID_GW_' : 'HT813_GW_';
     const key = 'MCP_' + kind.toUpperCase() + '_';
-    if (!on(env[prefix+'ENABLED']) && !on(env[key+'ENABLED'])) continue;
+    const password = env[prefix+'PASSWORD'];
+    if (!on(env[prefix+'ENABLED']) && !on(env[key+'ENABLED']) &&
+        (!password || /^(?:MISSING_|CHANGE[_-]?ME|REPLACE[_-]?ME)/i.test(password))) continue;
     gateways.push({
       id:kind, kind, name:alias(line.endpoint,kind === 'android' ? 'Android' : 'Landline'), endpoint:line.endpoint,
       username:env[prefix+'USERNAME'] || line.endpoint, password:env[prefix+'PASSWORD'] || '',

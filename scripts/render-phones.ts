@@ -54,7 +54,10 @@ function render(system:PhoneSystem, out:string) {
   if (providerAccounts.length) pjsip.push(part('tls',{HOST_LAN_IP:host}));
   for (const phone of system.extensions) {
     const number = extension(phone.number);
-    const context = phone.owner === true ? 'from-owner' : 'from-internal';
+    const base = (phone.dialExternal ?? phone.owner) === true ? 'from-owner' : 'from-internal';
+    // Legacy phones could reach the service extension. New phones opt in.
+    const context = phone.dialAssistant === false ? 'from-phone-' + label(phone.id) : base;
+    if (context !== base) routes.push(`[${context}]\nexten => ${extension(system.serviceNumber)},1,Busy(5)\ninclude => ${base}\n`);
     const endpoint = phone.providerId ? label(phone.id) : number;
     const common = { ENDPOINT:endpoint, CONTEXT:context, PASSWORD:credential(phone.password) };
     if (!phone.providerId) {
@@ -89,7 +92,7 @@ function render(system:PhoneSystem, out:string) {
       gateway.screening === 'busy' ? '' : extension(gateway.screening);
     if (target && !system.extensions.some(phone => phone.number === target)) throw new Error('Choose a screening extension.');
     routes.push(part('incoming',{ ID:id,USERNAME:fields.USERNAME,SCREENED_TARGET:target,LIMIT:digits(gateway.limits.simultaneous),
-      INCOMING:String(gateway.incoming === true),DURATION:digits(gateway.limits.maxSeconds) }));
+      INCOMING:String(gateway.incoming === true),DURATION:digits(Math.min(gateway.limits.maxSeconds, Number(env.MAX_CALL_SECONDS || 900))) }));
     if (!enabled || gateway.outgoing !== true) continue;
     const allow = gateway.allow.map(prefix);
     const blocked = [...gateway.block,...gateway.denied].map(prefix);
@@ -99,7 +102,7 @@ function render(system:PhoneSystem, out:string) {
     ];
     routes.push(part('outgoing',{...dial, ...fields, ID:id,FORMAT:gateway.dialFormat==='pstn'?'pstn':'e164',
       LIMIT:digits(gateway.limits.simultaneous),TIMEOUT:digits(gateway.limits.ringSeconds),
-      DURATION:digits(gateway.limits.maxSeconds),RESTRICTIONS:restrictions.join('\n')}));
+      DURATION:digits(Math.min(gateway.limits.maxSeconds, Number(env.MAX_CALL_SECONDS || 900))),RESTRICTIONS:restrictions.join('\n')}));
   }
 
   const selected = system.gateways.find(g=>g.id === system.policy.fixed && g.outgoing === true);

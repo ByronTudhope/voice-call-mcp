@@ -1,18 +1,22 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { adoptDocuments } from '../store.ts';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { CallManager } from '../calls.ts';
 import type { Ari } from '../ari.ts';
 import { adminApi, InvalidEdit } from './api.ts';
 import { dashboardAccess, privateAddress, passwordMinimum } from './fields.ts';
+import { dashboardPasswordMeets, provisionDashboardPassword, readDashboardPassword, validDashboardPassword } from '../access-store.ts';
+import { clientView, disableClient, issueClient } from './clients.ts';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/settings.js', ['settings.js', 'text/javascript']],
   ['/labels.js', ['labels.js', 'text/javascript']],
   ['/equipment.js', ['equipment.js','text/javascript']],
+  ['/clients.js', ['clients.js','text/javascript']],
+  ['/profiles.js', ['profiles.js','text/javascript']],
   ['/calendar.js', ['calendar.js','text/javascript']],
   ['/controls.js', ['controls.js','text/javascript']],
   ['/picker.js', ['picker.js', 'text/javascript']],
@@ -23,21 +27,31 @@ const assets = new Map([
   ['/style.css', ['style.css', 'text/css']],
 ]);
 
-const digest = (value: string) => createHash('sha256').update(value).digest();
 const lifetime = 30 * 60 * 1000;
 
 export function startDashboard(calls: CallManager, ari: Ari, env = process.env, now = Date.now) {
-  const { host, password } = dashboardAccess(env);
-  if (!password) return;
+  const dir = env.DATA_DIR || '/data';
+  const setupOnLoopback = !!env.DASHBOARD_PORT && env.DASHBOARD_DESKTOP !== 'true' && !env.DASHBOARD_ORIGIN &&
+    !/^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED ?? '');
+  let verifier = readDashboardPassword(dir);
+  const { host, password } = dashboardAccess(env, !!verifier);
+  if (!password && !verifier && !setupOnLoopback) return;
   const port = Number(env.DASHBOARD_PORT || 8789);
   const proxy = env.DASHBOARD_ORIGIN;
-  if ((env.DASHBOARD_PASSWORD && password.trim().length < passwordMinimum(env)) || password === env.MCP_TOKEN) {
+  if (verifier ? !dashboardPasswordMeets(verifier, passwordMinimum(env)) :
+    env.DASHBOARD_PASSWORD && (env.DASHBOARD_PASSWORD.trim().length < passwordMinimum(env) || env.DASHBOARD_PASSWORD === env.MCP_TOKEN)) {
     throw new Error('Use a separate DASHBOARD_PASSWORD of at least ' + passwordMinimum(env) + ' characters.');
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid DASHBOARD_PORT');
   if (proxy && (!proxy.startsWith('https://') || URL.parse(proxy)?.origin !== proxy)) {
     throw new Error('Use a private HTTPS origin in DASHBOARD_ORIGIN');
   }
+  if (!verifier && env.DASHBOARD_PASSWORD) {
+    verifier = provisionDashboardPassword(dir, env.DASHBOARD_PASSWORD, passwordMinimum(env), false);
+  }
+  // Existing beta/development installs can sign in to the loopback preview
+  // until an administrator chooses a password. Never persist the default.
+  const fallback = !verifier && password === 'admin';
   const lan = host !== '127.0.0.1';
   const origins = new Set([proxy || 'http://' + host + ':' + port]);
   if (!proxy && !lan) origins.add('http://localhost:' + port);
@@ -57,6 +71,28 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   const valid = (token?: string) => !!session && now() < until && token === 'voice_admin=' + session;
   const failures: number[] = [];
   const cookie = (id: string) => `voice_admin=${id}; HttpOnly; Path=/api; SameSite=Strict; Max-Age=${id ? lifetime / 1000 : 0}${proxy ? '; Secure' : ''}`;
+  function signIn(res: http.ServerResponse) {
+    revoke();
+    session = randomBytes(32).toString('hex');
+    until = now() + lifetime;
+    res.setHeader('Set-Cookie', cookie(session));
+  }
+  function currentVerifier() {
+    const actual = readDashboardPassword(dir);
+    if (actual !== verifier) {
+      verifier = actual;
+      revoke();
+    }
+    return actual;
+  }
+  function setPassword(input: { password?: unknown; confirmation?: unknown }, replace: boolean) {
+    if (typeof input.password !== 'string' || input.password !== input.confirmation) {
+      throw new InvalidEdit('Enter the same new password twice.');
+    }
+    if (input.password === env.MCP_TOKEN) throw new InvalidEdit('Use a separate password for the dashboard.');
+    try { verifier = provisionDashboardPassword(dir, input.password, passwordMinimum(env), replace); }
+    catch { throw new InvalidEdit('Use at least ' + passwordMinimum(env) + ' characters and check the private data directory.'); }
+  }
 
   const server = http.createServer({ requestTimeout: 15_000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -90,22 +126,41 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         chunks.push(chunk);
       }
       const input = JSON.parse(Buffer.concat(chunks).toString());
+      const activeVerifier = currentVerifier();
+      const canSetUp = setupOnLoopback && !password && !activeVerifier && req.socket.remoteAddress === '127.0.0.1';
+      if (input?.action === 'dashboardSetup') return send(200, { required: canSetUp });
+      if (input?.action === 'setupPassword') {
+        if (!canSetUp) return send(403, { error: 'Dashboard setup is closed.' });
+        setPassword(input, false);
+        // Another local bridge may have finished setup first.
+        if (!verifier || !validDashboardPassword(input.password, verifier)) {
+          return send(403, { error: 'Dashboard setup is closed.' });
+        }
+        signIn(res);
+        return send(200, {});
+      }
       if (input?.action === 'login') {
         while (failures.length && failures[0] <= now() - 60_000) failures.shift();
         if (failures.length >= 6) return send(429, { error: 'Too many attempts. Try again in a minute.' });
-        if (typeof input.password !== 'string' || !timingSafeEqual(digest(input.password), digest(password))) {
+        if (activeVerifier ? !validDashboardPassword(input.password, activeVerifier) : !(fallback && input.password === 'admin')) {
           failures.push(now());
           return send(401, { error: 'Incorrect administrator password.' });
         }
         failures.length = 0;
-        revoke();
-        session = randomBytes(32).toString('hex');
-        until = now() + lifetime;
-        res.setHeader('Set-Cookie', cookie(session));
+        signIn(res);
         return send(200, {});
       }
       const token = tokenFor(req);
       if (!valid(token)) return send(401, { error: 'Please sign in.' });
+      if (input?.action === 'changeAdminPassword') {
+        if (activeVerifier ? !validDashboardPassword(input.current, activeVerifier) : !(fallback && input.current === 'admin')) {
+          return send(400, { error: 'Incorrect current password.' });
+        }
+        setPassword(input, true);
+        revoke();
+        res.setHeader('Set-Cookie', cookie(''));
+        return send(200, {});
+      }
       // Subscribe via the authenticated POST so even a plain HTTP LAN browser
       // supplies the same Origin as every other dashboard action.
       if (input?.action === 'watch' && !proxy) {
@@ -126,11 +181,24 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         res.setHeader('Set-Cookie', cookie(''));
         return send(200, {});
       }
+      if (input?.action === 'createMcpClient' || input?.action === 'revokeMcpClient' || input?.action === 'mcpClients') {
+        const action = input.action;
+        try {
+          const result = action === 'createMcpClient' ? issueClient(dir, input) :
+            action === 'revokeMcpClient' ? disableClient(dir, input.id) : clientView(dir);
+          if (action !== 'mcpClients') invalidate();
+          return send(200, result);
+        } catch (error) {
+          const safe = error instanceof Error && error.constructor === Error && !('code' in error);
+          return send(400, { error: safe ? error.message : 'Unable to save client access.' });
+        }
+      }
       const result = await api(input);
       if (/^(activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
       if (!valid(token)) return send(401, { error: 'Session expired.' });
       res.setHeader('X-Session-Remaining', String(until - now()));
-      send(200, result ?? {});
+      const hasSettings = result && typeof result === 'object' && Object.hasOwn(result, 'fields');
+      send(200, hasSettings ? { ...result, ...clientView(dir) } : result ?? {});
     } catch (error) {
       send(400, { error: error instanceof InvalidEdit ? error.message : 'Unable to process this request. Check the input and try again.' });
     }

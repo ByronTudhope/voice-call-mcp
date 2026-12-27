@@ -79,7 +79,8 @@ for (let i = 0; i < 42; ++i) {
     summary: answered ? 'Confirmed the time for a follow-up next week.' : undefined,
     transcript: answered ? [{ role: 'assistant', t: date(4), text: 'Hi, this is Ava. How can I help?' },
       { role: 'caller', t: date(8), text: 'I’m calling to confirm our appointment for next week.' }] : [] };
-  db.prepare('INSERT INTO calls VALUES (?,?,?,NULL)').run(id, date(), JSON.stringify(record));
+  const { writeCall } = await import('../src/history-schema.ts');
+  writeCall(db,record as import('../src/call-types.ts').CallRecord,null);
 }
 const manager = new CallManager(ari);
 const server = startDashboard(manager, ari)!;

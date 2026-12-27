@@ -4,8 +4,10 @@ import { callTable, callDetails, directory, contactForm, contactInput, contactKi
 import { calendarPage, calendarEditor, periodFields, periodRow, readCalendar } from './calendar.js';
 import { equipmentEditor, equipmentFields, equipmentData, insertPrefix } from './equipment.js';
 import { routing, phoneNames, routeName, routeResult, ruleEditor, ruleVisibility, readRule } from './routing.js';
-import { settingsPage, sectionMenu, formChanges, prepareFields, dependencies, entry } from './settings.js';
+import { languages, settingsPage, sectionMenu, formChanges, prepareFields, dependencies, entry } from './settings.js';
+import { libraryData, profileEditor, openingRow, instructionFields, assistantName } from './profiles.js';
 import { friendlyError, lineSections } from './labels.js';
+import { clientEditor, passwordEditor, showClientToken } from './clients.js';
 
 installPickers();
 const pages = {
@@ -13,15 +15,14 @@ const pages = {
   routing: 'Call routing', schedules: 'Schedules', prompts: 'Instructions', settings: 'Settings',
 };
 const subtitles = {
-  schedules:'Set hours once and use them across your gateways.',
   tasks:'Let a contact or number through screening for a limited time.',
-  prompts:'Tell your assistant how to handle conversations.',
 };
 const prompts = { inbound:'Answering calls', default:'Standing instructions', rules:'Operator replies', base:'Advanced' };
 const content = $('#content'), actions = $('#actions'), details = $('#details');
 let page = 'overview', routeTab = 'inbound', promptTab = 'inbound', section = 'identity', selectedLine = '', continueRule;
+let instructionProfile = '';
 let settings, book, promptData, lastStatus, noticeTimer, sessionTimer, socket, retry, filterTimer;
-let signed = false, revision = 0, dirty = false, fieldSearch = '', filterSeq = 0, previewSeq = 0;
+let signed = false, revision = 0, dirty = false, fieldSearch = '', filterSeq = 0, previewSeq = 0, firstSignIn = false;
 let requests = new AbortController();
 let streaming = false;
 const initialQuery = () => ({ offset:0, recent:false, search:'', direction:'', gateway:'', status:'', sort:'createdAt', ascending:false });
@@ -52,6 +53,7 @@ function signOut() {
   query = initialQuery();
   setMenu(false);
   section = 'identity';
+  instructionProfile = '';
   fieldSearch = '';
   liveMarkup = new WeakMap();
   $('#connection').replaceChildren();
@@ -65,6 +67,22 @@ function signOut() {
   content.replaceChildren();
   actions.replaceChildren();
   $('#login input').focus();
+  void refreshSignIn().catch(report);
+}
+
+async function refreshSignIn() {
+  const { required } = await api('dashboardSetup');
+  if (signed) return;
+  firstSignIn = required;
+  const form = $('#login');
+  $('#loginTitle').textContent = required ? 'Set up dashboard access' : 'Sign in';
+  $('#loginHelp').textContent = required ? 'Choose an administrator password with at least 12 characters.' : 'Enter your dashboard password.';
+  form.elements.password.autocomplete = required ? 'new-password' : 'current-password';
+  form.elements.password.minLength = required ? 12 : 0;
+  $('#loginConfirmation').hidden = !required;
+  form.elements.confirmation.disabled = !required;
+  form.elements.confirmation.required = required;
+  form.querySelector('button').textContent = required ? 'Set password and sign in' : 'Sign in';
 }
 
 async function api(action, data = {}) {
@@ -160,21 +178,21 @@ function overview(s) {
         <strong>${count}</strong>${!i ? chart(s.hourly) : ''}</button>`)}</div>
     <div class="split overview"><div class="stack">
       <section class="panel"><div class="panelhead"><h2>Recent calls</h2>${link('View all','page','calls')}</div>${callTable(s.recent)}</section>
-      <section class="panel"><div class="panelhead"><h2>Answering now</h2>${link('Edit routing','page','routing')}</div>
+      <section class="panel"><div class="panelhead"><h2>${s.draftRoutes?'Draft routes':'Answering now'}</h2>${link('Edit routing','page','routing')}</div>
         ${!s.routes.length ? empty('No incoming gateways enabled.') : s.routes.map(route => ({ ...route, phones:{...s.deviceNames,...s.phoneNames} })).map(r => html`<div class="line"><div>${link(r.name || human(r.line),'gatewayRouting',r.line)}<small>${r.rule?.name || 'Regular hours'}</small></div>
           <div class="answer">${routeName(r)}${r.screening && routeName(r,'unknown') !== routeName(r) ? html`<small>Unknown callers · ${routeName(r,'unknown')}</small>` : ''}
             ${routeName(r,'expected') !== routeName(r) ? html`<small>Expected calls · ${routeName(r,'expected')}</small>` : ''}</div></div>`)}
       </section></div>
       <div class="stack"><section class="panel"><div class="panelhead"><h2>Phones</h2>
         <small>${s.stale ? 'Unavailable' : online + ' of ' + s.devices.length + ' online'}</small></div>
-        ${s.stale ? html`<p class="notice">${s.refreshed ? 'Last seen at ' + time(s.refreshed) : 'Waiting for the phone system.'}</p>` : ''}
+        ${s.stale && s.refreshed ? html`<p class="notice">${s.refreshed ? 'Last seen at ' + time(s.refreshed) : 'Waiting for the phone system.'}</p>` : ''}
         ${s.devices.length ? s.devices.map(d => html`<button class="line device" data-do="${d.extensionId?'phoneEdit':'rename'}" data-id="${d.extensionId||d.id}" title="Edit phone">
           <span class="row"><span class="phone-icon">${icon('device')}</span>${phoneLabel(d,s.deviceNames[d.id])}</span>
           <span class="state"><i class="signal ${s.stale || d.state !== 'online' ? 'lost' : ''}"></i>${s.stale ? 'Unknown' : d.channels ? 'In use' : human(d.state)}</span></button>`) : empty('No phones connected yet.')}
         <div class="foot">${link('Manage extensions','goSettings','extensions')}</div></section>
         ${s.gateways?.length ? html`<section class="panel"><div class="panelhead"><h2>Gateways</h2>${link('Manage','goSettings','gateways')}</div>
           ${s.gateways.map(g=>html`<div class="line device">
-            <div>${link(g.name,'gatewayRouting',g.id)}<small>${g.incoming && g.outgoing ? 'Incoming & outgoing' :
+            <div>${link(g.name,'gatewayRouting',g.id)}${s.stale || g.state!=='online' ? html`<small>${link('Device setup','deviceSetup',g.id)}</small>`:''}<small>${g.incoming && g.outgoing ? 'Incoming & outgoing' :
               g.incoming ? 'Incoming only' : g.outgoing ? 'Outgoing only' : 'Off'}</small></div>
             ${g.incoming || g.outgoing ? html`<span class="state"><i class="signal ${s.stale || g.state!=='online' ? 'lost' : ''}"></i>
               ${s.stale ? 'Unknown' : g.channels ? 'In use' : g.state ? human(g.state) : 'Not registered'}</span>`:''}</div>`)}
@@ -187,8 +205,8 @@ let refreshing = false, again = false;
 function connection() {
   if (!lastStatus) return;
   $('#connection').innerHTML = html`<div class="row"><i class="signal ${lastStatus.connected ? '' : 'lost'}"></i>
-    ${lastStatus.connected ? 'Connected' : 'Phone system offline'}</div>
-    <small>${lastStatus.mode === 'mock' ? 'Test voice' : 'Live voice'} · ${streaming || socket?.readyState === 1 ? 'Live updates' : 'Reconnecting…'}</small>`;
+    ${lastStatus.connected ? 'Connected' : 'Offline'}</div>
+    <small>${streaming || socket?.readyState === 1 ? 'Live updates' : 'Reconnecting…'}</small>`;
 }
 
 async function refresh() {
@@ -262,6 +280,18 @@ function connect() {
 }
 
 function promptEditor() {
+  const rows = promptData.library?.profiles || [];
+  const current = rows.find(r=>r.id===instructionProfile);
+  if (!current) instructionProfile = '';
+  actions.innerHTML = rows.length ? html`<select aria-label="Assistant" id="instructionProfile">
+    ${options([['','Shared instructions'],...rows.map(r=>[r.id,r.name])],instructionProfile)}</select>` : '';
+  if (current) {
+    content.innerHTML = html`<form id="profilePrompt" data-kind="profiles" data-id="${current.id}" class="panel">
+      <div class="panelhead"><h2>${current.name}</h2></div>
+      <div class="padded stack">${instructionFields(current)}</div>
+      <div class="savebar"><button class="primary" disabled>Save changes</button></div></form>`;
+    return;
+  }
   const p = promptData[promptTab];
   const editors = {
     inbound:['How to answer','These instructions apply when the assistant picks up an incoming call.'],
@@ -274,7 +304,7 @@ function promptEditor() {
   content.innerHTML = html`${tabs(prompts, promptTab, 'promptTab')}<form id="prompt" class="panel">
     <div class="stack padded"><div><h2>${title}</h2><p class="muted">${description}</p></div>
     ${/E2E-(?:STANDING-INSTRUCTION|PROFILE-MARKER)/.test([p.instructions,p.profile].join(' ')) ?
-      html`<div class="notice">This contains sample instructions from a test run. Review them before using this service.
+      html`<div class="notice">Sample instructions
         ${link('Remove test text','clearTest')}</div>` : ''}
     ${context ? textArea('Instructions','instructions',p.instructions,6) : ''}
     ${textArea(context ? promptTab === 'default' ? 'Private profile for outgoing calls to you' : 'Background for incoming calls' : title,'text',context ? p.profile ?? p.context : p.text,context ? 5 : 18)}
@@ -372,13 +402,13 @@ async function apply(changes) {
   }
   const current = revision;
   const previousSchedule = 'INBOUND_SCHEDULE' in changes ? settings.fields.find(f=>f.key==='INBOUND_SCHEDULE').value : undefined;
-  const result = await api('saveSettings',{ changes, previousSchedule });
+  const previous = Object.fromEntries(settings.fields.filter(f=>!f.secret && Object.hasOwn(changes,f.key)).map(f=>[f.key,f.value]));
+  const result = await api('saveSettings',{ changes, previousSchedule, previous });
   if (current !== revision) return;
   settings = result;
   details.close();
   await showSettings();
-  const pending = settings.fields.filter(field=>field.pending && Object.hasOwn(changes,field.key));
-  notify(pending.some(f=>f.deployment) ? 'Saved for installation.' : pending.length ? 'Saved. Apply when the phone system is idle.' : 'Saved.');
+  notify('Saved.');
 }
 
 async function preview() {
@@ -394,6 +424,7 @@ async function preview() {
   if (seq !== previewSeq || !form.isConnected) return;
   if (scheduleId) {
     const rule = settings.plan.rules.find(r=>r.line===line && r.scheduleId===scheduleId);
+    p.agent = assistantName(settings,line,rule);
     p.rule = {...rule,name:settings.plan.schedules.find(s=>s.id===scheduleId).name};
     p.ordinary = rule.route;
     p.callback = rule.callbackPriority ? 'agent' : rule.route;
@@ -414,7 +445,7 @@ async function saveEquipment(change) {
     return navigate('settings',true);
   }
   await showSettings();
-  notify('Saved for installation.');
+  notify('Saved.');
 }
 
 const savePlan = change=>apply({INBOUND_SCHEDULE:JSON.stringify({...settings.plan,...change})});
@@ -444,6 +475,24 @@ async function action(name,id,target) {
       if (id === '2') return navigate('tasks');
       return navigate('calls',false,id === '1' ? { status:'active' } : { recent:true });
     case 'close': return details.close();
+    case 'newMcpClient':
+      if (discard()) clientEditor(settings);
+      return;
+    case 'revokeMcpClient': {
+      if (!discard() || !confirm('Revoke this client’s MCP access immediately?')) return;
+      const current = revision;
+      const clients = await api('revokeMcpClient',{id});
+      if (current !== revision) return;
+      settings = {...settings,...clients};
+      await showSettings();
+      return notify('Client access revoked.');
+    }
+    case 'adminPassword':
+      if (discard()) passwordEditor(settings);
+      return;
+    case 'deviceSetup':
+      settings = await api('settings');
+      return equipmentEditor(settings,'gateways:'+id+':setup');
     case 'phoneEdit':
       settings = await api('settings');
       return equipmentEditor(settings,'extensions:'+id);
@@ -577,6 +626,34 @@ async function action(name,id,target) {
       if (name === 'promptTab') promptTab = id;
       else routeTab = id;
       return navigate(page,true);
+    case 'profileInstructions':
+      if (!discard()) return;
+      instructionProfile = id;
+      return navigate('prompts',true);
+    case 'library': return profileEditor(settings,id,languages);
+    case 'addOpening': {
+      const container = $('#openings');
+      container.insertAdjacentHTML('beforeend',openingRow(languages));
+      container.lastElementChild.querySelector('input').focus();
+      return;
+    }
+    case 'removeOpening': return target.closest('.opening').remove();
+    case 'deleteProfile': {
+      const [collection,key] = id.split(':');
+      const row = settings.library[collection].find(r=>r.id===key);
+      if (!confirm('Delete '+row.name+'?')) return;
+      settings = await api('saveProfile',{collection,id:key,remove:true,revision:row.revision});
+      details.close();
+      return showSettings();
+    }
+    case 'generatePassword': {
+      const input = $('#equipment [name=password]');
+      input.type='text';
+      input.value=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+      input.select();
+      $('#generatedNote').hidden=false;
+      return;
+    }
     case 'equipment': return equipmentEditor(settings,id);
     case 'addPrefix': return insertPrefix(id);
     case 'removePrefix': return target.closest('.entry').remove();
@@ -628,9 +705,24 @@ async function submit(form) {
   const id = form.dataset.id;
   switch (form.getAttribute('id')) {
     case 'login':
-      await api('login',data);
+      await api(firstSignIn ? 'setupPassword' : 'login',data);
+      firstSignIn = false;
       $('#loginError').textContent = '';
       return openWorkspace();
+    case 'addMcpClient': {
+      const current = revision;
+      const scopes = new FormData(form).getAll('scope');
+      const { token, client } = await api('createMcpClient',{name:data.name,agentId:data.agentId,scopes});
+      if (current !== revision) return;
+      settings = {...settings,clients:[...(settings.clients ?? []),client]};
+      await showSettings();
+      return showClientToken(token);
+    }
+    case 'adminPassword':
+      await api('changeAdminPassword',data);
+      signOut();
+      $('#loginError').textContent = 'Password changed. Sign in again.';
+      return;
     case 'rename':
       await api('renameDevice',{id,name:data.name});
       return changed('Phone name saved.');
@@ -655,6 +747,30 @@ async function submit(form) {
       promptData = await api('savePrompt',{ key:promptTab, ...data });
       dirty = false;
       return notify('Instructions saved.');
+    case 'profilePrompt':
+    case 'library': {
+      const change = libraryData(form,page==='prompts'?promptData.library:settings.library);
+      const result = await api('saveProfile',change);
+      if (!form.isConnected) return;
+      details.close();
+      dirty = false;
+      if (page==='prompts') {
+        promptData.library = result.library;
+        promptEditor();
+      } else {
+        settings = result;
+        await showSettings();
+      }
+      return notify('Saved.');
+    }
+    case 'retention': {
+      const historyDays = +data.historyDays || null;
+      const contentDays = +data.contentDays || null;
+      if ((historyDays || contentDays) && !confirm('Delete records past the selected limits now? This cannot be undone.')) return;
+      settings.retention = await api('saveRetentionPolicy',{historyDays,contentDays});
+      await showSettings();
+      return notify('Saved.');
+    }
     case 'settings': return apply(formChanges(form));
     case 'rates': {
       const changes = {};
@@ -718,6 +834,11 @@ document.addEventListener('input', ({target}) => {
       if (!row.hidden) matches++;
     }
     $('#noMatches').hidden = !!matches || !rows.length;
+  } else if (target.id === 'instructionProfile') {
+    if (!discard()) { target.value=instructionProfile; return; }
+    instructionProfile=target.value;
+    dirty=false;
+    promptEditor();
   } else if (target.id === 'sectionPicker') {
     const next = target.value;
     target.value = section;
@@ -731,7 +852,7 @@ document.addEventListener('input', ({target}) => {
   else if (target.closest('#expect')) expectationFields();
   else if (target.closest('#contact') && target.name === 'kind') contactKind();
   else if (target.closest('#previewSchedule')) preview().catch(report);
-  else if (target.closest('#settings,#prompt')) {
+  else if (target.closest('#settings,#prompt,#profilePrompt,#retention')) {
     const row = target.closest('.setting');
     edited(row);
     const fallback = row?.querySelector('.default');

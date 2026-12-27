@@ -26,7 +26,7 @@ const all = Object.values(pages).join('');
 const controls = [...all.matchAll(/data-key="([^"]+)"/g)].map(match => match[1]);
 // The remaining environment fields belong to the host, the schedule library,
 // a composite language control or an independent equipment editor.
-const separate = /^(?:COMPOSE_PROJECT_NAME|VOICE_LANGUAGE_POLICY|INBOUND_SCHEDULE|E2E_ISOLATED|AI_CALLER_ID_NUM|ALLOWED_EXTENSIONS|CALL_WEBHOOK_(?:URL|SECRET|AUTH)|CALL_ENDED_WEBHOOK|GW_DIAL_FORMAT|SIP_.*|SIPERB_.*|ANDROID_GW_.*|HT813_GW_.*|MCP_(?:ANDROID|LANDLINE)_.*|MCP_GATEWAY(?:_.*)?)$/;
+const separate = /^(?:DASHBOARD_PASSWORD|MCP_TOKEN|COMPOSE_PROJECT_NAME|VOICE_LANGUAGE_POLICY|INBOUND_SCHEDULE|E2E_ISOLATED|AI_CALLER_ID_NUM|ALLOWED_EXTENSIONS|CALL_WEBHOOK_(?:URL|SECRET|AUTH)|CALL_ENDED_WEBHOOK|GW_DIAL_FORMAT|SIP_.*|SIPERB_.*|ANDROID_GW_.*|HT813_GW_.*|MCP_(?:ANDROID|LANDLINE)_.*|MCP_GATEWAY(?:_.*)?)$/;
 assert.deepEqual(controls.sort(),settings.fields.map(f=>f.key).filter(k=>!separate.test(k)).sort());
 for (const { key } of settings.fields) {
   assert.ok(names[key] && !names[key].includes('_'), key);
@@ -49,7 +49,11 @@ assert.match(pages.safeguards,/5 minutes/);
 assert.match(pages.gateways,/Add gateway/);
 assert.match(pages.extensions,/Owner phone[\s\S]+1005/);
 assert.match(pages.providers,/Add SIP provider/);
-assert.match(pages.assistants,/Add assistant/);
+assert.match(pages.assistants,/Add agent connection/);
+assert.match(pages.profiles,/Add assistant/);
+assert.match(pages.accounts,/Add account/);
+assert.match(pages.dashboard,/Change password/);
+assert.match(pages.assistants,/Add client/);
 assert.match(String(entry('VOICE_GREETINGS')),/Opening line/);
 assert.match(String(settingsPage(settings,'phones','container')),/<details class="advanced" open>/);
 assert.equal(lengthText(90),'1 minute 30 seconds');

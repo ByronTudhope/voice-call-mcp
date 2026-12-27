@@ -27,10 +27,10 @@ transport.
 ## NAT and remote phones
 
 - **LAN devices and gateways** need nothing beyond the LAN.
-- **Siperb**: signalling is an outbound TLS registration, so no inbound port is needed for it. Media goes directly
-  between the phone and Asterisk using ICE. Asterisk learns its public address with STUN (`stunaddr` in
-  `rtp.conf`), so a dynamic public IP works. When the phone is on another network, forward UDP 10000-10099 on your
-  router to the host so audio can reach it.
+- **Siperb** uses outbound TLS registration from Asterisk. With media relaying enabled on
+  the Siperb connection, calls in either direction use the established connection and relay.
+  No inbound port forwarding or public address is required on the phone server for this setup.
+  Confirm the relay setting with the provider before using a remote phone.
 - **Other remote softphones**: put them on a VPN (Tailscale, WireGuard) and add a transport and endpoint bound to the
   VPN address, following the patterns in `pjsip.conf.tmpl`. Don't expose 5060 to the internet.
 

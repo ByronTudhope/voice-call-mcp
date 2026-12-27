@@ -2,7 +2,7 @@ import { $, html, button, icon, input, select, link, modal, check, empty, values
 import { sections } from './labels.js';
 import { countryOptions, multi, durationMenu, switchRow, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
 
-const titles = {gateways:'gateway',extensions:'extension',providers:'SIP provider',assistants:'assistant'};
+const titles = {gateways:'gateway',extensions:'extension',providers:'SIP provider',assistants:'agent connection'};
 const kinds = {android:'Android',landline:'Landline',siperb:'Siperb',sip:'SIP over TLS'};
 const lookup = (rows,id) => rows.find(r=>r.id===id);
 const prefix = (settings,key) => settings.fields.find(f=>f.key === key).value;
@@ -27,7 +27,7 @@ function equipmentRow(system,kind,item) {
         ${system.incomplete?.includes(item.id) ? html`<small class="error">Finish setup</small>` : ''}
         ${kind === 'assistants' ? html`<small>${[item.id===system.policy.assistantId?'All unassigned calls':'',...assigned.map(g=>g.name)].filter(Boolean).join(' · ') || 'Not assigned'}</small>`:''}
       </div></div>
-    <div class="row">${kind === 'gateways' ? badges(item) : ''}${rowEdit(kind,item.id)}</div></div>`;
+    <div class="row">${kind === 'gateways' ? html`${badges(item)}${button(item.setupConfirmed?'Setup confirmed':'Device setup','equipment',kind+':'+item.id+':setup','link')}` : ''}${rowEdit(kind,item.id)}</div></div>`;
 }
 
 export function equipmentPanel(settings,kind) {
@@ -37,7 +37,7 @@ export function equipmentPanel(settings,kind) {
     gateways:'Add the mobile phone or landline adapter that carries calls.',
     providers:'Add your SIP provider, then connect an extension to the account.',
     extensions:'Add a desk phone, a softphone or a provider account.',
-    assistants:'Choose an assistant to receive call notifications and requests for help.',
+    assistants:'Connect an agent to receive selected events by webhook.',
   };
   const policy = system.policy;
   return html`<section class="panel">
@@ -57,8 +57,8 @@ export function equipmentPanel(settings,kind) {
   ${kind === 'assistants' ? html`<section class="panel">
     ${list.length ? html`<div class="line"><div><strong>Calls without an assignment</strong><small>${lookup(list,policy.assistantId)?.name || 'No notifications'}</small></div>
       ${button('Edit','equipment','recipient')}</div>
-      <div class="foot">${link('Assign an assistant to a gateway','section','gateways')}</div>` : ''}
-    <div class="line"><div><strong>Assistant access</strong><small>Access token, reply time and delivery settings</small></div>
+      <div class="foot">${link('Choose recipients by gateway','section','gateways')}</div>` : ''}
+    <div class="line"><div><strong>Service limits</strong><small>Reply time, request limits and private listener</small></div>
       ${button('Edit','section','clients')}</div></section>` : ''}`;
 }
 
@@ -115,10 +115,13 @@ function gatewayFields(settings,row,focus) {
     ${switchRow('Outgoing calls','outgoing',row.outgoing)}
   </div>
   ${system.assistants.length || row.notifications===false ? select('Send notifications to','assistantId',assistantChoices(system,true),row.notifications===false ? 'off':row.assistantId):''}
+  ${settings.library?.profiles.length ? select('Assistant on this line','profileId', [['','Use shared assistant'],...settings.library.profiles.filter(a=>a.enabled).map(a=>[a.id,a.name])],row.profileId):''}
   <details ${!editing ? 'open':''}><summary>Gateway sign-in</summary>
     <div class="fields">${input('Username','username',row.username,'text',true)}${password(row)}</div>
-    <small>Use these sign-in details on the gateway device.</small>
+    ${button('Generate password','generatePassword','','link')}
+    <small id="generatedNote" hidden>Copy this password to the device before saving. You won’t see it again.</small>
   </details>
+  ${editing ? deviceSetup(settings,row,focus) : ''}
   <details ${focus==='limits'?'open':''}><summary>Calling limits</summary>${callLimits(settings,row)}</details>
   <details ${focus==='rates'?'open':''}><summary>Outgoing numbers & prices</summary>
     ${input('Return phone number (optional)','callback',row.callback,'tel')}
@@ -135,6 +138,23 @@ function gatewayFields(settings,row,focus) {
   </details>`;
 }
 
+function deviceSetup(settings,row,focus) {
+  const host = prefix(settings,'HOST_LAN_IP');
+  const landline = row.kind==='landline';
+  const fields = [
+    ['SIP server',host || 'Set the phone server address first'],
+    ['Port','5070'],['Transport',landline ? 'UDP' : 'TCP or UDP'],
+    ['User ID',row.username],['Authentication ID',row.username],
+    ['Forward incoming calls to',settings.system.serviceNumber],['Audio codec','PCMU (G.711 μ-law) or PCMA'],
+  ];
+  return html`<details ${focus==='setup'?'open':''}><summary>Device setup</summary>
+    <p>${landline?'On the HT813, open FXO Port and enable registration. Enter the forwarding extension under Unconditional Call Forward to VoIP.':'On the Android gateway, add a SIP account. Turn on registration and forward incoming mobile calls to the extension below.'}</p>
+    ${fields.map(([key,val])=>html`<div class="line"><span>${key}</span><strong>${val}</strong></div>`)}
+    <small>Use the password you set in Gateway sign-in. Change it there if you need a new one.</small>
+    ${host?switchRow('I entered these settings on the device','setupConfirmed',row.setupConfirmed):link('Set phone server address','goSettings','phones')}
+  </details>`;
+}
+
 function extensionFields(system,row) {
   return html`<div class="fields">${input('Phone name','name',row.name,'text',true)}
     ${input('Extension','number',row.number,'tel',true)}</div>
@@ -143,7 +163,8 @@ function extensionFields(system,row) {
     ${password(row)}
     <div class="stack compact">
       ${switchRow('Assistant can call this extension','callable',row.callable)}
-      ${switchRow('Allow this phone to call external numbers','owner',row.owner)}
+      ${switchRow('Allow calls to the assistant','dialAssistant',row.dialAssistant ?? !!row.id)}
+      ${switchRow('Allow calls to external numbers','dialExternal',row.dialExternal ?? row.owner)}
     </div>
     <details id="localPhone"><summary>Advanced</summary>
       ${check('Use loopback audio for a test phone','localOnly',row.localOnly)}
@@ -155,20 +176,27 @@ function providerFields(row) {
     ${select('Type','kind',[['siperb','Siperb'],['sip','SIP over TLS']],row.kind)}</div>
     ${input('Server address','host',row.host,'text',true)}
     ${input('Provider IP address','ip',row.ip,'text',true)}
+    <small>Outgoing registration · TLS</small>
     ${row.id ? html`<small>Changing the server address or port clears the passwords of the extensions using it.</small>` : ''}
     <details><summary>Advanced</summary>
       <label>Server port<input name="port" type="number" min="1" max="65535" required value="${row.port||5061}"></label>
     </details>`;
 }
 function assistantFields(system,row) {
-  return html`<div class="fields">${input('Assistant name','name',row.name,'text',true)}
+  return html`<div class="fields">${input('Connection name','name',row.name,'text',true)}
       ${select('Type','kind',Object.entries(system.assistantTypes),row.kind || 'webhook')}</div>
     ${password(row,'url','Notification URL')}
-    <small>Use a webhook that accepts Voice Calls events. A new address needs its own credentials.</small>
+
     <div class="fields">
       ${select('Authentication','auth',[['hmac','Sign each request'],['bearer','Access token'],['none','No authentication']],row.auth)}
       <div id="credential">${password(row,'secret','Secret or token')}</div>
     </div>
+    <label>Events${multi('events',[
+      ['call_started','Call started'],['call_ended','Call ended'],['missed_call_screened','Missed call'],
+      ['handoff_unanswered','Unanswered transfer'],['voicemail','Voicemail']],
+      row.events ?? (row.id ? ['call_started','missed_call_screened','handoff_unanswered','voicemail',...(row.transcript?['call_ended']:[])] : []),
+      'No notifications','Events')}</label>
+    <label>Delivery timeout in seconds<input type="number" min="1" max="25" name="timeoutSeconds" value="${row.timeoutSeconds ?? 3}" required></label>
     ${switchRow('Send transcripts after calls','transcript',row.transcript)}
     ${switchRow('Use for unassigned calls','primary',!!row.id && row.id===system.policy.assistantId)}
   `;
@@ -257,16 +285,18 @@ export function equipmentData(form,system) {
     const all = new FormData(form);
     fields = { name:data.name,kind:data.kind,username:data.username,
       incoming:!!data.incoming,screening:data.screening,outgoing:!!data.outgoing,notifications:data.assistantId!=='off',
+      profileId:data.profileId || '',
+      ...(form.elements.setupConfirmed && form.elements.setupConfirmed.checked !== lookup(system.gateways,id)?.setupConfirmed ? {setupConfirmed:!!data.setupConfirmed}:{}),
       assistantId:data.assistantId==='off'?'':data.assistantId || '',
       dialFormat:data.dialFormat,callback:data.callback.replace(/[ ().-]/g,''),
       allow:all.getAll('allow'),block:all.getAll('block'),denied:rowsFor('denied'),rates:rowsFor('rates').join(','),
       limits:{defaultSeconds:+data.defaultSeconds,maxSeconds:+data.maxSeconds,ringSeconds:+data.ringSeconds,simultaneous:+data.simultaneous} };
   } else if (kind === 'extensions') {
     fields = {name:data.name,providerId:data.providerId,number:data.number,username:data.username || '',
-      owner:!!data.owner,callable:!!data.callable,localOnly:!data.providerId && !!data.localOnly};
+      owner:!!data.dialExternal,dialAssistant:!!data.dialAssistant,dialExternal:!!data.dialExternal,callable:!!data.callable,localOnly:!data.providerId && !!data.localOnly};
   } else if (kind === 'providers') fields = {...data,port:+data.port};
   else if (kind === 'assistants') {
-    fields = {name:data.name,kind:data.kind,auth:data.auth,transcript:!!data.transcript};
+    fields = {name:data.name,kind:data.kind,auth:data.auth,transcript:!!data.transcript,events:new FormData(form).getAll('events'),timeoutSeconds:+data.timeoutSeconds};
     patch.primary = !!data.primary;
     if (data.url) fields.url = data.url;
     if (data.secret || !id) fields.secret = data.secret || '';

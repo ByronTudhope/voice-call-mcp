@@ -7,7 +7,7 @@ import { startStdioProxy } from './stdio-proxy.ts';
 const err = (m: string) => process.stderr.write(`mcp-voice-calls-stdio: ${m}\n`);
 const url = process.env.MCP_URL || `http://127.0.0.1:${process.env.MCP_LISTEN_PORT || 8790}/mcp`;
 const token = process.env.MCP_TOKEN ?? '';
-if (!token) { err('MCP_TOKEN is not set (copy it from the bridge .env)'); process.exit(2); }
+if (!token) { err('MCP_TOKEN is not set (use a token from Agent connections)'); process.exit(2); }
 
 let proxy;
 try { proxy = await startStdioProxy({ url, token }); }

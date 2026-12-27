@@ -29,11 +29,41 @@ export interface HandoffInfo {
   messageSentAt?: string;   // handoff_unanswered webhook fired
 }
 
+export interface CallDecision {
+  versionId?: string;
+  route?: string;
+  ruleId?: string;
+  ruleName?: string;
+  extensionId?: string;
+  extensionName?: string;
+  extensionNumber?: string;
+  lineName?: string;
+  gatewayName?: string;
+  assistantId?: string;
+  assistantName?: string;
+  recipientId?: string;
+  recipientName?: string;
+  provider?: string;
+  model?: string;
+  voice?: string;
+  language?: string;
+  currency?: string;
+  ringSeconds?: number;
+  fallback?: string;
+  maxSeconds?: number;
+  contactName?: string;
+  transferExtensionId?: string;
+  transferNumber?: string;
+  transferName?: string;
+}
+
 export interface CallRecord {
   id: string;
   direction: 'outbound' | 'inbound';
   gateway?: GatewayId;
   gatewayReason?: GatewayChoice['reason'];
+  decision?: CallDecision;
+  ringAttempt?: { startedAt:string; state:string; answeredAt?:string; endedAt?:string };
   carrierRate?: { currency: string; prefix: string | null; perMinute: number | null };
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
@@ -103,6 +133,7 @@ export const NOANSWER_CAUSES = new Set([18, 19, 20]);
 export const TERMINAL: CallStatus[] = ['completed', 'failed', 'busy', 'no_answer', 'rejected'];
 
 export interface Runtime {
+  speech?: import('./profiles.ts').Speech;
   answerWait?: () => void;      // set while an inbound call is ringing before the answer delay ends
   abandoned?: boolean;          // caller hung up during the answer delay
   voicemailListening?: boolean;

@@ -5,6 +5,21 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Start the [standard bridge](docs/local-dashboard.md) before adding a phone server. Create the
+  first administrator password in the browser and import a previous installation into an empty
+  data directory with `npm run import`.
+- Create reusable voice presets and named assistants. Assign a shared assistant, choose one per
+  gateway or override it for a scheduled rule. Each call keeps its initial voice and guidance.
+- Inspect gateway setup values, track manual confirmation separately from registration and
+  renumber phones without losing routes. New extensions require explicit calling permissions.
+- Store phone revisions, contacts, expected numbers and call history as linked SQLite records.
+  Call content and call history have separate retention settings. Both keep records indefinitely
+  until the administrator chooses a limit.
+
+- Issue scoped MCP bearer tokens in Agent connections and revoke each client independently.
+  The dashboard stores an administrator password verifier and lets you rotate it from Dashboard
+  access. Agent notification subscriptions and transcript sharing are independent of MCP access.
+
 - The [dashboard](docs/dashboard.md) now shows live call activity, named phones, searchable
   history and update checks. Add an expected call, preview routing and manage access per number.
   **Upgrade note** — starting the dashboard adopts the trusted list and existing prompt files
@@ -20,7 +35,7 @@ minor versions may include breaking changes.
   extension, choose one in **Settings → Call transfers** before using transfers, live listening
   or ringing before voicemail.
 - Add or edit an expected call for an entire contact. The phrase is optional for manual requests.
-  This upgrades the call database to schema 3. Automated return calls still require a phrase.
+  The call database now uses schema 7. Automated return calls still require a phrase.
 - Choose the date format, speaking voice and conversation languages in **Settings**.
   On Linux, private LAN access works on all channels with a password. The local minimum
   is 12 characters, or 16 with an HTTPS proxy. The development and beta `admin` fallback

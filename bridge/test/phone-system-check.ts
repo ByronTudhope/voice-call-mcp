@@ -135,6 +135,8 @@ assert.throws(()=>saveSettings({MCP_ANDROID_ENABLED:'true'}),/Gateways/);
 const savedPlan = JSON.stringify(plan);
 view = saveSettings({INBOUND_SCHEDULE:savedPlan});
 assert.equal(view.plan.rules.length,3);
+assert.equal(database().prepare("SELECT count(*) AS n FROM incoming_rules WHERE state='draft' AND schedule_id='shared'").get()?.n,2);
+assert.equal(database().prepare("SELECT count(*) AS n FROM schedule_periods WHERE state='draft' AND schedule_id='shared'").get()?.n,2);
 assert.throws(()=>saveSettings({INBOUND_SCHEDULE:'[]'},'[]'),/Another edit/);
 assert.equal(activatePreferences().preferences,false);
 assert.equal(config.inboundSchedule.length,0);
@@ -152,6 +154,7 @@ assert(!view.system.pending && !view.restart && realWorldEnabled());
 assert.equal(config.handoffTarget,'');
 assert.equal(config.callerIdNum,'3200');
 assert.equal(config.inboundSchedule.length,5);
+assert.equal(database().prepare("SELECT count(*) AS n FROM incoming_rules WHERE state='active' AND schedule_id='shared'").get()?.n,2);
 assert.throws(()=>saveSettings({HANDOFF_TARGET:'3999'}),/phone/);
 update('extensions',{...account,number:'1002',name:'New phone'});
 view = saveSettings({HANDOFF_TARGET:'1002',INBOUND_SCHEDULE:JSON.stringify({...plan,rules:[{...plan.rules[2],target:'1002'}]})},savedPlan);
@@ -220,6 +223,9 @@ try {
   const first = await manager.makeCall({destination,confirm:true,objective:'Test',maxDurationSec:900});
   assert.equal(first.maxDurationSec,180);
   assert.equal(first.gateway,desk.id);
+  assert.equal(first.decision?.gatewayName,'Desk');
+  assert.equal(first.decision?.recipientId,work.id);
+  assert.equal(database().prepare("SELECT rate_micros FROM call_costs WHERE call_id=? AND kind='carrier'").get(first.id)?.rate_micros,20000);
   assert.equal(events[0].timeout,12);
   assert.equal(events[0].endpoint,'Local/'+destination.slice(1)+'@to-line-'+desk.id+'/n');
   await assert.rejects(manager.makeCall({destination,confirm:true,objective:'Test'}),/idle/);
@@ -240,8 +246,13 @@ try {
     {line:studio.id,scheduleId:'',route:'ring-first',target:'3101',fallback:'agent',ringSeconds:15},
   ]}));
   assert.deepEqual(await inbound('from-line-'+studio.id,'internal',destination),['scheduled-ring 3101*15*line-'+studio.id+'*agent']);
+  const ring = database().prepare("SELECT call_id,target_name,target_number FROM call_legs WHERE kind='ring'").get();
+  assert.equal(ring?.target_number,'3101');
+  assert.equal(ring?.target_name,'Mobile');
   assert.equal((await inbound('scheduled-ring','line-'+studio.id,destination))[0],'answer');
   assert.equal([...manager.calls.values()].at(-1)?.rec.gateway,studio.id);
+  assert.equal([...manager.calls.values()].at(-1)?.rec.id,ring?.call_id);
+  assert.equal(database().prepare("SELECT state FROM call_legs WHERE call_id=? AND id='initial-ring'").get(ring?.call_id ?? '')?.state,'no_answer');
 } finally {
   await manager.shutdown();
   globalThis.fetch = original;
@@ -251,3 +262,62 @@ if (process.argv.includes('--load-pbx')) {
   execFileSync(script('test-managed-pbx.sh'),[out,mobile,desk.id,business.id,personal.id],{stdio:'inherit'});
 }
 console.log('PASS managed accounts, shared schedules, safe activation, gateway limits, caller screening and assistant selection');
+
+const legacyRoot = testDataDir();
+const legacyFile = path.join(legacyRoot,systemFile);
+fs.closeSync(fs.openSync(legacyFile,'wx',0o600));
+const { DatabaseSync } = await import('node:sqlite');
+const { installSystem, stageSystem } = await import('../src/system-store.ts');
+const { validateSystem } = await import('../src/phone-system.ts');
+const firstVersion = validateSystem({
+  serviceNumber:'4200', policy:{mode:'fixed',fixed:'',fallback:'',assistantId:'notify'},
+  providers:[{id:'provider',name:'Provider',kind:'sip',host:'example.invalid',ip:'192.0.2.12',port:5061}],
+  extensions:[{id:'desk',name:'Desk',number:'4201',providerId:'provider',username:'desk-test',
+    password:'synthetic-first',owner:false,callable:false,localOnly:false}],
+  assistants:[{id:'notify',name:'Notifications',kind:'webhook',url:'https://example.invalid/private-path',
+    auth:'bearer',secret:'synthetic-token',transcript:false,events:['call_ended'],timeoutSeconds:5}],
+  gateways:[{...common,kind:'landline',id:'phone-line',name:'Desk line',endpoint:'desk-line',username:'desk-line',
+    assistantId:'notify',screening:'4201'}],
+});
+const pendingVersion = structuredClone(firstVersion);
+pendingVersion.extensions[0].name = 'Side desk';
+const legacy = new DatabaseSync(legacyFile);
+legacy.exec("CREATE TABLE profiles (slot TEXT PRIMARY KEY, revision TEXT, base TEXT, data TEXT) STRICT");
+const insert = legacy.prepare('INSERT INTO profiles VALUES (?,?,?,?)');
+insert.run('installed','first','older',JSON.stringify(firstVersion));
+insert.run('draft','second','first',JSON.stringify(pendingVersion));
+legacy.close();
+const before = fs.readFileSync(legacyFile);
+assert.equal(readSystem(legacyRoot,'first')?.base,'older');
+assert.equal(readSystem(legacyRoot,'first',true)?.revision,'second');
+assert.deepEqual(fs.readFileSync(legacyFile),before);
+assert.throws(() => stageSystem(legacyRoot,'first','bad-revision',pendingVersion),/changed/);
+assert.deepEqual(fs.readFileSync(legacyFile),before);
+assert.equal(installSystem(legacyRoot,'first',next => next?.revision),'second');
+const installed = validateSystem(readSystem(legacyRoot,'second')?.data);
+assert.equal(installed.extensions[0].name,'Side desk');
+assert.equal(installed.assistants[0].url,firstVersion.assistants[0].url);
+const normalized = new DatabaseSync(legacyFile);
+assert.equal(normalized.prepare('SELECT name FROM sqlite_schema WHERE name = ?').get('profiles'),undefined);
+assert.deepEqual(normalized.prepare('PRAGMA foreign_key_check').all(),[]);
+assert.doesNotMatch(JSON.stringify(normalized.prepare('SELECT * FROM agent_connections').all()),/synthetic-token|private-path/);
+const replacement = structuredClone(installed);
+replacement.extensions[0].number = '4202';
+replacement.extensions[0].password = 'synthetic-replacement';
+replacement.gateways[0].screening = '4202';
+stageSystem(legacyRoot,'second','second',replacement);
+const draft = readSystem(legacyRoot,'second',true)!;
+assert.equal(validateSystem(draft.data).extensions[0].id,'desk');
+assert.equal(normalized.prepare('SELECT extension_id FROM screening_overrides WHERE version_id = ?').get(draft.revision)?.extension_id,'desk');
+assert.throws(() => normalized.prepare('UPDATE extensions SET provider_id = ? WHERE version_id = ?').run('missing',draft.revision),/FOREIGN KEY/);
+const missing = structuredClone(replacement);
+missing.extensions[0].providerId = 'missing';
+assert.throws(() => stageSystem(legacyRoot,'second',draft.revision,missing),/FOREIGN KEY/);
+assert.equal(readSystem(legacyRoot,'second',true)?.revision,draft.revision);
+installSystem(legacyRoot,'second',() => {});
+assert.equal(normalized.prepare("SELECT protected_value FROM credentials WHERE owner_id = 'desk' AND retired_at IS NOT NULL").get()?.protected_value,'');
+normalized.exec('PRAGMA user_version = 999');
+assert.throws(() => stageSystem(legacyRoot,draft.revision,draft.revision,replacement),/matching bridge version/);
+assert.equal(normalized.prepare('PRAGMA user_version').get()?.user_version,999);
+normalized.close();
+console.log('PASS normalized phone settings, legacy upgrade, stable references and credential replacement');

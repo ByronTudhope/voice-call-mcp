@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { loadTrustedCallers, normalizeNumber } from './numbers.ts';
-import { readDocument, saveDocument, transaction } from './store.ts';
+import { database, readDocument, saveDocument, transaction } from './store.ts';
 
 const kind = z.enum(['person', 'business']);
 const name = z.string().trim().min(1).max(100).regex(/^[^\r\n{}]+$/);
@@ -53,7 +53,7 @@ export function findContact(rawNumber: string) {
 
 export type PhoneMatch = NonNullable<ReturnType<typeof findContact>>;
 
-function put(input: unknown): Contact {
+function put(input: unknown, importedId?: string): Contact {
   const parsed = contact.safeParse(input);
   if (!parsed.success) throw new Error('Expected a person or business, name and labelled numbers with optional notes.');
   const value = parsed.data;
@@ -66,9 +66,27 @@ function put(input: unknown): Contact {
     if (used.has(number)) throw new Error('A number can appear only once. Use a business for a shared line.');
     used.add(number);
   }
-  const saved = { ...value, id: value.id ?? randomUUID() };
+  const saved = { ...value, id: value.id ?? importedId ?? randomUUID() };
   saveDocument('contacts', JSON.stringify([...others, saved]));
+  const remaining = new Set(saved.numbers.map(n => n.number));
+  removeAccess(saved.id, entries.find(c => c.id === saved.id)?.numbers.filter(n => !remaining.has(n.number)) ?? []);
   return saved;
+}
+
+function removeAccess(contactId: string, numbers: Contact['numbers']) {
+  const db = database();
+  const removeRole = db.prepare('DELETE FROM caller_access WHERE number = ?');
+  const updateRevision = db.prepare(`UPDATE expected_calls SET revision = revision + 1 WHERE contact_id = ? AND status = 'open'
+    AND EXISTS (SELECT 1 FROM expected_numbers WHERE number = ? AND expected_call_id = expected_calls.id)`);
+  const removeApproval = db.prepare(`DELETE FROM expected_numbers WHERE number = ? AND expected_call_id IN
+    (SELECT id FROM expected_calls WHERE contact_id = ? AND status = 'open')`);
+  const invalidateSuggestion = db.prepare('UPDATE contact_suggestions SET stale = 1 WHERE contact_id = ? AND number = ?');
+  for (const { number } of numbers) {
+    removeRole.run(number);
+    updateRevision.run(contactId, number);
+    removeApproval.run(number, contactId);
+    invalidateSuggestion.run(contactId, number);
+  }
 }
 
 export function saveContact(input: unknown): Contact {
@@ -81,12 +99,13 @@ export function deleteContact(id: string): void {
     const remaining = entries.filter(c => c.id !== id);
     if (remaining.length === entries.length) throw new Error('Unknown or file-managed contact.');
     saveDocument('contacts', JSON.stringify(remaining));
+    removeAccess(id, entries.find(c => c.id === id)!.numbers);
   });
 }
 
 const proposal = z.strictObject({ name: name.optional(), kind: kind.optional(), note, numberNote: note });
-type Suggestion = z.infer<typeof proposal> & {
-  id: string; callId: string; number: string; contactId?: string; createdAt: string;
+export type Suggestion = z.infer<typeof proposal> & {
+  id: string; callId: string; number: string; contactId?: string; createdAt: string; stale?: boolean;
 };
 
 export function listSuggestions(): Suggestion[] {
@@ -118,7 +137,7 @@ export function reviewSuggestion(id: string, action: 'approve' | 'dismiss', edit
       if (!parsed.success) throw new Error('Invalid suggestion edit.');
       const change = { ...item, ...parsed.data };
       const match = findContact(item.number);
-      if (match?.id !== item.contactId) throw new Error('Number assignment changed. Dismiss and edit the contact manually.');
+      if (item.stale || match?.id !== item.contactId) throw new Error('Number assignment changed. Dismiss and edit the contact manually.');
       const existing = manual().find(c => c.id === item.contactId);
       const append = (a?: string, b?: string) => [a, b].filter(Boolean).join('\n');
       if (existing) {
@@ -188,7 +207,7 @@ export function editDashboardContact(input: unknown, roles: Access[], confirmed:
       return roles[i] === 'owner' ? !prior?.isOwner : roles[i] === 'trusted' && !prior?.trusted;
     });
     if (elevated && !confirmed) throw new Error('Confirm the change to caller access.');
-    const saved = put({ ...value, id: before?.imported ? undefined : value.id });
+    const saved = put({ ...value, id: before?.imported ? undefined : value.id }, before?.imported ? before.id : undefined);
     updateAccess(before, saved, roles);
     return saved;
   });
@@ -199,6 +218,7 @@ export function removeDashboardContact(id: string) {
     const before = listContacts().find(c => c.id === id);
     if (!before) throw new Error('This contact no longer exists.');
     updateAccess(before);
+    removeAccess(before.id, before.numbers);
     if (!before.imported) saveDocument('contacts', JSON.stringify(manual().filter(c => c.id !== id)));
   });
 }

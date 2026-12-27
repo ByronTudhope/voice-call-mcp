@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readEnv, updateEnv } from '../../scripts/env-file.ts';
 import { Setup, portFree } from '../../scripts/setup/core.ts';
 import { startWeb } from '../../scripts/setup/web.ts';
+import { provisionDashboardPassword } from '../src/access-store.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-check-'));
 try {
@@ -51,7 +52,8 @@ try {
       ('INBOUND_VOICE_LANGUAGE', 'fr'), ('OUTBOUND_VOICE_LANGUAGE', 'fr');`);
   db.exec(`CREATE TABLE documents (key TEXT PRIMARY KEY, value TEXT NOT NULL, managed INTEGER NOT NULL);
     INSERT INTO documents VALUES ('dashboard-keys', '["AGENT_NAME"]', 1);
-    INSERT INTO settings VALUES ('AGENT_NAME', 'Dashboard name');`);
+    INSERT INTO settings VALUES ('AGENT_NAME', 'Dashboard name');
+    PRAGMA user_version=7;`);
   db.close();
   const managed = setup.state();
   assert.equal(managed.values.AGENT_NAME, 'Dashboard name');
@@ -68,6 +70,13 @@ try {
     DASHBOARD_PASSWORD: admin }, setup.state().revision);
   assert.ok(!JSON.stringify(setup.state()).includes(admin));
   assert.ok(setup.state().guide.some(line => line.includes('compose.desktop-dashboard.yml')));
+  provisionDashboardPassword(path.join(root, 'data'), admin);
+  updateEnv(setup.file, { DASHBOARD_PASSWORD: null });
+  const secured = setup.state();
+  assert.ok(secured.guide.some(line => line.includes('compose.desktop-dashboard.yml')));
+  assert.ok(secured.guide.some(line => line.includes('Sign in to the dashboard')));
+  assert.ok(!secured.fields.some(field => field.key === 'DASHBOARD_PASSWORD'));
+  assert.throws(() => setup.save({ ...secured.values, DASHBOARD_PASSWORD:'synthetic-other-password' }, secured.revision), /Dashboard access/);
   assert.equal(after.EXTRA_SETTING, literal);
   assert.equal(fs.readFileSync(prompt, 'utf8'), 'custom');
   assert.throws(() => setup.enable('live', 'ENABLE LIVE VOICE', 'xai-synthetic-invalid'));

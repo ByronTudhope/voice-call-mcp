@@ -206,6 +206,19 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_migration_recovery_preserves_current_access(self):
+        saved = self.scratch / "snapshot"
+        access = self.data / "access.sqlite"
+        write_database(self.db, 1, "original")
+        access.write_text("initial access state", encoding="utf-8")
+        update["copy_data"](self.data, saved, migrating=True)
+        self.assertFalse((saved / access.name).exists())
+        access.write_text("client revoked", encoding="utf-8")
+        write_database(self.db, 2, "candidate")
+        update["restore_data"](self.data, saved, migrating=True)
+        self.assertEqual(access.read_text(encoding="utf-8"), "client revoked")
+        self.assertEqual(update["database_schema"](self.data), 1)
+
     def test_failed_recovery_preserves_the_lock_and_private_copy(self):
         write_database(self.db, 1, "original")
         project = FakeProject(self.root, 1)

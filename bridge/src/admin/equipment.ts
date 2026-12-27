@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { assistantTypes, legacySystem, validateSystem, type PhoneSystem } from '../phone-system.ts';
 import { readPlan } from '../schedules.ts';
@@ -19,6 +19,13 @@ export function equipment(env:NodeJS.ProcessEnv, includeDraft = true) {
   return { data, revision:version?.revision ?? '', pending };
 }
 
+// Manual device setup and live registration are independent. A new password,
+// forwarding address or listener invalidates the previous confirmation.
+function setupFingerprint(g:PhoneSystem['gateways'][number], system:PhoneSystem, env:NodeJS.ProcessEnv) {
+  return createHash('sha256').update(JSON.stringify([g.kind,g.username,g.endpoint,g.password,
+    env.HOST_LAN_IP,system.serviceNumber,g.incoming])).digest('hex');
+}
+
 export function publicEquipment(env:NodeJS.ProcessEnv) {
   const {data,revision,pending} = equipment(env);
   const incomplete = incompleteAccounts(data);
@@ -26,7 +33,11 @@ export function publicEquipment(env:NodeJS.ProcessEnv) {
   return {
     revision, pending, incomplete, unassigned, unlinked:unlinkedRoutes(data,env),
     policy:data.policy, serviceNumber:data.serviceNumber, providers:data.providers, assistantTypes,
-    gateways:data.gateways.map(({password,...row}) => ({...row,hasPassword:!!password && !incomplete.includes(row.id)})),
+    gateways:data.gateways.map(g=>{
+      const { password,setupFingerprint:confirmation,...row } = g;
+      return {...row,hasPassword:!!password && !incomplete.includes(row.id),
+        setupConfirmed:!!env.HOST_LAN_IP && confirmation === setupFingerprint(g,data,env)};
+    }),
     extensions:data.extensions.map(({password,...row}) => ({...row,hasPassword:!!password && !incomplete.includes(row.id)})),
     assistants:data.assistants.map(({url,secret,...row}) => ({...row,hasAddress:!!url,hasSecret:!!secret})),
   };
@@ -47,6 +58,7 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
   const { data, revision } = equipment(env);
   if (revision !== input.revision) throw new Error('Settings changed. Reopen the page before saving.');
   const next = structuredClone(data);
+  const related:Record<string,string> = {};
   const { collection, remove, values = {} } = input;
   let changedId:string | undefined;
   if (collection === 'policy') {
@@ -71,6 +83,15 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
       }
       if (collection === 'extensions') {
         const old = data.extensions[index];
+        if (old && typeof row.number === 'string' && old.number !== row.number) {
+          for (const key of ['HANDOFF_TARGET','SCREENED_RING_EXTENSION']) if (env[key]===old.number) related[key]=row.number;
+          const plan = readPlan(env.INBOUND_SCHEDULE);
+          for (const rule of plan.rules) if (rule.target === old.number) {
+            rule.target = row.number;
+            related.INBOUND_SCHEDULE = JSON.stringify(plan);
+          }
+          for (const g of next.gateways) if (g.screening === old.number) g.screening = row.number;
+        }
         if (old && row.providerId !== old.providerId && !values.password) {
           throw new Error('Enter the password for the new phone account.');
         }
@@ -82,6 +103,9 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
         }
       }
       if (collection === 'gateways') {
+        delete row.setupConfirmed;
+        delete row.setupFingerprint;
+        if (previous && data.gateways[index].setupFingerprint) row.setupFingerprint=data.gateways[index].setupFingerprint;
         if (!previous || Object.hasOwn(values,'username') && values.username !== data.gateways[index]?.username) {
           row.endpoint = row.username;
         }
@@ -107,8 +131,14 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
     throw new Error(collection === 'assistants' ? 'Enter the signing secret or access token for this connection.' :
       collection === 'providers' ? 'Enter the provider address and IP.' : 'Enter the sign-in details for this account.');
   }
-  verifyReferences(data,validated,env);
+  if (collection === 'gateways' && changedId && typeof values.setupConfirmed === 'boolean') {
+    const gateway = validated.gateways.find(g=>g.id === changedId)!;
+    if (values.setupConfirmed && !env.HOST_LAN_IP) throw new Error('Set the phone server address before confirming setup.');
+    gateway.setupFingerprint = values.setupConfirmed ? setupFingerprint(gateway,validated,env) : undefined;
+  }
+  verifyReferences(data,validated,{...env,...related});
   stageSystem(env.DATA_DIR || '/data',env.PHONE_SYSTEM_REVISION ?? '',revision,validated);
+  return related;
 }
 
 export function discardEquipment(env:NodeJS.ProcessEnv) {

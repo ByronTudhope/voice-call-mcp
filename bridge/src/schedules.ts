@@ -14,6 +14,7 @@ const period = z.strictObject({
 });
 const route = z.strictObject({
   line,
+  profileId:z.string().regex(/^v-[a-f0-9]{16}$/).optional(),
   route: z.enum(['direct', 'agent', 'voicemail', 'ring-first']),
   target: z.string().regex(/^\d{3,7}$/).refine(v => v !== '600').optional(),
   ringSeconds: z.int().min(1).max(180).optional(),
@@ -29,7 +30,7 @@ const ruleSchema = z.strictObject({
   .refine(r => r.route === 'ring-first' || r.route === 'direct' ? !!r.target : !r.target && !r.ringSeconds,
     'Specify a phone target only for direct or ring-first');
 
-export type ScheduleRule = z.infer<typeof ruleSchema> & { regular?:boolean };
+export type ScheduleRule = z.infer<typeof ruleSchema> & { regular?:boolean; ruleId?:string };
 const planSchema = z.strictObject({
   schedules:z.array(z.strictObject({ id:scheduleId, name, periods:z.array(period).min(1).max(60) })).max(200),
   rules:z.array(z.strictObject({ scheduleId:z.union([scheduleId,z.literal('')]), ...route.shape })).max(500),
@@ -106,6 +107,10 @@ export function readSchedule(raw?:string, system?:PhoneSystem, draft = false):Sc
   }
   const rules:ScheduleRule[] = [];
   const used = new Set<string>();
+  const append = (rule:ScheduleRule,ruleId:string) => {
+    Object.defineProperty(rule,'ruleId',{value:ruleId});
+    rules.push(rule);
+  };
   for (const {scheduleId,...action} of plan.rules) {
     if (!draft && action.target && (action.target === (system?.serviceNumber ?? '1002') ||
         (system && !system.extensions.some(e=>e.number === action.target)))) {
@@ -116,12 +121,12 @@ export function readSchedule(raw?:string, system?:PhoneSystem, draft = false):Sc
     if (used.has(key)) throw new Error('This gateway already has a rule for that schedule.');
     used.add(key);
     if (!scheduleId) {
-      rules.push({...valid({...action,name:'Outside scheduled hours',days:[1,2,3,4,5,6,7]}),regular:true});
+      append({...valid({...action,name:'Outside scheduled hours',days:[1,2,3,4,5,6,7]}),regular:true},key);
       continue;
     }
     const schedule = byId.get(scheduleId);
     if (!schedule) throw new Error('A rule still uses this schedule. Remove it from call routing first.');
-    for (const p of schedule.periods) rules.push(valid({...p,...action,name:schedule.name}));
+    for (const p of schedule.periods) append(valid({...p,...action,name:schedule.name}),key);
     if (rules.length > 1000) throw new Error('Too many scheduled periods. Combine days with the same hours.');
   }
   checkOverlap(rules);

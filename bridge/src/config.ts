@@ -82,7 +82,7 @@ export const parseConfig = (env: NodeJS.ProcessEnv, system:PhoneSystem | undefin
   dataDir: str(env.DATA_DIR, '/data'),
 
   ownerName: str(env.OWNER_NAME, 'the owner'),
-  allowedExtensions: system ? system.extensions.filter(e=>e.callable).map(e=>e.number) : str(env.ALLOWED_EXTENSIONS, '1001').split(',').map((s) => s.trim()).filter(Boolean),
+  allowedExtensions: system ? system.extensions.filter(e=>e.callable).map(e=>e.number) : str(env.ALLOWED_EXTENSIONS, env.SIP_1001_PASSWORD ? '1001' : '').split(',').map((s) => s.trim()).filter(Boolean),
   deniedPrefixes: str(env.DENIED_PREFIXES, '+1900,+1976,+449,+4470,+971900,+881,+882,+883,+979').split(',').map((x) => x.trim()).filter(Boolean),
   siperbEnabled: bool(env.SIPERB_ENABLED),
   androidGwEnabled: bool(env.ANDROID_GW_ENABLED),

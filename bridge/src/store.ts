@@ -2,8 +2,12 @@ import { readSchedule } from './schedules.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { applySettings, config, settingKeys } from './config.ts';
+import { applySettings, config, log, settingKeys } from './config.ts';
 import { importLegacy, ImportError, readSource, type Source } from './migration.ts';
+import { createHistory, pruneHistory } from './history-schema.ts';
+import { createRoutingViews } from './routing-views.ts';
+import { createVoiceLibrary } from './profile-schema.ts';
+import { directoryKey, migrateDirectory, readDirectory, writeDirectory } from './directory-store.ts';
 
 const migrations = [
   importLegacy,
@@ -23,8 +27,16 @@ const migrations = [
     ALTER TABLE callback_tasks ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
     UPDATE callback_tasks SET manual = 1 WHERE length(id) = 36 AND id NOT LIKE 'call_%';
   `),
+  (db: DatabaseSync) => {
+    createHistory(db);
+    createVoiceLibrary(db);
+  },
+  migrateDirectory,
+  (db: DatabaseSync) => db.exec('ALTER TABLE contact_suggestions ADD COLUMN stale INTEGER NOT NULL DEFAULT 0 CHECK(stale IN (0,1))'),
+  createRoutingViews,
 ];
 let connection: DatabaseSync | undefined;
+let retentionTimer: NodeJS.Timeout | undefined;
 
 function atomic<T>(db: DatabaseSync, work: (db: DatabaseSync) => T): T {
   db.exec('BEGIN IMMEDIATE');
@@ -69,10 +81,15 @@ export function database(): DatabaseSync {
     fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
     fs.closeSync(fs.openSync(file, 'a', 0o600));
     db = new DatabaseSync(file);
-    db.exec('PRAGMA busy_timeout = 3000');
+    db.exec('PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON');
     migrate(db);
+    atomic(db, pruneHistory);
     fs.rmSync(report, { force: true });
     connection = db;
+    retentionTimer = setInterval(() => {
+      try { if (connection) atomic(connection, pruneHistory); }
+      catch { log('store','Could not apply history retention. Check database permissions and free space.'); }
+    }, 3600000).unref();
     return db;
   } catch (error) {
     db?.close();
@@ -84,6 +101,8 @@ export function database(): DatabaseSync {
 }
 
 export function closeStore(): void {
+  clearInterval(retentionTimer);
+  retentionTimer = undefined;
   connection?.close();
   connection = undefined;
 }
@@ -96,18 +115,32 @@ export function saveSetting(key: string, value: string | null): void {
 }
 
 export function saveDocument(key: string, value: string): void {
-  database().prepare('INSERT OR REPLACE INTO documents (key, value, managed) VALUES (?, ?, 1)').run(key, value);
+  const db = database();
+  const save = () => {
+    if (directoryKey(key)) {
+      writeDirectory(db, key, value);
+      if (key !== 'trusted') return;
+      value = '[]';
+    }
+    db.prepare('INSERT OR REPLACE INTO documents (key, value, managed) VALUES (?, ?, 1)').run(key, value);
+  };
+  if (directoryKey(key) && !db.isTransaction) atomic(db, save);
+  else save();
 }
 
 export function readDocument<T>(key: string): T | undefined {
-  const row = database().prepare('SELECT value FROM documents WHERE key = ?').get(key);
+  const db = database();
+  if (directoryKey(key)) return readDirectory(db, key) as T;
+  const row = db.prepare('SELECT value FROM documents WHERE key = ?').get(key);
   return row && JSON.parse(String(row.value));
 }
 
 export function editable(key: Source): { text: string; source: 'file' | 'sqlite' } | undefined {
   const db = database();
   const current = db.prepare('SELECT value, managed FROM documents WHERE key = ?').get(key);
-  if (current?.managed) return { text: String(current.value), source: 'sqlite' };
+  if (current?.managed) return {
+    text: key === 'trusted' ? JSON.stringify(readDirectory(db, key)) : String(current.value), source: 'sqlite',
+  };
   const text = readSource(key);
   if (text === undefined) {
     return key !== 'trusted' && current ? { text: String(current.value), source: 'sqlite' } : undefined;

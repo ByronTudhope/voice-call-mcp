@@ -9,15 +9,15 @@ export const avatar = (name, direction) => html`<span class="avatar tone${(name?
 const lineName = (id, name) => name || (id === 'android' ? 'Android' : id === 'landline' ? 'Landline' : id ? 'Former gateway' : '');
 export function callTable(rows, query, gateways = []) {
   if (!rows.length) return empty(query?.search || query?.status || query?.direction || query?.gateway || query?.recent ? 'No calls match these filters.' : 'No calls yet.');
-  const headings = [['name','Contact'],['direction','Direction'],['createdAt','Time'],['duration','Length'],['status','Status']];
+  const headings = [['name','Contact'],['direction','Direction'],['gateway','Gateway'],['createdAt','Time'],['duration','Length'],['status','Status']];
   return html`<div class="scroll"><table class="${query ? 'history' : 'recent'}">
     ${query ? html`<thead><tr>${headings.map(([key,label]) => html`<th class="${key}" aria-sort="${query.sort !== key ? 'none' : query.ascending ? 'ascending' : 'descending'}">
       <button data-do="sort" data-id="${key}">${label}${query.sort === key ? icon(query.ascending ? 'up' : 'down') : ''}</button></th>`)}<th aria-label="Actions"></th></tr></thead>` : ''}
     <tbody>${rows.map(row => html`<tr>
       <td class="name"><div class="row">${avatar(row.name,row.direction)}<div>${link(row.name || row.number || 'Withheld','call',row.id)}
         <small>${!query ? human(row.direction) : ''}${row.name && row.number ? (query ? '' : ' · ') + row.number : ''}</small></div></div></td>
-      ${query ? html`<td class="direction">${human(row.direction)}${row.gateway ?
-        html`<small>${lineName(row.gateway,gateways.find(g=>g.id===row.gateway)?.name)}</small>` : ''}</td>` : ''}
+      ${query ? html`<td class="direction">${human(row.direction)}</td>
+        <td class="gateway">${lineName(row.gateway,row.gatewayName || gateways.find(g=>g.id===row.gateway)?.name) || '—'}</td>` : ''}
       <td class="createdAt">${!query && new Date(row.createdAt).toDateString() === new Date().toDateString() ?
         time(row.createdAt) : stamp(row.createdAt)}</td>
       ${query ? html`<td class="duration">${duration(row.duration)}</td>` : ''}
@@ -27,14 +27,17 @@ export function callTable(rows, query, gateways = []) {
     </tr>`)}</tbody></table></div>`;
 }
 
-export function callDetails({ call, gatewayName, carrier, questions, party }) {
+export function callDetails({ call, gatewayName, carrier, questions, party, legs = [], deliveries = [], timeline = [] }) {
   const number = call.remoteParty || (call.direction === 'outbound' ? call.destination : '');
+  const decision = call.decision;
+  const originalName = decision?.contactName || call.callerInfo?.name;
   modal(party.name || number || 'Call details', html`
     ${party.name ? html`<p class="muted">${number}</p>` : ''}
     <div class="row wrap">${party.contactId ? link('Edit contact','contact',party.contactId) :
       dialable(number) ? button('Add contact','newContact',number,'link','personAdd') : ''}
       ${dialable(number) ? link('Expect a call','expect',number) : ''}</div>
     <div class="row">${pill(call.status)} ${human(call.direction)} · ${stamp(call.createdAt)}</div>
+    ${originalName && originalName !== party.name ? info('Contact at time of call',originalName) : ''}
     ${info('Objective', call.objective)}${info('Summary', call.summary)}
     ${info('Outcome', human(call.outcome || call.endReason))}
     ${info(call.direction === 'inbound' ? 'Incoming gateway' : 'Outgoing gateway', [lineName(call.gateway,gatewayName),
@@ -46,6 +49,21 @@ export function callDetails({ call, gatewayName, carrier, questions, party }) {
     ${carrier ? info('Carrier', `${carrier.connected_seconds} s · ${carrier.prefix || 'No rate'} · ${carrier.currency} ${carrier.estimated_cost ?? 'unknown'}`) : ''}
     <div class="row wrap">
       ${call.callbackTaskId ? link('Expected call','task',call.callbackTaskId) : ''}</div>
+    ${decision ? html`<details><summary>Call decision</summary>
+      ${info('Route',[decision.ruleName,human(decision.route),human(decision.fallback)].filter(Boolean).join(' · '))}
+      ${info('Phone',[decision.extensionName,decision.extensionNumber].filter(Boolean).join(' · '))}
+      ${info('Assistant',decision.assistantName)}
+      ${info('Voice',[decision.provider,decision.model,decision.voice,decision.language].filter(Boolean).join(' · '))}
+      ${info('Notification recipient',decision.recipientName || decision.recipientId)}
+      ${info('Configuration version',decision.versionId)}
+    </details>` : ''}
+    ${legs.length ? html`<details><summary>Phone attempts · ${legs.length}</summary>
+      ${legs.map(leg => info([leg.target_name,leg.target_number].filter(Boolean).join(' · '),
+        [human(leg.kind),human(leg.mode),human(leg.state),stamp(leg.started_at)].filter(Boolean).join(' · ')))}</details>` : ''}
+    ${deliveries.length ? html`<details><summary>Notifications · ${deliveries.length}</summary>
+      ${deliveries.map(delivery => info(human(delivery.event_type),[human(delivery.status),stamp(delivery.attempted_at)].join(' · ')))}</details>` : ''}
+    ${timeline.length ? html`<details><summary>Call events · ${timeline.length}</summary>
+      ${timeline.map(event => info(human(event.event_type),[human(event.status),stamp(event.occurred_at)].filter(Boolean).join(' · ')))}</details>` : ''}
     <details><summary>Call context</summary>
       ${info('Instructions',call.instructions)}${info('Information for this call',call.contextPack)}${info('Conversation',call.conversationContext)}
       ${info('Contact notes',call.contact)}${info('Language',call.language)}

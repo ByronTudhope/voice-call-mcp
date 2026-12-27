@@ -1,3 +1,5 @@
+import { voiceLibrary, saveProfile, selectedProfile } from '../profiles.ts';
+import { retentionPolicy } from './history.ts';
 import { countryRegions } from '../gateways.ts';
 import { missingRule, unlinkedRoutes } from '../system-store.ts';
 import { readPlan } from '../schedules.ts';
@@ -66,12 +68,11 @@ export function settingsView() {
   const pbx = system.pending || rows.some(f => f.pending && f.pbx);
   const preferencesPending = rows.some(f => f.pending && settingKeys.has(f.key) && !(f.key in changes));
   const notices: string[] = [];
-  if (apply) notices.push('Run node scripts/apply-dashboard.ts on the host to update .env.');
-  if (pbx) notices.push('Render and install the new Asterisk configuration, then reload the PBX. Use the PBX host for a separate installation.');
-  if (apply) notices.push('Recreate the bridge to use the new settings.');
+  if (apply) notices.push('Apply the changes on the server.');
+  if (pbx) notices.push('Reload the phone system.');
   if (preferencesPending) notices.push('Apply your preferences when all calls have finished, or restart the call service when idle.');
   const plan = readPlan(changes.INBOUND_SCHEDULE ?? env.INBOUND_SCHEDULE);
-  return { fields: rows, system, plan, voiceProviders, countryRegions, desktop:env.DASHBOARD_DESKTOP === 'true', apply, restart, pbx, notices, preferences: preferencesPending };
+  return { fields: rows, system, plan, library:voiceLibrary(), retention:retentionPolicy(), voiceProviders, countryRegions, desktop:env.DASHBOARD_DESKTOP === 'true', apply, restart, pbx, notices, preferences: preferencesPending };
 }
 
 function validateDraft(changes: Record<string, string>, saved: Record<string, string>, staged: Record<string, string> = {}, preview = false, useDraft = preview) {
@@ -161,14 +162,39 @@ function stageSettings(changes: Record<string, string>) {
   return secrets;
 }
 
-export function saveEquipment(input:Parameters<typeof editEquipment>[0]) {
-  transaction(() => editEquipment(input,{ ...effective(preferences()), ...pendingDraft().changes }));
+export function editProfile(input:Parameters<typeof saveProfile>[0]) {
+  const live = effective(preferences());
+  const next = {...live,...pendingDraft().changes};
+  const profiles = [next,live].flatMap(env=>readPlan(env.INBOUND_SCHEDULE).rules.map(rule=>rule.profileId || ''));
+  saveProfile(input,[equipment(next).data,equipment(live,false).data],profiles);
   return settingsView();
 }
 
-export function saveSettings(changes: Record<string, string>, previousSchedule?:string) {
+export function saveEquipment(input:Parameters<typeof editEquipment>[0]) {
+  transaction(() => {
+    if (input.collection==='assistants' && input.remove && voiceLibrary().profiles.some(p=>p.agentId===input.id || p.recipientId===input.id))
+      throw new Error('Choose a different agent on the assistant profile first.');
+    if (input.collection==='gateways' && input.values?.profileId) selectedProfile(undefined,undefined,String(input.values.profileId));
+    const related = editEquipment(input,{ ...effective(preferences()), ...pendingDraft().changes });
+    if (Object.keys(related).length) stageSettings(related);
+  });
+  return settingsView();
+}
+
+export function saveSettings(changes: Record<string, string>, previousSchedule?:string, previous?:Record<string,string>) {
+  if (changes.INBOUND_SCHEDULE) {
+    for (const rule of readPlan(changes.INBOUND_SCHEDULE).rules) if (rule.profileId) selectedProfile(undefined,undefined,rule.profileId);
+  }
   if ('COMPOSE_PROJECT_NAME' in changes) throw new Error('The installation name is managed by the host.');
   return updateDraft(() => {
+    if (previous) {
+      for (const field of settingsView().fields) {
+        if (Object.hasOwn(changes,field.key) && Object.hasOwn(previous,field.key) &&
+            'value' in field && previous[field.key] !== field.value) {
+          throw new Error('Someone changed this setting. Reopen the section to see the latest value.');
+        }
+      }
+    }
     if (previousSchedule !== undefined && 'INBOUND_SCHEDULE' in changes &&
         previousSchedule !== (pendingDraft().changes.INBOUND_SCHEDULE || effective(preferences()).INBOUND_SCHEDULE || '[]')) {
       throw new Error('Another edit changed your schedules. Reopen this page to review the new hours.');
