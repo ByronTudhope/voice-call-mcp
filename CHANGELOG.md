@@ -40,8 +40,7 @@ minor versions may include breaking changes.
   The call database now uses schema 7. Automated return calls still require a phrase.
 - Choose the date format, speaking voice and conversation languages in **Settings**.
   On Linux, private LAN access works on all channels with a password. The local minimum
-  is 12 characters, or 16 with an HTTPS proxy. The development and beta `admin` fallback
-  only works on loopback.
+  is 12 characters, or 16 with an HTTPS proxy. Every release channel uses the same first-time sign-in.
 - Bridge images built by the updater can read their application files even under a restrictive umask.
 
 - [Set up the bridge in a browser or terminal](docs/setup.md#guided-setup). Both interfaces resume

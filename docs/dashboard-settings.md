@@ -64,7 +64,7 @@ network addresses, passwords, updates, the external calling permission and scree
 Pending non-secret changes are stored in SQLite. Replacement credentials and private URLs
 are staged separately in the owner-only `data/dashboard-pending.sqlite` until applied. Never
 share this file. Old drafts remain readable. The dashboard never returns saved secrets.
-Before activation, expand the pending notice and choose **Discard installation changes**
+Before activation, expand **Pending changes**. Use **Undo** for a single setting or **Discard installation changes**
 to remove the installation draft, including replacement credentials. Independent preferences stay.
 
 1. Wait for calls to finish. On the bridge host, use Node 24 and the account owning `.env`

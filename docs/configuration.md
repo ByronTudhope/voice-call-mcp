@@ -1,8 +1,7 @@
 # Configuration
 
 The [dashboard](dashboard.md) uses `DASHBOARD_PORT` (default `8789`). Set the port explicitly
-to choose the first administrator password from a native loopback browser. Linux development
-and beta installs default to `admin` on loopback until you set a password. Use a configured
+to choose the first administrator password from a native loopback browser. Use a configured
 password for Docker Desktop or LAN access, with a minimum of 12 characters. A private HTTPS
 `DASHBOARD_ORIGIN` needs 16 characters.
 `DASHBOARD_LAN_ENABLED=true` binds to `HOST_LAN_IP` on a trusted Linux LAN on any channel.

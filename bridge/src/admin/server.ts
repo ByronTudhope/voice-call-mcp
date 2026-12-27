@@ -49,13 +49,11 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   if (!verifier && env.DASHBOARD_PASSWORD) {
     verifier = provisionDashboardPassword(dir, env.DASHBOARD_PASSWORD, passwordMinimum(env), false);
   }
-  // Existing beta/development installs can sign in to the loopback preview
-  // until an administrator chooses a password. Never persist the default.
-  const fallback = !verifier && password === 'admin';
   const lan = host !== '127.0.0.1';
   const origins = new Set([proxy || 'http://' + host + ':' + port]);
   if (!proxy && !lan) origins.add('http://localhost:' + port);
-  adoptDocuments();
+  // Opening first-time setup must not take ownership of a CLI installation.
+  if (verifier) adoptDocuments();
   const api = adminApi(calls, ari);
   const live = new WebSocketServer({ noServer: true, maxPayload: 128 });
   const streams = new Set<http.ServerResponse>();
@@ -136,13 +134,14 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         if (!verifier || !validDashboardPassword(input.password, verifier)) {
           return send(403, { error: 'Dashboard setup is closed.' });
         }
+        adoptDocuments();
         signIn(res);
         return send(200, {});
       }
       if (input?.action === 'login') {
         while (failures.length && failures[0] <= now() - 60_000) failures.shift();
         if (failures.length >= 6) return send(429, { error: 'Too many attempts. Try again in a minute.' });
-        if (activeVerifier ? !validDashboardPassword(input.password, activeVerifier) : !(fallback && input.password === 'admin')) {
+        if (!activeVerifier || !validDashboardPassword(input.password, activeVerifier)) {
           failures.push(now());
           return send(401, { error: 'Incorrect administrator password.' });
         }
@@ -153,7 +152,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
       const token = tokenFor(req);
       if (!valid(token)) return send(401, { error: 'Please sign in.' });
       if (input?.action === 'changeAdminPassword') {
-        if (activeVerifier ? !validDashboardPassword(input.current, activeVerifier) : !(fallback && input.current === 'admin')) {
+        if (!activeVerifier || !validDashboardPassword(input.current, activeVerifier)) {
           return send(400, { error: 'Incorrect current password.' });
         }
         setPassword(input, true);

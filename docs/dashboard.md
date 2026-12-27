@@ -5,8 +5,7 @@ For first-time setup on native loopback, set `DASHBOARD_PORT` and open the dashb
 an administrator password. You can also set an initial `DASHBOARD_PASSWORD` before starting
 the bridge. Use a configured password for Docker Desktop, LAN access or HTTPS proxy access.
 The bridge saves a password verifier. For later changes, open **Settings → Dashboard access →
-Change password**. On Linux, development and beta accept `admin` only on loopback when no
-password has been set. Use at least 12 characters for local access or 16 with a private HTTPS
+Change password**. Use at least 12 characters for local access or 16 with a private HTTPS
 proxy. Use separate dashboard and MCP credentials.
 
 On a trusted private Linux network, set your password and enable **Settings → Dashboard →
@@ -98,12 +97,6 @@ Review old entries before upgrading. Keep your installation files private.
 - **Settings** groups controls by task. Use search to find advanced settings.
   See [how changes take effect](dashboard-settings.md).
 
-## Local preview
+## Running from a checkout
 
-For running the normal bridge on this Mac with a separate data directory, see [dashboard on macOS](local-dashboard.md).
-
-With Node 24 and the bridge dependencies installed, run `node test/dashboard-preview.ts` in
-`bridge/`. Open [the loopback preview](http://127.0.0.1:48879/) and use `admin`.
-The preview creates disposable sample data and simulated phones. It has no PBX, MCP server,
-voice session or webhook connection. The update button checks the public GitHub repository.
-Use synthetic details only. Stop with Ctrl+C to remove the disposable data.
+[Start the bridge on macOS](local-dashboard.md) with Node 24 and a persistent data directory.

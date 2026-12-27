@@ -62,12 +62,11 @@ export function privateAddress(ip: string) {
 export const passwordMinimum = (env:NodeJS.ProcessEnv) => env.DASHBOARD_ORIGIN ? 16 : 12;
 
 export function dashboardAccess(env: NodeJS.ProcessEnv, hasVerifier = false) {
-  const preview = env.UPDATE_TRACK === 'development' || env.UPDATE_TRACK === 'beta';
   const local = !env.DASHBOARD_ORIGIN && env.DASHBOARD_DESKTOP !== 'true';
   const lan = local && /^(1|true|yes|on)$/i.test(env.DASHBOARD_LAN_ENABLED ?? '');
   const host = lan ? env.HOST_LAN_IP : '127.0.0.1';
   if (!host || (lan && !privateAddress(host))) throw new Error('Use a private HOST_LAN_IP for the dashboard.');
-  const password = env.DASHBOARD_PASSWORD || (local && preview ? 'admin' : undefined);
+  const password = env.DASHBOARD_PASSWORD || undefined;
   return { host: env.DASHBOARD_PASSWORD || hasVerifier ? host : '127.0.0.1', password };
 }
 
