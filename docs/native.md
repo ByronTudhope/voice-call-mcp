@@ -10,6 +10,16 @@ On macOS, builds with Sparkle use a signed appcast containing only the package s
 
 On Windows, the manager passes the verified MSI to Windows Installer. On Linux, the package manager applies the verified DEB or RPM with the host’s normal approval prompt. Signed APT and RPM repository metadata can also be built for distribution through your package infrastructure.
 
+## Installer checks
+
+The [Installers workflow](../.github/workflows/installers.yml) builds two unsigned development versions on disposable x64 runners. Each package is installed, upgraded and removed.
+
+- Ubuntu checks Docker detection, the running systemd user service, startup registration and retained data.
+- An isolated AlmaLinux container checks RPM transactions and runs the installed manager.
+- Windows checks the per-user MSI, Start menu shortcut, startup registration and retained data. Repair must restore a missing tray executable.
+
+These checks run on pull requests that change the manager or installer checks. Release signing and calls through Windows Podman require separate validation.
+
 ## Build the native packages
 
 These commands run from the project checkout and leave artifacts in the requested directory. They do not install the application.

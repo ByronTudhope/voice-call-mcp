@@ -10,12 +10,13 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="UserPrograms" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="Voice Call MCP">
-          <Component Id="ManagerComponent" Guid="*">
+          <!-- File components with per-user registry key paths need stable identities across upgrades. -->
+          <Component Id="ManagerComponent" Guid="0EDF7356-D8A3-4EF3-AEF5-9ABF1B9B44EF">
             <File Id="Manager" Source="$(var.Payload)/voice-call-manager.exe" />
             <RegistryValue Root="HKCU" Key="Software\VoiceCallMCP" Name="ProductCode" Value="[ProductCode]" Type="string" KeyPath="yes" />
             <RegistryValue Root="HKCU" Key="Software\VoiceCallMCP" Name="ReleaseVersion" Value="$(var.ReleaseVersion)" Type="string" />
           </Component>
-          <Component Id="TrayComponent" Guid="*">
+          <Component Id="TrayComponent" Guid="75782640-A8FC-454A-8299-9A7C236E7F1D">
             <File Id="Tray" Source="$(var.Payload)/VoiceCallMCP.exe" />
             <RegistryValue Root="HKCU" Key="Software\VoiceCallMCP" Name="Tray" Value="[INSTALLFOLDER]VoiceCallMCP.exe" Type="string" KeyPath="yes" />
             <RemoveFolder Id="RemoveApplicationFolder" On="uninstall" />

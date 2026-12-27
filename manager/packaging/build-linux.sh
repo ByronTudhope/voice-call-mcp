@@ -32,6 +32,9 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/voice-call-linux.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
+# Signing runs with umask 077. The private work directory stays private,
+# but files installed by root must be accessible to the desktop user.
+umask 022
 payload="$work/payload"
 mkdir -p "$payload/usr/bin" "$payload/usr/lib/voice-call-mcp" "$payload/usr/lib/systemd/user" \
     "$payload/usr/share/applications" "$payload/usr/share/doc/voice-call-manager"
