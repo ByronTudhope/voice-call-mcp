@@ -33,8 +33,12 @@ const { startDashboard } = await import('../src/admin/server.ts');
 const { dashboardAccess } = await import('../src/admin/fields.ts');
 const { CallManager } = await import('../src/calls.ts');
 const mock = Object.assign(new EventEmitter(), {
-  connected: true, busy: false,
-  async req(method: string, route: string) {
+  connected: true, busy: false, app:'test-app', subscription:'',
+  async req(method: string, route: string, query?: {eventSource:string}) {
+    if (method==='POST' && route==='/applications/test-app/subscription') {
+      this.subscription = query?.eventSource ?? '';
+      return;
+    }
     assert.equal(method, 'GET');
     if (route === '/channels') return this.busy ? [{}] : [];
     assert.equal(route, '/endpoints/PJSIP');
@@ -70,6 +74,11 @@ assert.equal(stream.headers.get('content-type'),'text/event-stream');
 const reader = stream.body!.getReader();
 const read = async () => new TextDecoder().decode((await reader.read()).value);
 assert.match(await read(),/^: connected/);
+ari.emit('connected');
+assert.equal(mock.subscription,'endpoint:PJSIP');
+assert.equal(await read(),'data: change\n\n');
+ari.emit('event',{type:'EndpointStateChange'});
+assert.equal(await read(),'data: change\n\n');
 manager.emit('event',{type:'status',call_id:'private-id'});
 assert.equal(await read(),'data: change\n\n');
 assert.equal((await post('logout')).status,200);

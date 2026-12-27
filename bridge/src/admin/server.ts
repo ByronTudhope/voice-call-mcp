@@ -268,14 +268,21 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
   const deviceChange = (ev: { type: string }) => {
     if (['DeviceStateChanged', 'EndpointStateChange', 'PeerStatusChange', 'ContactStatusChange'].includes(ev.type)) invalidate();
   };
+  function watchPhones() {
+    // Endpoint events need a subscription even when no call is active.
+    // Keep the regular status refresh for PBXs that deny subscriptions.
+    void ari.req('POST', '/applications/' + encodeURIComponent(ari.app) + '/subscription',
+      {eventSource:'endpoint:PJSIP'}).catch(() => {});
+    invalidate();
+  }
   calls.on('event', invalidate);
   ari.on('event', deviceChange);
-  ari.on('connected', invalidate);
+  ari.on('connected', watchPhones);
   server.once('close', () => {
     clearTimeout(pending);
     calls.off('event', invalidate);
     ari.off('event', deviceChange);
-    ari.off('connected', invalidate);
+    ari.off('connected', watchPhones);
     revoke();
     live.close();
   });

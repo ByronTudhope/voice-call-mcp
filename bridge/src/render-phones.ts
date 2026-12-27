@@ -79,6 +79,9 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
   const screeningExtension = (value = '') => ['agent','voicemail','busy'].includes(value) ? '' :
     safe(value,/^(?:\d{3,7})?$/);
   const sharedScreening = screeningExtension(env.SCREENED_RING_EXTENSION);
+  // The desktop relay gets new UDP source ports on restart. Renew contacts
+  // before the relay's two-minute idle timeout, even for quiet phones.
+  const relayExpiry = renderRevision ? 'default_expiration=60\nmaximum_expiration=60' : '';
   const providerAccounts = system.extensions.filter(e=>e.providerId);
   if (providerAccounts.length) {
     const transport = part('tls',{HOST_LAN_IP:renderRevision ? '0.0.0.0' : host});
@@ -94,7 +97,7 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
     const common = { ENDPOINT:endpoint, CONTEXT:endpointContext(context), PASSWORD:credential(phone.password) };
     if (!phone.providerId) {
       pjsip.push(part('local',{ ...common, MEDIA_ADDRESS:phone.localOnly ? '127.0.0.1' : host, USERNAME:number,
-        IDENTITY:`callerid="Extension ${number}" <${number}>`, EXPIRY:'' }));
+        IDENTITY:`callerid="Extension ${number}" <${number}>`, EXPIRY:relayExpiry }));
     } else {
       const server = system.providers.find(p=>p.id === phone.providerId);
       if (!server) throw new Error('An extension has no SIP provider.');
@@ -121,7 +124,7 @@ export function renderPhones(system:PhoneSystem, out:string, revision:string, en
     const fields = {ENDPOINT:safe(gateway.endpoint,/^[a-zA-Z][a-zA-Z0-9_.-]{0,48}$/),USERNAME:safe(gateway.username)};
     pjsip.push(part('local',{ ...fields, PASSWORD:credential(gateway.password),CONTEXT:endpointContext('from-line-' + id),
       MEDIA_ADDRESS:host, IDENTITY:'trust_id_inbound=yes\nidentify_by=username,auth_username',
-      EXPIRY:gateway.kind === 'landline' ? 'default_expiration=120\nmaximum_expiration=180' : '',
+      EXPIRY:relayExpiry || (gateway.kind === 'landline' ? 'default_expiration=120\nmaximum_expiration=180' : ''),
     }));
     const target = !gateway.screening || gateway.screening === 'shared' ? sharedScreening :
       screeningExtension(gateway.screening);

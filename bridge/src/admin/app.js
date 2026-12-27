@@ -9,7 +9,7 @@ import { languages, settingsPage, sectionMenu, formChanges, prepareFields, depen
 import { libraryData, profileEditor, openingRow, prepareAssistant, assistantName } from './profiles.js';
 import { friendlyError, lineSections } from './labels.js';
 import { agentLimitsEditor, clientEditor, passwordEditor, showClientToken } from './clients.js';
-import { phoneServerEditor, phoneServerPanel } from './pbx.js';
+import { phoneServerEditor, phoneServerPanel, deviceStatus, reachable } from './pbx.js';
 
 installPickers();
 const setupClaim = globalThis.location?.hash?.startsWith('#setup=') ? location.hash.slice(7) : '';
@@ -194,7 +194,7 @@ function phoneLabel(device,name) {
 function overview(s) {
   const pending = s.pendingPhones ?? [];
   const installed = s.devices.filter(d=>!pending.some(p=>p.extensionId===d.extensionId));
-  const online = installed.filter(d => d.state === 'online').length;
+  const online = installed.filter(reachable).length;
   const phones = [...installed,...pending.map(p=>({...p,pending:true}))];
   const metrics = [
     ['Calls in 24 hours',s.counts.recent,'calls'],
@@ -214,17 +214,16 @@ function overview(s) {
             ${routeName(r,'expected') !== routeName(r) ? html`<small>Expected calls · ${routeName(r,'expected')}</small>` : ''}</div></div>`)}
       </section></div>
       <div class="stack"><section class="panel"><div class="panelhead"><h2>Phones</h2>
-        <small>${s.stale ? (s.refreshed ? 'Last seen ' + time(s.refreshed) : link('Set up phone server','goSettings','phones')) : installed.length ? online + ' of ' + installed.length + ' online' : ''}</small></div>
+        <small>${s.stale ? (s.refreshed ? 'Last seen ' + time(s.refreshed) : link('Set up phone server','goSettings','phones')) : installed.length ? online + ' of ' + installed.length + ' reachable' : ''}</small></div>
         ${phones.length ? phones.map(d => html`<button class="line device" data-do="${d.extensionId?'phoneSetup':'rename'}" data-id="${d.extensionId||d.id}" title="${d.extensionId?'Connection details':'Edit phone'}">
           <span class="row"><span class="phone-icon">${icon('device')}</span>${phoneLabel(d,d.pending?d.name:s.deviceNames[d.id])}</span>
-          ${d.pending ? html`<span class="pending">Pending setup</span>` : s.stale ? '' : html`<span class="state"><i class="signal ${d.state !== 'online' ? 'lost' : ''}"></i>${d.channels ? 'In use' : human(d.state)}</span>`}</button>`) : empty('No phones connected yet.')}
+          ${d.pending ? html`<span class="pending">Pending setup</span>` : s.stale ? '' : deviceStatus(d)}</button>`) : empty('No phones connected yet.')}
         <div class="foot">${link('Manage extensions','goSettings','extensions')}</div></section>
         ${s.gateways?.length ? html`<section class="panel"><div class="panelhead"><h2>Gateways</h2>${link('Manage','goSettings','gateways')}</div>
           ${s.gateways.map(g=>html`<div class="line device">
-            <div>${link(g.name,'gatewayRouting',g.id)}${s.stale || g.state!=='online' ? html`<small>${link('Device setup','deviceSetup',g.id)}</small>`:''}<small>${g.incoming && g.outgoing ? 'Incoming & outgoing' :
+            <div>${link(g.name,'gatewayRouting',g.id)}${s.stale || !reachable(g) ? html`<small>${link('Device setup','deviceSetup',g.id)}</small>`:''}<small>${g.incoming && g.outgoing ? 'Incoming & outgoing' :
               g.incoming ? 'Incoming only' : g.outgoing ? 'Outgoing only' : 'Off'}</small></div>
-            ${g.incoming || g.outgoing ? html`<span class="state"><i class="signal ${s.stale || g.state!=='online' ? 'lost' : ''}"></i>
-              ${s.stale ? 'Unknown' : g.channels ? 'In use' : g.state ? human(g.state) : 'Not registered'}</span>`:''}</div>`)}
+            ${g.incoming || g.outgoing ? deviceStatus(g,s.stale?'Unknown':'') : ''}</div>`)}
         </section>`:''}
         ${updatePanel(s)}</div></div>`;
   renderLive(content, body);

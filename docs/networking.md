@@ -18,6 +18,12 @@ phone flow relays to the PBX on the installation network. The manager owns the
 reply addresses. Asterisk advertises the address reachable by the phone and
 uses symmetric RTP. Keep the manager running while the PBX is in use.
 
+Managed Asterisk gives local phones and gateways a 60-second registration.
+After a restart, their next registration replaces the old relay address.
+**Reachable** means the phone server can reach the device. If an extension
+can dial out but stays **Unreachable**, reconnect that SIP account in the
+phone app to refresh its address.
+
 Allow incoming SIP on 5060 and 5070 (TCP and UDP) and audio on UDP 10000–10099
 on the device network if the host firewall asks. Asterisk control on 8088 and
 managed audio on 9100 stay inside the installation network. The audio WebSocket

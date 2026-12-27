@@ -152,6 +152,7 @@ try {
   assert(applied.fields.some(f=>f.key==='DASHBOARD_PORT' && f.hostOnly && 'value' in f && f.value==='48123'));
   assert.equal(process.env.MCP_LISTEN_HOST,'0.0.0.0');
   assert.match(read('pjsip.conf'),/^\[3100\]\(ep-common\)/m);
+  assert.match(read('pjsip.conf'),/^\[3100\]\(aor-common\)\ndefault_expiration=60\nmaximum_expiration=60$/m);
   assert.match(read('pjsip.conf'),/^context=admit-from-internal$/m);
   assert.match(read('extensions.conf'),/^exten => 3100,1,/m);
   assert.notEqual(currentPbxGeneration(files),first);

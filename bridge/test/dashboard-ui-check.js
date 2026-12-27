@@ -10,6 +10,7 @@ import { routing, routeName } from '../src/admin/routing.js';
 import { questionTimeout } from '../src/admin/clients.js';
 import { equipmentData, extensionSetup } from '../src/admin/equipment.js';
 import { storagePanel } from '../src/admin/manager.js';
+import { deviceStatus, reachable } from '../src/admin/pbx.js';
 import { callTable, tasks } from '../src/admin/directory.js';
 
 const dir = testDataDir();
@@ -103,7 +104,12 @@ assert.match(pages.extensions,/Connection details/);
 const pbxPage = String(settingsPage({...desktop,system:settings.system},'phones','',
   {devices:[{extensionId:phone.id,state:'online'}]}));
 assert.ok(pbxPage.includes('data-id="extensions:'+phone.id+':setup"'));
-assert.match(pbxPage,/Registered/);
+assert.match(pbxPage,/Reachable/);
+assert.match(String(deviceStatus({state:'offline'})),/signal lost.*Unreachable/);
+const calling = {state:'offline',channels:1};
+assert.ok(reachable(calling));
+assert.match(String(deviceStatus(calling)),/signal ".*In use/);
+assert.match(String(deviceStatus(calling,'Unknown')),/signal lost.*Unknown/);
 const clientsPage = String(settingsPage(desktop,'clients'));
 assert.ok(clientsPage.includes(desktop.mcpUrl));
 assert.doesNotMatch(clientsPage,/MCP_LISTEN_(HOST|PORT)/);

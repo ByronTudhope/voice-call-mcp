@@ -34,6 +34,7 @@ try {
   for (const phone of phones) {
     await phone.start();
     assert.equal(await phone.register(), 200, 'SIP registration');
+    assert.ok(phone.registeredFor > 0 && phone.registeredFor <= 60, 'Renew before the UDP relay expires');
   }
   await assertPhoneAudio(phones[0], phones[1], media, waitForRelease);
   await assertPhoneAudio(phones[1], phones[0], media);

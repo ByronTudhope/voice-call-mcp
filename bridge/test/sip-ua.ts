@@ -185,6 +185,7 @@ export class SipUA extends EventEmitter {
   cseq = 1;
   regCallId = rnd();
   regTag = rnd(4);
+  registeredFor = 0;
   dialog?: Dialog;
   /** null = don't answer, number = reject with that status */
   answerMode: { delayMs: number; reject?: number } = { delayMs: 800 };
@@ -241,6 +242,7 @@ export class SipUA extends EventEmitter {
       const www = hdr(r, r.status === 401 ? 'www-authenticate' : 'proxy-authenticate');
       r = await this.request(build(digest(www, 'REGISTER', `sip:${this.server}`, this.user, this.password)));
     }
+    this.registeredFor = Number(/;expires=(\d+)/i.exec(hdr(r, 'contact'))?.[1] ?? hdr(r, 'expires'));
     return r.status ?? 0;
   }
 

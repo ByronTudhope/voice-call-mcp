@@ -4,6 +4,17 @@ const statusLabels = {
   running:'Running', stopped:'Stopped', absent:'Not installed', unhealthy:'Needs attention',
 };
 
+export function reachable(device) {
+  return !!device?.channels || device?.state==='online';
+}
+
+export function deviceStatus(device, override = '', next = false) {
+  const active = !override && reachable(device);
+  const label = override || (device?.channels ? 'In use' : active ? 'Reachable' :
+    device?.state==='offline' ? 'Unreachable' : 'Unknown');
+  return html`<span class="state"><i class="signal ${active?'':'lost'}"></i>${label}${next?icon('next'):''}</span>`;
+}
+
 function deviceList(settings,status,kind) {
   const extensions = kind==='extensions';
   const items = settings.system[kind];
@@ -15,15 +26,14 @@ function deviceList(settings,status,kind) {
       const device = live.find(d=>extensions ? d.extensionId===item.id || d.number===item.number : d.id===item.id);
       const pending = settings.system.changes?.some(c=>c.collection===kind && c.id===item.id);
       const stale = !settings.pbx.connected || status?.stale || !status;
-      const online = !stale && (device?.state==='online' || !!device?.channels);
       const label = extensions ? 'Ext. '+item.number :
         item.kind==='android' ? 'Android' : 'Landline';
       const state = pending ? 'Pending changes' : !extensions && !item.incoming && !item.outgoing ? 'Off' :
-        stale ? 'Unknown' : device?.channels ? 'In use' : online ? 'Registered' : 'Not registered';
+        stale ? 'Unknown' : '';
       return html`<button type="button" class="line device" data-do="equipment" data-id="${kind}:${item.id}:setup">
         <span class="row"><span class="phone-icon">${icon(extensions || item.kind==='android'?'device':'calls')}</span>
           <span><span class="device-name">${item.name}</span><small>${label}${device?.provider?' · '+device.provider:''}</small></span></span>
-        <span class="state"><i class="signal ${online && !pending?'':'lost'}"></i>${state}${icon('next')}</span>
+        ${deviceStatus(device,state,true)}
       </button>`;
     })}
   </section>`;
