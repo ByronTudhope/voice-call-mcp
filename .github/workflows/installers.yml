@@ -8,6 +8,11 @@ on:
       - 'manager/**'
       - 'scripts/ci-install-*'
   workflow_dispatch:
+    inputs:
+      windows_preview:
+        description: Build an unsigned Windows x64 preview for SignPath enrollment (e.g. 0.1.0-dev.1)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -47,3 +52,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not install WiX.' }
           $env:PATH = "$env:RUNNER_TEMP\voice-wix;$env:PATH"
           ./scripts/ci-install-windows.ps1
+      - name: Prepare a Windows enrollment build
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.windows_preview != ''
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.windows_preview }}
+          VOICE_RELEASE_KEY: ${{ vars.VOICE_RELEASE_KEY }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/development' -or $env:VERSION -cnotmatch '^\d+\.\d+\.\d+-dev\.\d+$') {
+            throw 'Choose development and a development version.'
+          }
+          if ($env:VOICE_RELEASE_KEY -cnotmatch '^[a-zA-Z0-9+/]{43}=$') { throw 'Set up the release key first.' }
+          $out = "$env:RUNNER_TEMP\windows-preview"
+          & manager/packaging/build-windows.ps1 -Version $env:VERSION -Arch amd64 -OutputDir $out -StageForSignPath
+          & manager/release/verify-windows.ps1 -Version $env:VERSION -Package "$out\voice-call-manager_$($env:VERSION)_windows_amd64.msi" -InspectUnsigned
+      - name: Save the preview for maintainer review
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.windows_preview != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows-preview
+          path: ${{ runner.temp }}/windows-preview/*.msi
+          if-no-files-found: error
+          retention-days: 5

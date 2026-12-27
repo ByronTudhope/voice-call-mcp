@@ -36,7 +36,8 @@ function Invoke-Tool($Program, $Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "Build command failed ($LASTEXITCODE): $Program" }
 }
 
-function Find-SdkTool($Name) {
+function Find-SignTool {
+    $Name = 'signtool.exe'
     $onPath = Get-Command $Name -ErrorAction SilentlyContinue
     if ($onPath) { return $onPath.Source }
     $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
@@ -67,40 +68,24 @@ try {
     $trayExe = Join-Path $temp 'VoiceCallMCP.exe'
     $stagedMSI = Join-Path $temp $packageName
     # Both executables carry the product and release version checked by SignPath.
-    $rc = Join-Path $temp 'manager.rc'
-    $res = Join-Path $temp 'manager.res'
+    $spec = Join-Path $temp 'version.json'
     $object = Join-Path $temp 'manager.syso'
     $resourcePath = Join-Path $managerRoot "version_windows_$Arch.syso"
-    @"
-1 VERSIONINFO
-FILEVERSION $major,$minor,$build,0
-PRODUCTVERSION $major,$minor,$build,0
-FILETYPE 1
-BEGIN
-  BLOCK "StringFileInfo"
-  BEGIN
-    BLOCK "040904b0"
-    BEGIN
-      VALUE "CompanyName", "Voice Call MCP\0"
-      VALUE "FileDescription", "Voice Call MCP Manager\0"
-      VALUE "FileVersion", "$msiVersion.0\0"
-      VALUE "OriginalFilename", "voice-call-manager.exe\0"
-      VALUE "ProductName", "Voice Call MCP\0"
-      VALUE "ProductVersion", "$Version\0"
-    END
-  END
-  BLOCK "VarFileInfo"
-  BEGIN
-    VALUE "Translation", 0x0409, 1200
-  END
-END
-"@ | Set-Content -LiteralPath $rc -Encoding ASCII
-    Invoke-Tool (Find-SdkTool 'rc.exe') @('/nologo', '/fo', $res, $rc)
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    $cvtres = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cvtres.exe' |
-        Sort-Object -Descending | Select-Object -First 1
-    if (!$cvtres) { throw 'Install Visual Studio C++ Build Tools for Windows resources.' }
-    Invoke-Tool $cvtres @('/nologo', "/machine:$windowsArch", "/out:$object", $res)
+    @{
+        RT_VERSION = @{ '#1' = @{ '0000' = @{
+            fixed = @{ file_version = "$msiVersion.0"; product_version = "$msiVersion.0" }
+            info = @{ '0409' = @{
+                CompanyName = 'Voice Call MCP'
+                FileDescription = 'Voice Call MCP Manager'
+                FileVersion = "$msiVersion.0"
+                OriginalFilename = 'voice-call-manager.exe'
+                ProductName = 'Voice Call MCP'
+                ProductVersion = $Version
+            } }
+        } } }
+    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
+    Invoke-Tool 'go' @('run', 'github.com/tc-hib/go-winres@v0.3.3', 'make',
+        '--in', $spec, '--arch', $Arch, '--no-suffix', '--out', $object)
     Push-Location $managerRoot
     try {
         # Go's linker reads native objects directly, outside the build overlay.
@@ -131,7 +116,7 @@ using System.Reflection;
             throw "Incorrect Windows product metadata in $exe."
         }
     }
-    if ($thumbprint) { $signTool = Find-SdkTool 'signtool.exe' }
+    if ($thumbprint) { $signTool = Find-SignTool }
     Sign-File $managerExe
     Sign-File $trayExe
     Invoke-Tool 'wix' @('build', '-arch', $windowsArch, '-d', "MsiVersion=$msiVersion", '-d', "ReleaseVersion=$Version",
