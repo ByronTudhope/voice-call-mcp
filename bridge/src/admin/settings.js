@@ -53,7 +53,7 @@ export function notices(settings, serverPage = false) {
       </div>` :
       html`<ol>${settings.notices.map(text => html`<li>${text}</li>`)}</ol>`}
     <div class="row wrap">${settings.preferences ? button('Apply preferences now','activate') : ''}
-    ${settings.apply ? button('Discard installation changes','discardDeployment','','danger') : ''}</div></details>`;
+    ${settings.apply ? button('Discard server changes','discardDeployment','','danger') : ''}</div></details>`;
 }
 
 export function entry(key, value = '') {

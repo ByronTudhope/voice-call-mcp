@@ -589,7 +589,7 @@ async function action(name,id,target) {
     case 'activate': {
       if (!discard()) return;
       const removing = name === 'discardDeployment';
-      if (removing && !confirm('Discard all pending installation changes, including any replacement passwords? Routing changes saved with this installation will also be discarded.')) return;
+      if (removing && !confirm('Discard the saved server changes? This also removes new passwords and routing changes saved with them.')) return;
       const current = revision;
       const result = await api(removing ? 'discardDeployment' : 'activatePreferences');
       if (revision !== current) return;

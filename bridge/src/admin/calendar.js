@@ -44,7 +44,7 @@ export function calendarPage(settings) {
   });
   return html`${notices(settings)}<div class="row muted">${icon('clock')}${zone}${link('Change time zone','goSettings','identity')}</div>
     ${cards.length ? html`<div class="schedule-grid">${cards}</div>` :
-      html`<div class="panel">${empty('Create a schedule for working hours, weekends or holidays. You can use it on multiple gateways.')}</div>`}`;
+      html`<div class="panel">${empty('No schedules yet.')}</div>`}`;
 }
 
 export function periodRow(p = {}) {

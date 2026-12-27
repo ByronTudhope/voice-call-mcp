@@ -85,7 +85,7 @@ export const names = {
 };
 for (const line of ['ANDROID','LANDLINE']) {
   for (const [part, name] of Object.entries({
-    ENABLED:'Use for outgoing calls', ENDPOINT:'Line identifier', DIAL_FORMAT:'Number format', CALLBACK_NUMBER:'Return phone number',
+    ENABLED:'Use for outgoing calls', ENDPOINT:'Line identifier', DIAL_FORMAT:'Number format', CALLBACK_NUMBER:'Associated phone number',
     ALLOW_COUNTRIES:'Only allow these calling codes', BLOCK_COUNTRIES:'Block these calling codes', RATES:'Price per minute',
   })) names['MCP_' + line + '_' + part] = name;
 }
