@@ -1,0 +1,201 @@
+#!/bin/sh
+set -u
+umask 077
+
+manager=/usr/lib/voice-call-mcp/voice-call-manager
+title='Voice Call MCP'
+
+if ! command -v zenity >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+    printf '%s\n' 'The desktop setup needs zenity and jq. On a headless machine, use voice-call-manager install.' >&2
+    exit 1
+fi
+if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    printf '%s\n' 'Open Voice Call MCP from a graphical session, or use voice-call-manager install on a headless machine.' >&2
+    exit 1
+fi
+
+workspace=$(mktemp -d "${TMPDIR:-/tmp}/voice-call-ui.XXXXXXXX") || exit 1
+trap 'rm -rf "$workspace"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+reply="$workspace/reply.json"
+stages="$workspace/progress"
+data_passphrase=''
+
+error_dialog() {
+    zenity --error --title="$title" --no-markup --text="$1" >/dev/null 2>&1 || true
+}
+
+show_error() {
+    message=$(jq -r '.error // empty' "$reply" 2>/dev/null)
+    error_dialog "${message:-The manager could not complete this request.}"
+}
+
+call_manager() {
+    "$manager" "$@" --json >"$reply" || { show_error; return 1; }
+}
+
+run_with_progress() {
+    label=$1
+    cancellable=$2
+    shift 2
+    : >"$stages"
+    if [ -n "$data_passphrase" ]; then
+        printf '%s\n' "$data_passphrase" | "$manager" "$@" --json >"$reply" 2>"$stages" &
+    else
+        "$manager" "$@" --json </dev/null >"$reply" 2>"$stages" &
+    fi
+    job=$!
+    if [ "$cancellable" = yes ]; then flag=; else flag=--no-cancel; fi
+    if ! (
+        printf '# %s\n' "$label"
+        while kill -0 "$job" 2>/dev/null; do
+            stage=$(tail -n 1 "$stages" | cut -c 1-240)
+            [ -z "$stage" ] || printf '# %s\n' "$stage"
+            sleep 0.25
+        done
+    ) | zenity --progress --pulsate --auto-close ${flag:+"$flag"} --title="$title" --text="$label"; then
+        if [ "$cancellable" = yes ]; then "$manager" cancel-install --json >/dev/null 2>&1 || true; fi
+    fi
+    wait "$job" || { show_error; return 1; }
+}
+
+start_manager() {
+    if ! systemctl --user start voice-call-manager.service >/dev/null 2>&1; then
+        nohup "$manager" serve </dev/null >/dev/null 2>&1 &
+    fi
+}
+
+confirm_removal() {
+    removal=$(zenity --list --radiolist --title="$title" --text='Uninstall Voice Call MCP and remove its phone service?' \
+        --column='Choose' --column='Stored data' TRUE 'Keep data for reinstall' FALSE 'Permanently delete stored data' \
+        --ok-label=Uninstall --width=440 --height=260) || return 2
+    set -- uninstall --confirm
+    if [ "$removal" = 'Permanently delete stored data' ]; then
+        zenity --question --title="$title" --text='Permanently delete the saved Voice Call MCP data?' --ok-label='Delete and uninstall' || return 2
+        set -- "$@" --purge-data
+    fi
+    run_with_progress 'Removing Voice Call MCP…' no "$@"
+}
+
+export_data() {
+    file=$(zenity --file-selection --save --confirm-overwrite --filename='Voice Call MCP data.tar.age' --title='Export data') || return 0
+    case $file in *.tar.age) ;; *) file="$file.tar.age" ;; esac
+    data_passphrase=$(zenity --password --title='Choose an export passphrase (at least 12 characters)') || return 0
+    repeated=$(zenity --password --title='Confirm export passphrase') || { data_passphrase=''; return 0; }
+    if [ "${#data_passphrase}" -lt 12 ] || [ "$data_passphrase" != "$repeated" ]; then
+        error_dialog 'Use at least 12 characters and enter the same passphrase twice.'
+    elif run_with_progress 'Exporting your data…' no export --output "$file"; then
+        zenity --info --title='Data exported' --no-markup --text="$file" || true
+    fi
+    repeated=''
+    data_passphrase=''
+}
+
+setup() {
+    engine_state=$1
+    checkout=$2
+    retained_path=$3
+    set --
+    if [ -n "$retained_path" ]; then
+        retained_summary=$(printf 'Stored data: %s' "$retained_path" | jq -Rs '@html')
+        set -- --text="$retained_summary"
+    fi
+    setup_route=$(zenity --list --radiolist --title="Set up $title" "$@" \
+        --column='Choose' --column='Setup' TRUE 'Install' FALSE 'Restore existing data' --ok-label=Continue --height=270 --width=475) || return 1
+    file=''
+    kind=''
+    if [ "$setup_route" = 'Restore existing data' ]; then
+        set -- TRUE 'Encrypted export' FALSE 'Stopped installation folder'
+        if [ -n "$checkout" ]; then
+            set -- "$@" FALSE 'Detected checkout'
+        fi
+        kind=$(zenity --list --radiolist --title='Restore data' --column='Choose' --column='Source' --height=245 --width=460 "$@") || return 1
+        case $kind in
+            'Encrypted export') file=$(zenity --file-selection --file-filter='Voice Call MCP exports | *.tar.age' --title='Choose encrypted export') || return 1 ;;
+            'Stopped installation folder') file=$(zenity --file-selection --directory --title='Choose a stopped installation folder') || return 1 ;;
+            'Detected checkout')
+                zenity --question --title='Restore stopped checkout?' --no-markup --text="$checkout" --ok-label='Use this checkout' || return 1
+                file=$checkout ;;
+        esac
+    fi
+    set -- install --progress
+    # Reinstalling retained data keeps the installation's saved channel.
+    if [ -z "$retained_path" ]; then
+        channel=$(zenity --list --radiolist --title='Release channel' \
+            --column='Choose' --column='Channel' --column='Value' --hide-column=3 --print-column=3 \
+            TRUE Stable stable FALSE Beta beta FALSE Development development \
+            --ok-label=Continue --height=275 --width=400) || return 1
+        case $channel in
+            stable|beta|development) set -- "$@" --channel "$channel" ;;
+            *) return 1 ;;
+        esac
+    fi
+    if [ -n "$file" ]; then set -- "$@" --source "$file"; fi
+    case $engine_state in
+        missing)
+            zenity --question --title="$title" --text='Install Podman and continue?' --ok-label='Install Podman' || return 1
+            set -- "$@" --install-engine ;;
+        stopped)
+            zenity --question --title="$title" --text='The container engine is stopped. Start it and continue?' --ok-label='Start engine' || return 1
+            set -- "$@" --start-engine ;;
+    esac
+    if [ "$kind" = 'Encrypted export' ]; then
+        data_passphrase=$(zenity --password --title='Passphrase for your export') || return 1
+    fi
+    if run_with_progress 'Preparing Voice Call MCP…' yes "$@"; then
+        data_passphrase=''
+        start_manager
+        call_manager open || true
+        return 0
+    fi
+    data_passphrase=''
+    return 0
+}
+
+if [ "${1:-}" = --uninstall ]; then
+    confirm_removal
+    result=$?
+    if [ "$result" -eq 2 ]; then result=0; fi
+    exit "$result"
+fi
+start_manager
+
+while call_manager status; do
+    if ! jq -e '.installed == true' "$reply" >/dev/null; then
+        engine_state=$(jq -r '.engineState' "$reply")
+        checkout=$(jq -r '.checkout // empty' "$reply")
+        retained_path=$(jq -r 'if .retained then .dataPath // empty else empty end' "$reply")
+        setup "$engine_state" "$checkout" "$retained_path" || exit 0
+        continue
+    fi
+    summary=$(jq -r '[.state, .engineState, .message, .dashboard] | map(select(. != "")) | join(" · ") | @html' "$reply")
+    if jq -e '.startup == true' "$reply" >/dev/null; then startup='Disable start at login'; else startup='Enable start at login'; fi
+    if jq -e '.updateAvailable == true' "$reply" >/dev/null; then update='Install available update'; else update='Check for updates'; fi
+    if jq -e '.running == true' "$reply" >/dev/null; then
+        set -- 'Open dashboard' 'Stop' 'Restart'
+    elif jq -e '.engineState == "stopped"' "$reply" >/dev/null; then
+        set -- 'Start engine and service'
+    else
+        set -- 'Start'
+    fi
+    action=$(zenity --list --title="$title" --text="$summary" --ok-label=Select --cancel-label=Close --width=520 --height=420 \
+        --column=Action "$@" 'Repair' 'Logs' "$startup" "$update" 'Export data' 'Uninstall') || exit 0
+    case $action in
+        'Open dashboard') call_manager open || true ;;
+        'Start') run_with_progress 'Starting service…' no start || true ;;
+        'Start engine and service') run_with_progress 'Starting engine and service…' no start --start-engine || true ;;
+        'Stop') run_with_progress 'Stopping service…' no stop || true ;;
+        'Restart') run_with_progress 'Restarting service…' no restart || true ;;
+        'Repair') run_with_progress 'Repairing Voice Call MCP…' no repair || true ;;
+        'Logs')
+            "$manager" logs >"$workspace/diagnostics" 2>&1
+            zenity --text-info --title='Voice Call MCP diagnostics' --filename="$workspace/diagnostics" --width=660 --height=420 || true ;;
+        'Enable start at login') call_manager startup on || true ;;
+        'Disable start at login') call_manager startup off || true ;;
+        'Check for updates') run_with_progress 'Checking for updates…' no check-update || true ;;
+        'Install available update') run_with_progress 'Preparing verified updates…' no update --component all || true ;;
+        'Export data') export_data ;;
+        'Uninstall') if confirm_removal; then exit 0; fi ;;
+    esac
+done

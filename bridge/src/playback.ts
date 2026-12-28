@@ -1,4 +1,27 @@
 import type { Runtime } from './call-types.ts';
+import type { Ari } from './ari.ts';
+import { log } from './config.ts';
+
+const cues = {
+  connect: { frequency: '880', duration: 180 },
+  voicemail: { frequency: '1000+1500', duration: 520 },
+};
+
+// Play on one phone, independently of the voice provider and its media queue.
+export async function playChannelTone(ari: Ari, channelId: string, cue: keyof typeof cues): Promise<void> {
+  const id = encodeURIComponent(channelId);
+  const playbackId = `${cue}-${id}`;
+  const { frequency, duration } = cues[cue];
+  try {
+    await ari.req('POST', `/channels/${id}/play/${playbackId}`, { media: `tone:!${frequency}/${duration}` });
+    await new Promise(resolve => setTimeout(resolve, duration + 20));
+  } finally {
+    // Asterisk may wait for an explicit stop even after a one-shot tone ends.
+    await ari.req('DELETE', `/playbacks/${playbackId}`).catch(e => {
+      if (e.status !== 404) log('media', `Could not stop ${cue} tone`);
+    });
+  }
+}
 
 // ---- playback toward the caller (direct send; Asterisk's chan_websocket does the framing/timing) ----
 export function playAudio(rt: Runtime, buf: Buffer, itemId: string): void {

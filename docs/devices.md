@@ -1,5 +1,14 @@
 # Phones and gateways
 
+Use [Settings](dashboard.md#configuration) to add phones and gateways independently. A gateway
+is the connection carrying external calls. Give each mobile phone or landline adapter a unique
+sign-in and set its incoming and outgoing permissions. Add a Siperb or TLS server under
+**SIP providers**, then create its account in **Extensions**. Accounts sharing a server IP
+need a provider that returns the SIP registration line parameter. Apply the [phone profile](dashboard-settings.md)
+and install the generated files before trying to register the devices.
+
+The following names, numbers and environment flags describe the supplied file-based setup.
+
 | Extension / endpoint | What | Context | Transport |
 |---|---|---|---|
 | `1001` | Softphone on the LAN | `from-internal` (internal calls only) | `HOST_LAN_IP:5060` UDP/TCP |
@@ -69,7 +78,7 @@ Notes:
   STUN so Asterisk can offer its public address, which works with a dynamic IP.
 - For audio to work when the phone is off your network, the RTP range (UDP 10000-10099) must reach the host. See
   [networking.md](networking.md).
-- `HANDOFF_TARGET` defaults to `1006`, so handoffs ring the Siperb app.
+- To ring the app for transfers, choose that extension in **Call transfers**. Without a target, transfers are off.
 
 ## Landline ATA (Grandstream HT813)
 
@@ -109,7 +118,7 @@ How it behaves:
   (`identify_by=username,auth_username`).
 - The trunk's AOR limits the registration expiry to 120 to 180 seconds (`default_expiration`, `maximum_expiration`),
   so after an Asterisk restart the ATA re-registers within about two minutes instead of waiting for a long timer.
-- Screening: with `INBOUND_LANDLINE_SCREENING=true` (default), only callers in `trusted-callers.json` reach the agent.
+- Screening: with `INBOUND_SCREENING=true` (default for both gateways), trusted numbers and expected calls can reach the agent.
   Others ring `SCREENED_RING_EXTENSION` for 30 seconds (the ATA only picks up the line if someone answers), or get
   `486 Busy` if it's empty. Busy and timeout results produce a `missed_call_screened` webhook.
   For callers who hang up during ringing, install the updated [screening contexts](asterisk.md#option-2-merge-into-an-existing-asterisk).
@@ -118,6 +127,68 @@ How it behaves:
 To test screening without a real call: `./scripts/ast.sh "channel originate Local/<number>@test-landline-in application Wait 35"`.
 
 ## Android gateway
+
+### Voice Calls MCP Gateway
+
+The dedicated Android app pairs directly with an installed Android gateway.
+Use a dedicated Android 12+ phone with one active SIM on the same trusted
+private network as the server. Stop other gateway apps using the same SIP account
+before enabling call access. Asterisk accepts one registration per gateway.
+
+1. Add an Android gateway in **Settings → Gateways**, choose the incoming and
+   outgoing permissions and apply the phone configuration. For an existing
+   gateway, keep its account and routing.
+2. Choose **Android app → Generate pairing code**. Scan the QR in **Voice Calls MCP
+   Gateway**, or enter the endpoint and pairing key manually on the phone.
+   The code expires in five minutes and works once. It authorises just this
+   gateway. Never send the QR or key to someone else.
+3. Confirm the server address on the phone. Allow the requested phone,
+   microphone and notification permissions. The QR pairs the dashboard.
+   Android separately requires approval to start the helper that routes
+   cellular audio. This approval grants the app local debugging privileges.
+4. Tap **Open Wireless debugging** in the app. If Developer options opens,
+   switch on **Wireless debugging** for your trusted Wi-Fi network, then tap
+   the words **Wireless debugging** to open that page. Select **Pair device
+   with pairing code**. Leave the Android pairing window open.
+5. With Android’s pairing dialog still open, enter the six digits in your
+   trusted local dashboard under **Android app → Finish call access** and
+   select **Pair on phone**. This field appears only during the three-minute
+   setup started on the paired phone. The bridge holds the code in memory
+   until the device collects it or 30 seconds pass. The phone connects to
+   its own debugging service. The dashboard cannot execute ADB commands.
+   To keep the code entirely on the phone, expand the **Pair this phone**
+   notification and tap **Enter code** instead. If automatic discovery
+   fails, include the pairing port from the same window.
+   Once **Call access started** appears you can
+   turn Wireless debugging off. After a reboot you may need to turn it on again.
+   No computer or separate app is needed. Root and an existing Shizuku service
+   are optional launch methods under **Gateway settings → Advanced call access**.
+6. Keep the app running with unrestricted battery use. **Android app online**
+   means the phone is checking in, even when it has no SIM. Overview shows
+   the carrier, voice network, signal strength and roaming when reported by
+   the phone. Select the app status for details. Check **Call access**, **Cellular** and
+   **SIP** before relying on the line. Actual call audio depends on device firmware.
+
+The two interception switches sync in both directions. Turn both off to use
+the normal dialer while keeping the phone paired. The installed gateway's
+permissions still take precedence. When incoming interception is active and
+the call helper is running, the app declines incoming calls if the PBX is
+unavailable. Personal calls placed with the phone’s dialer stay local.
+
+**Reset gateway** removes the saved pairing on the phone. If the phone is offline,
+also choose **Revoke paired phone** in the dashboard. Revocation ends management
+access. Rotate the installed SIP password if you lose a device. Standalone manual
+SIP setup is available without dashboard sync.
+
+The phone pins a private HTTPS certificate for pairing and settings. Keep TCP
+8791 local. On a native Linux host, the listener defaults to `HOST_LAN_IP`.
+For a separate PBX set `ANDROID_GATEWAY_HOST` to the bridge's private IPv4
+address. `ANDROID_GATEWAY_BIND` and `ANDROID_GATEWAY_PORT` override the listener
+address and port. The desktop manager forwards port 8791 on the selected private
+phone address. The dashboard and MCP ports can stay on loopback. SIP and RTP
+use the existing unencrypted LAN transports. Do not expose them to the internet.
+
+### Alternative setup with Voice SIP Agent
 
 An Android phone with a SIM can act as a SIP-to-cellular gateway using
 [Voice SIP Agent](https://github.com/sparkcyf/android-voice-sip-agent) (`android-voice-sip-agent`). It needs Android
@@ -153,6 +224,12 @@ reload. `./scripts/ast.sh "pjsip show contacts"` should show `android-gw` as `Av
 The app passes the real caller number in `P-Asserted-Identity` (the trunk trusts it). A withheld number arrives as
 the trunk user name and is treated as anonymous. Real-world calls through the gateway use
 `ANDROID_GW_ENDPOINT=android-gw` and `GW_DIAL_FORMAT=e164`. The app always refuses emergency numbers.
+
+Android and landline calls share `INBOUND_SCREENING` (on by default). Add
+[trusted numbers](configuration.md#trusted-callers) before your first incoming call.
+Unknown or withheld callers get `486 Busy` unless you set `SCREENED_RING_EXTENSION` to ring a phone
+for 30 seconds. If you change that extension, render and reload the
+[screening contexts](asterisk.md#option-2-merge-into-an-existing-asterisk).
 
 ### Controlling the phone over USB
 

@@ -1,8 +1,4 @@
-// Base prompt: the agent's persona and rules live in an editable markdown file (default prompts/base.md,
-// mounted at /prompts/base.md), re-read at the start of EVERY call, so edits need no restart.
-// If the file is missing/unreadable/empty the built-in copy below is used and a warning is logged.
-import fs from 'node:fs';
-import path from 'node:path';
+import { editable, saveDocument } from './store.ts';
 import { config, log } from './config.ts';
 
 export const DEFAULT_BASE = String.raw`## Role & Persona
@@ -79,14 +75,14 @@ You: "Great, thanks so much. Bye!" then call end_call silently.
 {{LIVE_UPDATES}}
 `;
 
-export interface BaseTemplate { text: string; source: 'file' | 'builtin'; path: string }
+export interface BaseTemplate { text: string; source: 'file' | 'sqlite' | 'builtin'; path: string }
 
 export function loadBaseTemplate(): BaseTemplate {
   const p = config.promptFile;
   try {
-    const t = fs.readFileSync(p, 'utf8');
-    if (t.trim().length < 20) throw new Error('file is empty');
-    return { text: t, source: 'file', path: p };
+    const t = editable('base');
+    if (!t || t.text.trim().length < 20) throw new Error('missing or empty');
+    return { ...t, path: p };
   } catch (e: any) {
     log('prompt', `WARNING: cannot use base prompt file ${p} (${e.code ?? e.message}); falling back to the built-in copy`);
     return { text: DEFAULT_BASE, source: 'builtin', path: p };
@@ -113,15 +109,10 @@ export function renderPrompt(tpl: string, v: PromptVars, sec: PromptSections): s
   return out.replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
 
-/** Atomic write, keeps exactly one .bak of the previous file. */
 export function writeBasePrompt(text: string): { path: string; bytes: number } {
   if (text.trim().length < 20) throw new Error('Refusing to write an (almost) empty base prompt.');
   if (text.length > 100_000) throw new Error('Base prompt too large (max 100000 characters).');
   const p = config.promptFile;
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  try { fs.copyFileSync(p, `${p}.bak`); } catch { /* no previous file */ }
-  const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, p);
+  saveDocument('base', text);
   return { path: p, bytes: Buffer.byteLength(text) };
 }

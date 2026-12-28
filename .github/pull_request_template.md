@@ -1,9 +1,9 @@
 ## What and why
 
 ## How I tested it
-- [ ] `npm run typecheck` and `npm test` in `bridge/`
+- [ ] `npm run typecheck` and `npm test` in `bridge/` (if bridge code changed)
 - [ ] Rendered and loaded the Asterisk config (if templates changed)
-- [ ] Tried a call (mock or live), if call behaviour changed
+- [ ] Ran the isolated mock suite (if call behaviour changed)
 
 ## Checklist
 - [ ] Docs and `.env.example` updated for new or changed settings

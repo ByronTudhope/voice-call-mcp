@@ -1,0 +1,5 @@
+exten => ${NUMBER},1,Set(GROUP(extension)=${ENDPOINT})
+ same => n,GotoIf($[\${GROUP_COUNT(${ENDPOINT}@extension)} > ${LIMIT}]?busy)
+ same => n,Dial(PJSIP/${ENDPOINT},\${IF($["\${SCHEDULE_RING_SECONDS}" = ""]?${TIMEOUT}:\${SCHEDULE_RING_SECONDS})})
+ same => n,Hangup()
+ same => n(busy),Busy(5)

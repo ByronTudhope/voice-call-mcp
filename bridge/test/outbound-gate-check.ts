@@ -1,8 +1,9 @@
-// Outbound gate: make_call(confirm=true) is the single gate; any well-formed E.164 passes (with both flags on) except
-// premium/short-code ranges. Fake ARI that THROWS if originate is called: no call can be placed from this test.
-//   cd bridge && node test/outbound-gate-check.ts
-process.env.DATA_DIR = '/tmp/mcp-voice-calls-gate-test';
-import fs from 'node:fs'; fs.mkdirSync('/tmp/mcp-voice-calls-gate-test', { recursive: true });
+// Offline outbound routing tests. The only ARI implementation here is a local stub.
+import { carrierEstimate, lookupRate } from '../src/rates.ts';
+import { readGateways, eligibleGateways, fixedGateway } from '../src/gateways.ts';
+import { testDataDir } from './test-data.ts';
+import assert from 'node:assert/strict';
+process.env.DATA_DIR = testDataDir();
 import { EventEmitter } from 'node:events';
 const { config } = await import('../src/config.ts');
 const { CallManager } = await import('../src/calls.ts');
@@ -22,6 +23,42 @@ r = await tryCall('1005'); ck('extension outside ALLOWED_EXTENSIONS refused', /A
 for (const d of ['1001', '1003']) { r = await tryCall(d); ck(`internal extension ${d} passes the gate`, PASSES.test(r)); }
 (config as any).realWorldDialling = false; r = await tryCall('+14155550123'); ck('ENABLE_REAL_WORLD_DIALLING=false: refused', /Real-world dialling is disabled/.test(r));
 (config as any).realWorldDialling = true; (config as any).androidGwEnabled = false; r = await tryCall('+14155550123'); ck('ANDROID_GW_ENABLED=false: refused', /Real-world dialling is disabled/.test(r));
+config.androidGwEnabled = true;
+const legacy = readGateways({ ANDROID_GW_ENDPOINT: 'ht813-gw', GW_DIAL_FORMAT: 'pstn' });
+assert.equal(legacy.fixed, 'landline');
+config.gateways = legacy;
+const oldRoute = fixedGateway('+12025550123', config);
+assert.equal(oldRoute.endpoint, 'ht813-gw');
+assert.equal(oldRoute.dialFormat, 'pstn');
+assert.equal(readGateways({ ANDROID_GW_ENDPOINT: 'ht813-gw' }).lines[1].dialFormat, 'e164');
+assert.equal(readGateways({ ANDROID_GW_ENDPOINT: 'my-trunk' }).lines[0].endpoint, 'my-trunk');
+
+const settings = {
+  MCP_ANDROID_ALLOW_COUNTRIES: '1, +44', MCP_ANDROID_BLOCK_COUNTRIES: '+44',
+  MCP_LANDLINE_ENABLED: 'true', MCP_LANDLINE_BLOCK_COUNTRIES: '1',
+  MCP_LANDLINE_ENDPOINT: 'test-fxo', MCP_LANDLINE_DIAL_FORMAT: 'pstn',
+};
+config.gateways = readGateways(settings);
+const eligible = (number: string) => eligibleGateways(number, config).map(g => g.id);
+for (const number of ['+12025550123', '+14165550123']) assert.deepEqual(eligible(number), ['android']);
+assert.deepEqual(eligible('+442079460123'), ['landline']);
+assert.deepEqual(eligible('+61255500123'), ['landline']);
+assert.throws(() => eligible('+19005550123'), /premium/);
+assert.match(await tryCall('+44 (20) 7946-0123'), /does not permit/);
+assert.match(await tryCall('1001'), PASSES);
+config.gateways = readGateways({ ...settings, MCP_ANDROID_ENABLED: 'false' });
+assert.deepEqual(eligible('+12025550123'), []);
+assert.match(await tryCall('+12025550123'), /disabled/);
+for (const invalid of ['0', '12', '999', '1234', '1,,44', '++44', 'US', '*']) {
+  assert.throws(() => readGateways({ MCP_ANDROID_ALLOW_COUNTRIES: invalid }), /ALLOW_COUNTRIES/);
+  assert.throws(() => readGateways({ MCP_LANDLINE_BLOCK_COUNTRIES: invalid }), /BLOCK_COUNTRIES/);
+}
+for (const invalid of [{ MCP_GATEWAY: 'other' }, { MCP_ANDROID_ENABLED: 'maybe' },
+  { MCP_LANDLINE_DIAL_FORMAT: 'bad' }, { MCP_ANDROID_ENDPOINT: 'bad@trunk' },
+  { MCP_LANDLINE_ENABLED: 'true', MCP_LANDLINE_ENDPOINT: 'android-gw' }]) {
+  assert.throws(() => readGateways(invalid));
+}
+
 // Use a local stub to verify the allowlisted virtual extension uses its dialplan.
 config.siperbEnabled = true;
 config.allowedExtensions = ['1006'];
@@ -30,9 +67,47 @@ ari.connected = true;
 ari.originate = async ({ endpoint }: { endpoint: string }) => { route = endpoint; };
 ari.hangup = async () => {};
 config.callWebhookUrl = '';
-await tryCall('1006');
+const { languagePolicy } = await import('../src/languages.ts');
+config.languages = languagePolicy({ VOICE_LANGUAGE_POLICY: 'blocklist', VOICE_LANGUAGES: 'fr' });
+const params = { destination: '1006', objective: 'test', confirm: true };
+await assert.rejects(cm.makeCall({ ...params, language: 'fr-CA' }), /not permitted/);
+ck('blocked before dialling', !route);
+const call = await cm.makeCall({ ...params, language: 'es' });
+cm.updateContext(call.id, { language: 'de' });
+ck('active language override is isolated', call.language === 'de' && config.languages.defaults.outbound === 'en');
+await cm.hangUp(call.id);
 ck('Siperb extension respects the PBX group limit', route === 'Local/1006@from-internal/n');
+for (const rates of ['1:-0.1', '44:', '0:1', '44:1,+44:0', '44:Infinity', '44:1.1.1']) {
+  assert.throws(() => readGateways({ MCP_ANDROID_RATES: rates }), /MCP_ANDROID_RATES/);
+}
+assert.throws(() => readGateways({ MCP_CARRIER_CURRENCY: 'invalid' }), /MCP_CARRIER_CURRENCY/);
+config.gateways = readGateways({
+  ...settings, MCP_GATEWAY: 'landline', MCP_CARRIER_CURRENCY: 'GBP',
+  MCP_ANDROID_RATES: '44:0', MCP_LANDLINE_RATES: '44:0.20,+4420:0.10',
+});
+const [android, landline] = config.gateways.lines;
+assert.equal(lookupRate(android, '+442079460123')?.perMinute, 0);
+assert.equal(lookupRate(landline, '+447700900123')?.perMinute, 0.2);
+assert.equal(lookupRate(landline, '+12025550123'), undefined);
+assert.equal(carrierEstimate({}), undefined);
+assert.equal(carrierEstimate({ carrierRate: { currency: 'GBP', prefix: null, perMinute: null } })?.estimated_cost, null);
+config.homeCountryCode = '44';
+assert.match(await tryCall('+12025550123'), /does not permit/);
+assert.equal(route, 'Local/1006@from-internal/n');
+const placed = await cm.makeCall({ destination: '+44 (20) 7946-0123', objective: 'test', confirm: true });
+assert.equal(placed.gateway, 'landline');
+assert.equal(route, 'PJSIP/02079460123@test-fxo');
+assert.equal(cm.result(placed.id).carrier.estimated_cost, 0);
+config.gateways = readGateways({ MCP_LANDLINE_RATES: '4420:9' });
+placed.answeredAt = '2026-01-01T12:00:00Z';
+placed.endedAt = '2026-01-01T12:00:30Z';
+assert.equal(cm.result(placed.id).carrier.estimated_cost, 0.05);
+placed.handoff = { state: 'connected', connectedAt: placed.endedAt };
+placed.aiSeconds = 30;
+placed.endedAt = '2026-01-01T12:01:30Z';
+assert.deepEqual(cm.result(placed.id).carrier, {
+  currency: 'GBP', prefix: '+4420', per_minute: 0.1, connected_seconds: 90, estimated_cost: 0.15,
+});
 await cm.shutdown();
-fs.rmSync('/tmp/mcp-voice-calls-gate-test', { recursive: true, force: true });
 console.log(`${checks.filter(([, o]) => o).length}/${checks.length} passed`);
 process.exit(checks.every(([, o]) => o) ? 0 : 1);

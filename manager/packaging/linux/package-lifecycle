@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+
+manager=/usr/lib/voice-call-mcp/voice-call-manager
+unit=voice-call-manager.service
+uid=${PKEXEC_UID:-${SUDO_UID:-}}
+
+# Package transactions run as root, while ownership and engine discovery are per-user.
+if [ -z "$uid" ] && command -v loginctl >/dev/null 2>&1; then
+    uid=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$2 > 0 && $4 ~ /^seat/ {print $2}' | sort -u)
+fi
+case "$uid" in ''|0|*[!0-9]*) exit 0 ;; esac
+
+entry=$(getent passwd "$uid") || exit 0
+IFS=: read -r account password actual_uid group gecos home shell <<EOF
+$entry
+EOF
+[ "$uid" = "$actual_uid" ] || exit 0
+case "$home" in /*) ;; *) exit 0 ;; esac
+# The manager can already be running or enabled at login before the owner
+# finishes installing the application and writes the first inventory.
+state="$home/.config/Voice Call MCP"
+[ -f "$state/installation.json" ] || [ -f "$state/.service" ] ||
+    [ -L "$home/.config/systemd/user/default.target.wants/voice-call-manager.service" ] || exit 0
+
+as_owner() {
+    runuser -u "$account" -- /usr/bin/env -i HOME="$home" USER="$account" LOGNAME="$account" \
+        PATH="/usr/local/bin:/usr/bin:/bin:$home/.docker/bin" XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"
+}
+
+case "$1" in
+    before-remove)
+        # The confirming package manager retains data. Failure leaves the package available for repair.
+        as_owner "$manager" uninstall --confirm --keep-manager --json ;;
+    before-upgrade)
+        as_owner "$manager" shutdown-manager --json >/dev/null 2>&1 || true ;;
+    after-upgrade)
+        as_owner /usr/bin/systemctl --user daemon-reload >/dev/null 2>&1 || true
+        as_owner /usr/bin/systemctl --user start "$unit" >/dev/null 2>&1 || true ;;
+esac

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Voice Calls</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <template id="brand">
+    <span class="brand">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+        <rect width="34" height="34" rx="10" fill="currentColor"/>
+        <path d="M7 16v3m5-9v14m5-18v22m5-16v10m5-7v4" stroke="white" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      Voice Calls
+    </span>
+  </template>
+  <main id="signin" hidden>
+    <form id="login" class="panel">
+      <div data-brand></div>
+      <h1 id="loginTitle">Sign in</h1>
+      <p id="loginHelp" class="muted">Enter your dashboard password.</p>
+      <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+      <label id="loginConfirmation" hidden>Confirm password<input type="password" name="confirmation" autocomplete="new-password" disabled></label>
+      <p id="loginError" role="alert"></p>
+      <button class="primary">Sign in</button>
+    </form>
+  </main>
+  <div id="shell" hidden>
+    <aside id="sidebar">
+      <div data-brand></div>
+      <nav aria-label="Dashboard"></nav>
+      <div class="account">
+        <div id="connection" role="status"></div>
+        <button id="logout"></button>
+      </div>
+    </aside>
+    <main id="workspace">
+      <header>
+        <button id="menu" class="icon" aria-label="Toggle menu" aria-expanded="false" aria-controls="sidebar"></button><div data-brand></div>
+      </header>
+      <section id="page">
+        <div class="title"><div><h1 tabindex="-1"></h1><p id="subtitle"></p></div><div id="actions" class="row"></div></div>
+        <div id="content"></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="details"></dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

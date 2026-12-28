@@ -12,7 +12,7 @@ flowchart TB
     AST[Your Asterisk<br/>PJSIP, dialplan, ARI 127.0.0.1:8088]
     BR[Voice Call MCP<br/>media WS 127.0.0.1:9099<br/>MCP 127.0.0.1:8790]
     MOCK[mock-grok 127.0.0.1:8091<br/>optional]
-    FS[(data/ calls, transcripts<br/>prompts/ base, rules, callers)]
+    FS[(data/voice.sqlite<br/>editable prompts and callers)]
   end
   SP <--> AST
   SB <-->|outbound TLS registration<br/>media direct| AST
@@ -32,9 +32,9 @@ flowchart TB
 - **Asterisk** handles SIP devices and trunks, the dialplan, hold music and call bridging. The bridge controls calls
   through **ARI** (Stasis app `grok-bridge`). Audio for the AI leg goes over **chan_websocket**: Asterisk connects to
   the bridge's media websocket (`websocket_client.conf`, client `media_bridge`).
-- **The bridge** (`bridge/src`, TypeScript run directly by Node 24):
+- **The bridge** (`bridge/src`, TypeScript run directly by the [Node runtime in the image](../bridge/Dockerfile)):
   - `calls.ts` coordinates the call lifecycle, voice session and MCP operations. `call-types.ts` defines shared records and runtime state.
-  - `screening.ts` routes unknown landline callers and groups repeated missed calls.
+  - `screening.ts` routes unknown callers and groups repeated missed calls per gateway.
   - `handoff.ts` manages hold, owner briefing, transfer and monitoring.
   - `playback.ts` handles buffering, playback completion and interruptions.
   - `call-store.ts` persists records, questions and transcripts using the file helpers in `store.ts`.
@@ -75,34 +75,45 @@ sequenceDiagram
 
 1. A call reaches extension `1002`, or `[from-ht813-gw]` / `[from-android-gw]` from a gateway, and enters
    `Stasis(grok-bridge,inbound,<caller id>[,landline|cellular])`.
-2. With screening enabled, unknown landline callers go to `[screened-ring]` if configured or receive
+2. With `INBOUND_SCREENING` enabled, unknown callers on either gateway go to `[screened-ring]` if configured or receive
    `486 Busy`. Rejected calls and calls returned by the dialplan as unanswered produce
    `missed_call_screened`. When a caller hangs up during ringing, the dialplan sends the original channel ID to Stasis via an internal Local channel.
 3. For accepted calls the bridge creates the record and fires the call-start webhook at ring time.
 4. The bridge rings for `INBOUND_ANSWER_DELAY_MS`, answers, and starts the voice session.
 
+[Voicemail](configuration.md#voicemail) replaces steps 3 and 4. In `unavailable` mode the private
+`[voicemail-ring]` context tries the owner extension first. Only a missed call returns to Stasis.
+The message timer starts when Asterisk finishes the greeting. With webhooks enabled, the operator receives a notification
+after transcription.
+
 ## Real-world dialling
 
-Two paths, both off by default:
+Both calling paths require `ENABLE_REAL_WORLD_DIALLING=true`. An installed profile requires an
+outgoing gateway. The legacy file layout also requires `ANDROID_GW_ENABLED=true`.
 
-- **Bridge (`make_call`)**: needs `confirm=true`, a full `+E.164` number, `ANDROID_GW_ENABLED=true` and
-  `ENABLE_REAL_WORLD_DIALLING=true`. `DENIED_PREFIXES` are refused. The bridge originates
-  `PJSIP/<number>@<ANDROID_GW_ENDPOINT>` in the `GW_DIAL_FORMAT` form.
-- **Owner devices** in `[from-owner]` (1005, Siperb 1006) dial out through `[owner-dialout]` under the same switches
-  and prefix rules.
+- **Bridge** calls need `confirm=true` and a full `+E.164` number. The bridge checks global blocks,
+  then each gateway's permissions, availability and pricing.
+- **Owner phones** dial through `[owner-dialout]` on the preferred gateway. Other phones can
+  reach internal extensions only.
 
-`[from-internal]` (1001, 1003) can only reach internal extensions.
+The managed dialplan counts incoming, outgoing and redirected calls in the same gateway group.
+The installed SQLite profile supplies the bridge and renderer with the same revision.
+The voice provider opens a new realtime session per call. A separately assigned assistant receives
+events through a compatible webhook. Gateway assignment overrides the unassigned-call recipient.
+Each connection has its own credentials and transcript permission.
 
 ## Data
 
 | Path | Contents |
 |---|---|
-| `data/calls/<id>.json` | Call record: status, timings, outcome, cost, handoff state |
-| `data/calls/<id>.transcript.jsonl`, `.transcript.md` | Transcript |
-| `data/questions.json` | Up to 200 recent operator questions and answers |
-| `data/default-context.json`, `data/inbound-context.json` | Standing profile and instructions, inbound context |
-| `data/prompts/` | Editable base prompt and operator rules |
-| `prompts/trusted-callers.json` | Local caller list |
+| `data/voice.sqlite` | Settings, private documents, calls with ordered transcripts, Markdown and operator questions |
+| `data/phone-system.sqlite` | Installed and draft phone accounts, private credentials and gateway policies |
+| `data/dashboard-pending.sqlite` | Replacement host credentials until applied |
+| `data/prompts/` | Initial base prompt and operator rules |
+| `prompts/trusted-callers.json` | Initial trusted list before dashboard adoption |
 | `asterisk/etc/` | Rendered Asterisk config (contains secrets) |
 
-All of these are git-ignored. Transcripts contain real conversations; there is no automatic clean-up yet.
+All of these are git-ignored. Transcripts contain real conversations and have no automatic expiry.
+The [store](../bridge/src/store.ts) uses Node's built-in SQLite and an ordered migration list.
+Append migrations for new schemas. Each runs under a write transaction and advances `user_version`.
+A newer or unrelated database blocks startup. See [upgrade and recovery](setup.md#sqlite-upgrade-and-recovery).

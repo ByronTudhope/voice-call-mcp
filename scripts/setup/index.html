@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Setup · Voice Call MCP</title>
+  <link rel="stylesheet" href="/setup.css">
+  <script type="module" src="/setup.js"></script>
+</head>
+<body>
+<header>
+  <strong><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10"/><path d="M8 16v4m5-9v14m5-18v22m5-17v12m5-9v6"/></svg>Voice Call MCP</strong>
+  <span id="mode">Local setup</span>
+</header>
+<main>
+  <nav aria-label="Setup steps">
+    <button data-step="0">Readiness</button>
+    <button data-step="1">Configuration</button>
+    <button data-step="2">Test call</button>
+    <button data-step="3">Connect</button>
+    <button data-step="4">Live services</button>
+  </nav>
+  <article>
+    <p id="step"></p>
+    <section hidden>
+      <h1>Prepare your installation</h1>
+      <p>Start with a private test call. You can return to these steps any time.</p>
+      <div class="card">
+        <h2>Choose your host</h2>
+        <p><b>Linux</b> runs the bridge beside Asterisk 22.8 or later in the 22 series.</p>
+        <p><b>macOS or Windows</b> runs the bridge in Docker Desktop with a separate Linux PBX. On Windows use Ubuntu in WSL 2.</p>
+        <hr>
+        <h2>Check this computer</h2>
+        <p>Use a non-root account. Install Docker with Compose, jq, Bash, Perl and OpenSSL. A running installation may already occupy its ports.</p>
+        <button data-action="check">Check prerequisites</button>
+      </div>
+      <button class="primary" data-step="1">Configure bridge →</button>
+    </section>
+    <section hidden>
+      <h1>Configure the bridge</h1>
+      <p id="saved"></p>
+      <form id="settings" autocomplete="off">
+        <div class="card grid" id="fields"></div>
+        <p>Missing secrets are generated privately. Leave password fields blank to keep existing values. Desktop credentials must match the Linux PBX.</p>
+        <button class="primary">Save and continue →</button>
+      </form>
+    </section>
+    <section hidden>
+      <h1>Verify two-way audio</h1>
+      <p>Docker builds this checkout and runs the production image against a disposable Asterisk and mock voice server. Downloads may take a few minutes.</p>
+      <div class="card">
+        <h2>Isolated call test</h2>
+        <ol><li>Register a synthetic SIP phone.</li><li>Check bearer authentication, echo and audio in both directions.</li><li>Hang up and confirm all channels are closed.</li></ol>
+        <p>No real lines, installation credentials or paid voice services are used.</p>
+        <button class="primary" id="mock" data-action="mock">Run test call</button>
+      </div>
+      <button data-step="3">Connection guide →</button>
+    </section>
+    <section hidden>
+      <h1>Connect your installation</h1>
+      <p>The test call uses a disposable PBX. Follow these steps for your own bridge.</p>
+      <div class="card"><ol id="guide"></ol><button data-action="diagnose">Check running bridge</button></div>
+      <button data-step="4">Optional live services →</button>
+    </section>
+    <section hidden>
+      <h1>Live services</h1>
+      <p>These choices are independent. Save settings and pass the isolated call before enabling either one. Nothing starts automatically.</p>
+      <form class="card" id="live" autocomplete="off">
+        <h2>Live voice</h2>
+        <p>xAI receives call audio and may charge for voice usage. This leaves dialling permissions unchanged.</p>
+        <label>xAI API key<input type="password" name="key" required autocomplete="new-password"></label>
+        <label>Type <b>ENABLE LIVE VOICE</b><input name="confirmation" required></label>
+        <button>Save live voice settings</button>
+      </form>
+      <form class="card" id="dialling" autocomplete="off">
+        <h2>Paid phone calls</h2>
+        <p>Configure the gateway using docs/devices.md first. Carrier charges can apply to MCP and direct owner calls. Each MCP call still requires confirmation.</p>
+        <label>Type <b>ENABLE PAID CALLS</b><input name="confirmation" required></label>
+        <button>Enable paid dialling</button>
+      </form>
+    </section>
+    <output role="status"></output>
+  </article>
+</main>
+</body>
+</html>

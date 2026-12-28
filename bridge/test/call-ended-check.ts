@@ -5,7 +5,9 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { mock } from 'node:test';
 import { EventEmitter } from 'node:events';
+import { tone } from '../src/audio.ts';
 
 const hooks: { headers: http.IncomingHttpHeaders; raw: string; json: any }[] = [];
 const sink = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push({ headers: req.headers, raw: b, json: JSON.parse(b) }); res.end('ok'); }); });
@@ -13,18 +15,24 @@ await new Promise<void>((r) => sink.listen(0, '127.0.0.1', () => r()));
 const SECRET = 'call-ended-test-secret';
 process.env.CALL_WEBHOOK_URL = `http://127.0.0.1:${(sink.address() as any).port}/hook`;
 process.env.CALL_WEBHOOK_SECRET = SECRET;
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'call-ended-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'call-ended-'));
+process.env.DATA_DIR = dataDir;
 process.env.ALLOWED_EXTENSIONS = '1001';
 process.env.PROMPT_FILE = '/nonexistent'; process.env.OPERATOR_RULES_FILE = '/nonexistent';
 const { config } = await import('../src/config.ts');
 const { CallManager } = await import('../src/calls.ts');
-(await import('../src/store.ts')).ensureDirs();
 
 class FakeAri extends EventEmitter {
   connected = true; log: string[] = [];
-  async req(m: string, p: string) { this.log.push(`${m} ${p}`); return {}; }
+  async req(m: string, p: string, query?: {media?: string}) {
+    this.log.push([m, p, query?.media].filter(Boolean).join(' '));
+    if (p.startsWith('/channels/missing-events/play/')) throw new Error('Channel playback unavailable');
+    return {};
+  }
   originate(p: any) { this.log.push(`originate ${p.endpoint}`); return Promise.resolve({}); }
   hangup(id: string) { this.log.push(`hangup ${id}`); return Promise.resolve(); }
+  answer(id: string) { this.log.push(`answer ${id}`); return Promise.resolve(); }
+  continueInDialplan(id: string, context: string, extension: string) { this.log.push(`${context} ${extension}`); return Promise.resolve(); }
   createBridge(name: string) { return Promise.resolve({ id: name }); }
   addToBridge() { return Promise.resolve(); }
   removeFromBridge() { return Promise.resolve(); }
@@ -88,6 +96,84 @@ const hangup = async (ari: FakeAri, id: string) => { ari.emit('event', { type: '
   const { rec } = calls.recordScreenedCall('+447700900001'); await sleep(300);
   ok(hooks.some((h) => h.json.type === 'missed_call_screened' && h.json.call_id === rec.id) && ended(rec.id).length === 0, 'screened call: missed_call_screened only'); }
 
+// 5) Ring the owner first. Only a missed call comes back to take a message.
+{
+  const { GrokSession } = await import('../src/grok.ts');
+  const ari = new FakeAri(), calls = new CallManager(ari as any);
+  ok(config.voicemailMode === 'off' && config.voicemailMaxSeconds === 45, 'voicemail is opt-in with 45 seconds for the message');
+  Object.assign(config, { voicemailMode: 'unavailable', voicemailRingSeconds: 12, voicemailGreeting: 'Leave a message.',
+    voicemailMaxSeconds: 1, disclosureGreeting: false, callEndedWebhook: false });
+  const channel = { id: 'incoming', caller: { number: '1001' }, dialplan: { context: 'from-internal' } };
+  const inbound = { type: 'StasisStart', args: ['inbound', '1001', 'internal'], channel };
+  ari.emit('event', inbound);
+  ok(ari.log[0] === `voicemail-ring ${config.handoffTarget}*12*internal` && calls.calls.size === 0, 'ring before answering or starting a session');
+  channel.dialplan.context = 'voicemail-ring';
+  ari.emit('event', inbound);
+  await sleep(10);
+  const rt = [...calls.calls.values()][0], sent: any[] = [], audio: Buffer[] = [];
+  const media = Object.assign(new EventEmitter(), { callId: rt.rec.id, command() {}, sendAudio(buf: Buffer) { audio.push(buf); }, close() {} });
+  calls.attachMedia(media as any);
+  const connect = GrokSession.prototype.connect;
+  try {
+    GrokSession.prototype.connect = async function () { this.send = ev => { sent.push(ev); }; };
+    await (calls as any).startGrok(rt);
+  } finally { GrokSession.prototype.connect = connect; }
+  const event = (type: string, data = {}) => rt.grok!.emit('event', { type, ...data });
+  ok(sent[0].session.tools.length === 0 && sent[1].item.content[0].text === config.voicemailGreeting, 'scripted greeting without voice tools');
+  event('response.output_audio.delta', { delta: '/w==' });
+  event('response.output_audio.done');
+  event('response.done');
+  const cue = 'POST /channels/incoming/play/voicemail-incoming tone:!1000+1500/520';
+  ok(audio.length === 1 && !ari.log.includes(cue) && !rt.voicemailListening, 'only greeting audio is queued before playback completes');
+  media.emit('control', { event: 'MEDIA_BUFFERING_COMPLETED' });
+  await sleep(260);
+  ok(ari.log.filter(entry => entry === cue).length === 1 && !rt.voicemailListening, 'Asterisk plays one cue directly to the caller before listening');
+  await sleep(530);
+  ok(ari.log.includes('DELETE /playbacks/voicemail-incoming') && !!rt.voicemailListening, 'the completed tone releases the caller for transcription');
+  event('response.function_call_arguments.done', { name: 'ask_operator', arguments: '{}' });
+  event('conversation.item.input_audio_transcription.completed', { transcript: 'Please call me.' });
+  await sleep(1050);
+  ok(!!rt.voicemailListening && rt.rec.endReason === 'voicemail_limit' && ari.log.includes('hangup incoming') && !calls.questions.size,
+    'playback starts the message clock and caller speech cannot invoke tools');
+  ari.emit('event', { type: 'StasisEnd', channel });
+  await sleep(300);
+  const result = calls.result(rt.rec.id), notices = hooks.filter(h => h.json.call_id === rt.rec.id);
+  ok(result.remote_party === '1001' && result.outcome === 'voicemail' && result.transcript.some(e => e.role === 'caller' && e.text === 'Please call me.'),
+    'MCP result contains caller and voicemail');
+  ok(notices.length === 1 && notices[0].json.type === 'voicemail' && !notices[0].json.transcript, 'one webhook without transcript unless explicitly enabled');
+
+  // Neither the provider nor the PBX sends a completion notification.
+  const second = { ...channel, id: 'missing-events' };
+  ari.emit('event', { ...inbound, channel: second });
+  await sleep(10);
+  const pending = [...calls.calls.values()].find(call => call.callerChannelId === second.id)!;
+  const phone = Object.assign(new EventEmitter(), { callId: pending.rec.id, command() {}, sendAudio: media.sendAudio, close() {} });
+  calls.attachMedia(phone as any);
+  try {
+    GrokSession.prototype.connect = async function () {};
+    await (calls as any).startGrok(pending);
+    mock.timers.enable({apis:['setTimeout','Date'], now:Date.now()});
+    pending.grok!.emit('binary_audio', tone(1200, 2000));
+    mock.timers.tick(1200); // provider went idle, with 800 ms still queued
+    mock.timers.tick(900); // no playback acknowledgment
+    mock.timers.tick(160); // gap between greeting and tone
+    await new Promise(resolve => setImmediate(resolve));
+    ok(!pending.voicemailListening && audio.length === 3 && audio[2].equals(tone(1000, 520)),
+      'a rejected PBX tone falls back to a standalone media cue');
+    mock.timers.tick(520);
+    ok(!!pending.voicemailListening, 'a missing PBX acknowledgment cannot leave voicemail muted');
+    pending.grok!.emit('event', { type:'response.done' });
+    phone.emit('control', { event:'MEDIA_BUFFERING_COMPLETED' });
+    mock.timers.tick(250);
+    ok(audio.length === 3 && ari.log.filter(entry => entry.includes('/play/voicemail-missing-events')).length === 1, 'late events do not repeat the cue');
+  } finally {
+    mock.timers.reset();
+    GrokSession.prototype.connect = connect;
+    ari.emit('event', { type:'StasisEnd', channel:second });
+  }
+}
+
+fs.rmSync(dataDir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 sink.close(); sink.closeAllConnections?.();
 process.exit(fail ? 1 : 0);

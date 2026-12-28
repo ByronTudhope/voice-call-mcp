@@ -1,8 +1,13 @@
+import type { CallbackPack } from './callbacks.ts';
+import type { PhoneMatch } from './phone-book.ts';
+import type { GatewayChoice, GatewayId } from './gateways.ts';
 import type { CallerInfo } from './callers.ts';
 import type { HandoffMode } from './config.ts';
 import type { BaseTemplate } from './prompt.ts';
 import type { MediaConn } from './media.ts';
-import type { GrokSession } from './grok.ts';
+import type { VoiceSession } from './voice-provider.ts';
+import type { Greeting } from './greetings.ts';
+import type { OutboundAnswer, OutboundVoicemailResult } from './outbound-voicemail.ts';
 
 export type CallStatus = 'queued' | 'ringing' | 'answered' | 'completed' | 'failed' | 'busy' | 'no_answer' | 'rejected';
 export type Role = 'assistant' | 'caller' | 'operator' | 'system' | 'dtmf_in' | 'dtmf_out' | 'event';
@@ -11,7 +16,7 @@ export type HandoffState = 'ringing' | 'briefing' | 'connected' | 'failed' | 'ca
 export interface HandoffInfo {
   mode: Exclude<HandoffMode, 'off'>;
   state: HandoffState;
-  requestedBy: 'agent' | 'operator';
+  requestedBy: 'agent' | 'operator' | 'owner';
   target: string;
   brief?: string;
   requestedAt: string;
@@ -24,11 +29,49 @@ export interface HandoffInfo {
   messageSentAt?: string;   // handoff_unanswered webhook fired
 }
 
+export interface CallDecision {
+  versionId?: string;
+  route?: string;
+  ruleId?: string;
+  ruleName?: string;
+  extensionId?: string;
+  extensionName?: string;
+  extensionNumber?: string;
+  lineName?: string;
+  gatewayName?: string;
+  assistantId?: string;
+  assistantName?: string;
+  recipientId?: string;
+  recipientName?: string;
+  provider?: string;
+  model?: string;
+  voice?: string;
+  language?: string;
+  currency?: string;
+  ringSeconds?: number;
+  fallback?: string;
+  maxSeconds?: number;
+  contactName?: string;
+  transferExtensionId?: string;
+  transferNumber?: string;
+  transferName?: string;
+}
+
 export interface CallRecord {
   id: string;
   direction: 'outbound' | 'inbound';
+  gateway?: GatewayId;
+  gatewayReason?: GatewayChoice['reason'];
+  decision?: CallDecision;
+  ringAttempt?: { startedAt:string; state:string; answeredAt?:string; endedAt?:string };
+  carrierRate?: { currency: string; prefix: string | null; perMinute: number | null };
   destination: string;           // dialled extension/number (outbound) or 1002 (inbound)
   remoteParty: string;           // who is on the other end
+  voicemail?: boolean;
+  outboundVoicemail?: OutboundVoicemailResult;
+  humanHandoffMode?: 'warm' | 'cold';
+  language?: string;
+  greetingId?: string;
   objective: string;
   instructions: string;
   conversationContext: string;
@@ -37,7 +80,9 @@ export interface CallRecord {
   calleeIsOwner: boolean;
   handoffMode?: HandoffMode;    // whether/how the agent may hand this call to the owner (handoff_to_owner)
   handoff?: HandoffInfo;        // the latest handoff attempt on this call
-  callerInfo?: CallerInfo;      // inbound only: caller ID lookup against trusted-callers.json
+  contactId?: string;
+  callbackTaskId?: string;
+  callerInfo?: CallerInfo;
   liveUpdates: string[];
   maxDurationSec: number;
   mode: 'mock' | 'live';
@@ -47,7 +92,7 @@ export interface CallRecord {
   answeredAt?: string;
   endedAt?: string;
   endReason?: string;
-  screenedCount?: number;   // screened landline: coalesced repeats in the debounce window
+  screenedCount?: number;   // coalesced repeats on the same gateway
   hangupCause?: number;
   outcome?: string;
   summary?: string;
@@ -80,21 +125,28 @@ export interface CallEvent {
   status?: CallStatus; question_id?: string; question?: string; urgency?: string; end_reason?: string;
   handoff_status?: HandoffState | 'unanswered_message'; handoff_mode?: string; reason?: string;
   message?: HandoffInfo['message'] | null;
+  summary?: string;
+  callback_task_id?: string;
 }
 export const BUSY_CAUSES = new Set([17]);
 export const NOANSWER_CAUSES = new Set([18, 19, 20]);
 export const TERMINAL: CallStatus[] = ['completed', 'failed', 'busy', 'no_answer', 'rejected'];
 
 export interface Runtime {
+  speech?: import('./profiles.ts').Speech;
   answerWait?: () => void;      // set while an inbound call is ringing before the answer delay ends
   abandoned?: boolean;          // caller hung up during the answer delay
+  voicemailListening?: boolean;
+  outboundAnswer?: OutboundAnswer;
+  humanHandoffCallbackNumber?: string;
   greetTimer?: NodeJS.Timeout;
+  greetingChoices?: Greeting[];
   rec: CallRecord;
   callerChannelId?: string;
   mediaChannelId?: string;
   bridgeId?: string;
   media?: MediaConn;
-  grok?: GrokSession;
+  grok?: VoiceSession;
   timers: NodeJS.Timeout[];
   play: { itemId?: string; startedAt?: number; sentBytes: number; buffering: boolean; playing: boolean };
   interrupted: Set<string>;
@@ -106,6 +158,10 @@ export interface Runtime {
   fnQuestions: Set<string>;     // questions whose function_call_output has not been sent yet
   lastStatus?: CallStatus;
   baseTemplate?: BaseTemplate;
+  phoneMatch?: PhoneMatch;
+  expectedCallback?: boolean;
+  callbackPack?: CallbackPack;
+  callbackProgress?: string;
   responseActive: boolean;
   wantResponse: boolean;
   responseQueued: boolean;
@@ -119,8 +175,15 @@ export interface Runtime {
   drainWaiters: (() => void)[];
   ended: boolean;
   endedWebhookSent?: boolean;
-  handoff?: { ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number; ownerGone?: boolean; connecting?: boolean };
+  listeningAgentId?: string;
+  listenerRequested?: boolean;
+  handoff?: {
+    ownerChannelId: string; holdBridgeId?: string; timer?: NodeJS.Timeout; briefResp?: number;
+    ownerGone?: boolean; connecting?: boolean; callerHeld?: boolean;
+    humanAnswer?: boolean; holding?: boolean;
+    listener?: 'ringing' | 'joining' | 'listening';
+  };
   protectedSpeech?: boolean;
-  muted?: boolean;              // monitored handoff: the agent hears everything, says nothing
+  muted?: boolean;              // monitored handoff or voicemail: transcription only
   aiDetached?: boolean;         // the voice AI left the call (handoff) but the call itself goes on
 }

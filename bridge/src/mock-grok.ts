@@ -87,6 +87,8 @@ class Conn {
   }
 
   async respondToContext() {
+    const tool = this.session.tools?.map((t: any) => t.function ?? t).find((t: any) => t.name === 'choose_greeting');
+    if (tool) return this.speak('', Buffer.alloc(0), true, { name: tool.name, args: { id: tool.parameters.properties.id.enum[1] } });
     const last = this.items[this.items.length - 1];
     if (last?.type === 'function_call_output') {
       const out = JSON.parse(last.output ?? '{}');

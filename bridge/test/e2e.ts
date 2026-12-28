@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SipUA, loadEnv } from './sip-ua.ts';
 import { tone } from '../src/audio.ts';
+import { receivedVoicemailCue } from './phone-audio.ts';
 
 const env = loadEnv();
 const MCP_URL = process.env.MCP_URL ?? `http://127.0.0.1:${env.MCP_LISTEN_PORT || env.MCP_PORT || 8790}/mcp`;
@@ -191,7 +192,7 @@ async function runScenarios(ua: SipUA, status: any): Promise<void> {
     check('rules restored and served again', !!back, `${Date.now() - tR} ms after restore; got ${JSON.stringify(g2?.data?.questions?.[0]?.operator_rules)}`);
     const cc = await tool('get_call_context', { call_id: callId });
     const keys = Object.keys(cc.data ?? {}).sort().join(',');
-    check('get_call_context returns the webhook payload shape', !cc.isError && keys === 'call_id,callee,caller,caller_is_owner,caller_known,caller_name,context_pack,direction,instructions,objective,started_at', keys + ` | direction=${cc.data?.direction} caller=${cc.data?.caller} callee=${cc.data?.callee}`);
+    check('get_call_context returns the webhook payload shape', !cc.isError && keys === 'call_id,callee,caller,caller_is_owner,caller_known,caller_name,caller_trusted,context_pack,direction,instructions,objective,started_at' && cc.data.caller_trusted === null, keys);
     check('questions do not carry call context beyond call_id/operator_rules', !('objective' in (pq?.[0] ?? {})) && !('context_pack' in (pq?.[0] ?? {})));
   }
   if (pq?.length) {
@@ -281,6 +282,27 @@ async function runScenarios(ua: SipUA, status: any): Promise<void> {
       await sleep(600);
       const r2 = (await tool('get_call_result', { call_id: inbound.call_id })).data ?? {};
       check('inbound result recorded, standing profile excluded from inbound calls', r2.status === 'completed' && r2.direction === 'inbound' && r2.session_context?.has_default_profile === false, { status: r2.status, end_reason: r2.end_reason, transcript_entries: r2.transcript?.length });
+    }
+  }
+
+  // The disposable CI dialplan reserves 3199 for direct voicemail.
+  if (env.VOICEMAIL_EXTENSION === '3199') {
+    const code = await ua.call('3199');
+    check('voicemail extension answers', code === 200);
+    if (code === 200) {
+      check('caller receives the greeting and then the Asterisk voicemail tone', await receivedVoicemailCue(ua));
+      const list = (await tool('list_calls', { limit: 5 })).data;
+      const id = list?.calls?.find((c: any) => c.direction === 'inbound' && c.status === 'answered')?.call_id;
+      await sleep(350);
+      rtp().play(tone(400, 900));
+      await sleep(1100);
+      await ua.hangup();
+      const saved = id && await waitUntil(async () => {
+        const result = (await tool('get_call_result', { call_id: id })).data;
+        return result?.status === 'completed' && result;
+      }, 6000);
+      check('voicemail saves the caller message after hangup', saved?.outcome === 'voicemail' &&
+        saved.transcript?.some((entry: any) => entry.role === 'caller' && entry.text.includes('400 Hz')));
     }
   }
 

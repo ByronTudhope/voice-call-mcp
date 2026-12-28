@@ -1,7 +1,7 @@
+import { testDataDir } from './test-data.ts';
 // Quick check of the privacy rules in the generated system prompt (no calls, no network).
 process.env.OWNER_NAME = 'Alex'; process.env.AGENT_NAME = 'Ava';
-process.env.DATA_DIR = '/tmp/mcp-voice-calls-privacy-test';
-import fs from 'node:fs'; fs.mkdirSync('/tmp/mcp-voice-calls-privacy-test', { recursive: true });
+process.env.DATA_DIR = testDataDir();
 import { EventEmitter } from 'node:events';
 const { CallManager } = await import('../src/calls.ts');
 const cm: any = new CallManager(new EventEmitter() as any);

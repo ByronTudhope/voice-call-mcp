@@ -1,0 +1,21 @@
+# Root context of the managed bridge build. Keep local data, credentials and
+# generated phone files outside the build context.
+**
+!bridge/
+!bridge/package.json
+!bridge/package-lock.json
+!bridge/src/
+!bridge/src/**
+!asterisk/
+!asterisk/templates/
+!asterisk/templates/**
+!prompts/
+!prompts/base.md
+!prompts/operator-rules.md
+!prompts/call-operator.md
+!prompts/trusted-callers.example.json
+!docs/
+!docs/*.md
+!manager/
+!manager/release/
+!manager/release/Dockerfile

@@ -2,6 +2,7 @@
 import WebSocket from 'ws';
 import { EventEmitter } from 'node:events';
 import { log } from './config.ts';
+import { maintenanceLocked } from './maintenance.ts';
 
 export class AriError extends Error {
   status: number;
@@ -14,6 +15,7 @@ export class Ari extends EventEmitter {
   base: string;
   app: string;
   connected = false;
+  revisionMismatch = false;
   private auth: string;
   private ws?: WebSocket;
   private stopped = false;
@@ -26,19 +28,57 @@ export class Ari extends EventEmitter {
     this.auth = 'Basic ' + Buffer.from(`${user}:${password}`).toString('base64');
   }
 
-  start(): void {
+  private generation = 0;
+
+  reconnect(next:Ari, revision:string, managedRender = '') {
+    this.stop();
+    this.connected = this.revisionMismatch = this.stopped = false;
+    this.base = next.base;
+    this.auth = next.auth;
+    this.start(revision,managedRender);
+  }
+
+  start(revision = '', managedRender = ''): void {
+    const generation = ++this.generation;
     const open = () => {
-      if (this.stopped) return;
+      if (this.stopped || generation !== this.generation) return;
       const url = `${this.base.replace(/^http/, 'ws')}/ari/events?app=${encodeURIComponent(this.app)}&subscribeAll=false`;
       const ws = new WebSocket(url, { headers: { Authorization: this.auth } });
       this.ws = ws;
-      ws.on('open', () => { this.connected = true; this.warned = false; log('ari', `connected, Stasis app "${this.app}" registered`); this.emit('connected'); });
+      // A managed dialplan identifies its installed phone configuration. Keep
+      // the socket available for existing calls while blocking new admissions.
+      const verify = async () => {
+        const loaded = revision ? await this.globalVariable('VOICE_CALL_REVISION').catch(()=>undefined) : undefined;
+        const rendered = managedRender ? await this.globalVariable('VOICE_RENDER_REVISION').catch(()=>undefined) : undefined;
+        if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
+        this.revisionMismatch = (!!revision && loaded !== revision) || (!!managedRender && rendered !== managedRender);
+        if (this.revisionMismatch) { this.connected = false; return; }
+        if (managedRender) {
+          try {
+            if (await this.globalVariable('VOICE_CALL_ADMISSION') !== 'open' && !maintenanceLocked()) {
+              if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
+              await this.setManagedAdmission(true);
+            }
+          } catch { this.connected = false; return; }
+          if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
+        }
+        if (this.connected) return;
+        this.connected = true;
+        this.warned = false;
+        log('ari', 'Connected to the phone server');
+        this.emit('connected');
+      };
+      ws.on('open', verify);
+      const timer = revision ? setInterval(verify, 15000) : undefined;
+      ws.once('close', () => { clearInterval(timer); if (generation === this.generation) this.revisionMismatch = false; });
       ws.on('message', (data) => {
+        if (generation !== this.generation) return;
         let ev: AriEvent;
         try { ev = JSON.parse(data.toString()); } catch { return; }
         this.emit('event', ev);
       });
       ws.on('close', () => {
+        if (generation !== this.generation) return;
         if (this.connected) log('ari', 'events socket closed, reconnecting');
         this.connected = false;
         if (!this.stopped) setTimeout(open, 2000);
@@ -48,7 +88,19 @@ export class Ari extends EventEmitter {
     open();
   }
 
-  stop(): void { this.stopped = true; this.ws?.close(); }
+  stop(): void {
+    this.stopped = true;
+    this.connected = false;
+    this.revisionMismatch = false;
+    ++this.generation;
+    this.ws?.close();
+  }
+
+  detach(): void {
+    this.stop();
+    this.base = '';
+    this.auth = '';
+  }
 
   async req(method: string, path: string, query?: Record<string, string | number | undefined>, body?: unknown): Promise<any> {
     const u = new URL(`${this.base}/ari${path}`);
@@ -73,7 +125,11 @@ export class Ari extends EventEmitter {
     return this.req('POST', `/channels/${encodeURIComponent(channelId)}/continue`, { context, extension, priority });
   }
   createBridge(name: string) { return this.req('POST', '/bridges', { type: 'mixing', name }); }
-  addToBridge(bridgeId: string, channelId: string) { return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/addChannel`, { channel: channelId }); }
+  addToBridge(bridgeId: string, channelId: string, listenOnly = false) {
+    // Apply isolation on entry so no audio or keypad tones can leak before a separate mute request.
+    const options = listenOnly ? { mute: 'true', absorbDTMF: 'true', inhibitConnectedLineUpdates: 'true' } : {};
+    return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/addChannel`, { channel: channelId, ...options });
+  }
   removeFromBridge(bridgeId: string, channelId: string) { return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/removeChannel`, { channel: channelId }); }
   startBridgeMoh(bridgeId: string) { return this.req('POST', `/bridges/${encodeURIComponent(bridgeId)}/moh`); }
   stopBridgeMoh(bridgeId: string) { return this.req('DELETE', `/bridges/${encodeURIComponent(bridgeId)}/moh`); }
@@ -88,5 +144,12 @@ export class Ari extends EventEmitter {
     });
   }
   info() { return this.req('GET', '/asterisk/info'); }
+  async globalVariable(variable:string): Promise<string|undefined> {
+    const result = await this.req('GET','/asterisk/variable',{variable});
+    return typeof result?.value === 'string' ? result.value : undefined;
+  }
+  setManagedAdmission(open:boolean) {
+    return this.req('POST','/asterisk/variable',{variable:'VOICE_CALL_ADMISSION',value:open?'open':'closed'});
+  }
   endpoint(tech: string, resource: string) { return this.req('GET', `/endpoints/${tech}/${encodeURIComponent(resource)}`); }
 }
