@@ -1,33 +1,67 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { config, log } from './config.ts';
 import { Ari } from './ari.ts';
 import { startMediaServer } from './media.ts';
 import { CallManager } from './calls.ts';
 import { startMcp } from './mcp.ts';
-import { database } from './store.ts';
+import { database, closeStore } from './store.ts';
 import { recoverCallbacks } from './callbacks.ts';
 import { startDashboard } from './admin/server.ts';
+import { startMaintenanceSocket } from './maintenance.ts';
+import { isManagedPbx, managedInstaller, startPbxRecovery } from './admin/pbx.ts';
+import { startAndroidGateway, type AndroidGateway } from './android-gateway.ts';
 
 function fatal(msg: string, code = 78): never {
   console.error(`\n[mcp-voice-calls-bridge] ${msg}\n`);
   process.exit(code);
 }
 
-if (config.mode === 'live' && !config.xaiKey) {
-  fatal('GROK_MODE=live but XAI_API_KEY is not set. Add it to .env (./scripts/set-xai-key.sh), or set GROK_MODE=mock to test without it.');
-}
-if (!config.ariPassword) fatal('ARI_PASSWORD is not set. Run ./scripts/init-env.sh.');
-if (!config.mcpToken || config.mcpToken.length < 32) fatal('MCP_TOKEN is missing or too short. Run ./scripts/init-env.sh.');
-if (!config.mediaPassword) fatal('MEDIA_WS_PASSWORD is not set. Run ./scripts/init-env.sh.');
-
+// A first installation can configure the phone server from the dashboard.
+// A partially configured media connection must never accept calls.
+const phoneReady = !!config.ariPassword && !!config.mediaPassword;
+if (!!config.ariPassword !== !!config.mediaPassword) fatal('Configure both phone server and media passwords.');
+if (config.mcpToken && config.mcpToken.length < 32) fatal('MCP_TOKEN is too short. Run ./scripts/init-env.sh.');
 try { database(); recoverCallbacks(); } catch (e: any) { fatal(e.message); }
-log('main', `starting mcp-voice-calls bridge: voice=${config.mode === 'live' ? 'LIVE xAI' : 'MOCK'} model=${config.model} allowlist=${config.allowedExtensions.join(',')}`);
+if (config.mode==='live' && !config.xaiKey) fatal('Add the live voice API key or select Test in Voice providers.');
+log('main', 'Starting Voice Calls');
 const ari = new Ari(config.ariUrl, config.ariUser, config.ariPassword, config.ariApp);
 const calls = new CallManager(ari);
-const media = startMediaServer(config.mediaPort, config.mediaUser, config.mediaPassword, (conn) => calls.attachMedia(conn), config.mediaHost);
+let android: AndroidGateway | undefined;
+try {
+  android = startAndroidGateway();
+  android?.server.on('error', () => log('android', 'Cannot open the Android gateway listener. Check the address and port.'));
+} catch {
+  log('android', 'Cannot start the Android gateway. Check its listener settings, OpenSSL and access database permissions.');
+}
+const dashboard = startDashboard(calls, ari, process.env, Date.now, android);
+if (!dashboard && !phoneReady) fatal('Set DASHBOARD_PORT to configure a phone server or supply the phone server credentials.');
+dashboard?.on('listening', () => {
+  const address = dashboard.address();
+  if (address && typeof address !== 'string') log('dashboard', 'Listening on ' + address.address + ':' + address.port);
+});
+dashboard?.on('error', () => {
+  if (!phoneReady) fatal('Cannot open the dashboard. Check the address and port.');
+  log('dashboard','Cannot open the dashboard. Check the address and port.');
+});
+const managed = managedInstaller();
+// The managed server uses a separate TLS listener on the private container network.
+// The external PBX tunnel must never accept the managed phone server's password.
+const secureMedia = managed ? startMediaServer(9100,config.mediaUser,() => isManagedPbx() ? config.mediaPassword : '',
+  conn=>calls.attachMedia(conn),'0.0.0.0',{
+    cert:readFileSync(join(process.env.PBX_CONFIG_DIR!,'bridge.crt')),
+    key:readFileSync(join(config.dataDir,'.bridge-media.key')),
+  }) : undefined;
+let media = phoneReady || managed ? startMediaServer(managed ? 9099 : config.mediaPort, config.mediaUser,
+  () => isManagedPbx() ? '' : config.mediaPassword, (conn) => calls.attachMedia(conn), managed ? '0.0.0.0' : config.mediaHost) : undefined;
+ari.on('mediaReady', (server:ReturnType<typeof startMediaServer>) => {
+  media?.close();
+  media = server;
+});
 const mcp = startMcp(calls, ari);
-const dashboard = startDashboard(calls, ari);
-dashboard?.on('error', () => log('dashboard', 'Cannot listen. Check DASHBOARD_PORT and local permissions.'));
-ari.start();
+const maintenance = startMaintenanceSocket(calls, ari);
+if (phoneReady) ari.start(process.env.PHONE_SYSTEM_REVISION,isManagedPbx() ? process.env.PBX_RENDER_REVISION : '');
+startPbxRecovery(calls,ari);
 
 let stopping = false;
 const shutdown = async () => {
@@ -37,9 +71,13 @@ const shutdown = async () => {
   setTimeout(() => process.exit(1), 9000).unref();
   mcp.close();
   dashboard?.close();
-  media.close();
+  android?.server.close();
+  maintenance.close();
+  secureMedia?.close();
+  media?.close();
   await calls.shutdown();
   ari.stop();
+  closeStore();
   setTimeout(() => process.exit(0), 300);
 };
 process.on('SIGTERM', shutdown);

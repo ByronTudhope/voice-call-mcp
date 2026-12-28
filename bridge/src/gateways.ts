@@ -1,10 +1,20 @@
 import type { Ari } from './ari.ts';
 import { lookupRate, readRates, type Rate } from './rates.ts';
 
-export type GatewayId = 'android' | 'landline';
+export type GatewayId = string;
 
 export interface Gateway {
   id: GatewayId;
+  name?: string;
+  kind?: 'android' | 'landline';
+  incoming?: boolean;
+  screening?: string;
+  assistantId?: string;
+  currency?: string;
+  nationalPrefix?: string;
+  internationalPrefix?: string;
+  denied?: string[];
+  limits?: { defaultSeconds:number; maxSeconds:number; simultaneous:number; ringSeconds:number };
   enabled: boolean;
   endpoint: string;
   dialFormat: 'e164' | 'pstn';
@@ -13,19 +23,32 @@ export interface Gateway {
   rates: Rate[];
 }
 
+export function screeningFor(policy:{ inboundScreening:boolean; screenedRingExtension:string; unknownCallerAction?:'agent'|'voicemail' }, line?:Gateway) {
+  const choice = line?.screening;
+  const action = !choice || choice === 'shared' ? policy.unknownCallerAction : choice;
+  if (action === 'agent' || action === 'voicemail') return { screening:false,screenedTarget:'',unknownAction:action };
+  if (!choice || choice === 'shared') return { screening:policy.inboundScreening, screenedTarget:policy.screenedRingExtension };
+  return { screening:true, screenedTarget:choice === 'busy' ? '' : choice };
+}
+
 // ITU national numbering plans, excluding global networks. Shared codes occur once.
 // https://www.itu.int/oth/T0202.aspx?parent=T0202
-const countryCodes = new Set(`
-1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54
-55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98 211 212
-213 216 218 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240
-241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 260 261 262 263 264 265
-266 267 268 269 290 291 297 298 299 350 351 352 353 354 355 356 357 358 359 370 371 372 373 374
-375 376 377 378 380 381 382 383 385 386 387 389 420 421 423 500 501 502 503 504 505 506 507 508
-509 590 591 592 593 594 595 596 597 598 599 670 672 673 674 675 676 677 678 679 680 681 682 683
-685 686 687 688 689 690 691 692 850 852 853 855 856 880 886 960 961 962 963 964 965 966 967 968
-970 971 972 973 974 975 976 977 992 993 994 995 996 998
-`.trim().split(/\s+/));
+export const countryRegions:Record<string,string[]> = Object.fromEntries(`
+1USCAASAIAGBSBBBMVGKYDMDOGDGUJMMSMPPRKNLCVCSXTTTCVI 7RUKZ 20EG 27ZA 30GR 31NL 32BE 33FR 34ES 36HU
+39IT 40RO 41CH 43AT 44GBGGJEIM 45DK 46SE 47NO 48PL 49DE 51PE 52MX 53CU 54AR 55BR 56CL 57CO 58VE 60MY
+61AU 62ID 63PH 64NZ 65SG 66TH 81JP 82KR 84VN 86CN 90TR 91IN 92PK 93AF 94LK 95MM 98IR 211SS 212MA
+213DZ 216TN 218LY 220GM 221SN 222MR 223ML 224GN 225CI 226BF 227NE 228TG 229BJ 230MU 231LR 232SL
+233GH 234NG 235TD 236CF 237CM 238CV 239ST 240GQ 241GA 242CG 243CD 244AO 245GW 246DG 247AC 248SC
+249SD 250RW 251ET 252SO 253DJ 254KE 255TZ 256UG 257BI 258MZ 260ZM 261MG 262REYT 263ZW 264NA 265MW
+266LS 267BW 268SZ 269KM 290SH 291ER 297AW 298FO 299GL 350GI 351PT 352LU 353IE 354IS 355AL 356MT
+357CY 358FI 359BG 370LT 371LV 372EE 373MD 374AM 375BY 376AD 377MC 378SM 380UA 381RS 382ME 383XK
+385HR 386SI 387BA 389MK 420CZ 421SK 423LI 500FK 501BZ 502GT 503SV 504HN 505NI 506CR 507PA 508PM
+509HT 590GPBLMF 591BO 592GY 593EC 594GF 595PY 596MQ 597SR 598UY 599BQCW 670TL 672NF 673BN 674NR
+675PG 676TO 677SB 678VU 679FJ 680PW 681WF 682CK 683NU 685WS 686KI 687NC 688TV 689PF 690TK 691FM
+692MH 850KP 852HK 853MO 855KH 856LA 880BD 886TW 960MV 961LB 962JO 963SY 964IQ 965KW 966SA 967YE
+968OM 970PS 971AE 972IL 973BH 974QA 975BT 976MN 977NP 992TJ 993TM 994AZ 995GE 996KG 998UZ
+`.trim().split(/\s+/).map(entry => [entry.replace(/\D/g,''),entry.match(/[A-Z]{2}/g)!]));
+export const countryCodes = new Set(Object.keys(countryRegions));
 
 function countries(value: string | undefined, key: string): string[] {
   if (!value) return [];
@@ -36,8 +59,9 @@ function countries(value: string | undefined, key: string): string[] {
   });
 }
 
-interface GatewayConfig {
-  mode: 'fixed' | 'auto';
+export interface GatewayConfig {
+  managed?: boolean;
+  mode: 'fixed' | 'auto' | 'any';
   fixed: GatewayId;
   fallback?: GatewayId;
   currency: string;
@@ -46,7 +70,7 @@ interface GatewayConfig {
 
 export function readGateways(env: NodeJS.ProcessEnv): GatewayConfig {
   const mode = env.MCP_GATEWAY_MODE || 'fixed';
-  if (mode !== 'auto' && mode !== 'fixed') throw new Error('Invalid MCP_GATEWAY_MODE');
+  if (mode !== 'auto' && mode !== 'fixed' && mode !== 'any') throw new Error('Invalid MCP_GATEWAY_MODE');
   const fallback = env.MCP_GATEWAY_FALLBACK || undefined;
   if (fallback !== undefined && fallback !== 'android' && fallback !== 'landline') throw new Error('Invalid MCP_GATEWAY_FALLBACK');
   const currency = env.MCP_CARRIER_CURRENCY || 'USD';
@@ -87,15 +111,22 @@ interface Policy {
   gateways: GatewayConfig;
 }
 
+// Used by both the offline price preview and actual selection. Authorisation,
+// number validation and the system-wide blocklist remain in eligibleGateways.
+export function permitsNumber(line:Gateway, e164:string) {
+  const matches = (code:string) => e164.startsWith(code);
+  return !line.denied?.some(matches) && !line.block.some(matches) && (!line.allow.length || line.allow.some(matches));
+}
+
 export function eligibleGateways(e164: string, policy: Policy): Gateway[] {
-  if (!policy.androidGwEnabled || !policy.realWorldDialling) {
-    throw new Error('Real-world dialling is disabled (needs ANDROID_GW_ENABLED=true and ENABLE_REAL_WORLD_DIALLING=true). Only local test extensions can be called.');
+  // Keep the original opt-in for untouched installations. Managed lines
+  // have independent outgoing permissions, plus the global external-call lock.
+  if (!policy.realWorldDialling || (!policy.gateways.managed && !policy.androidGwEnabled)) {
+    throw new Error('Real-world dialling is disabled. Enable external calls and select an outgoing gateway.');
   }
   if (!/^\+[1-9]\d{7,14}$/.test(e164)) throw new Error('Real-world numbers must be full E.164 with a leading + and 8-15 digits.');
   if (policy.deniedPrefixes.some(prefix => e164.startsWith(prefix))) throw new Error('Refused: premium-rate / short-code number range.');
-  const matches = (code: string) => e164.startsWith(code);
-  return policy.gateways.lines.filter(line => line.enabled && !line.block.some(matches)
-    && (!line.allow.length || line.allow.some(matches)));
+  return policy.gateways.lines.filter(line => line.enabled && permitsNumber(line,e164));
 }
 
 export function fixedGateway(e164: string, policy: Policy): Gateway {
@@ -107,21 +138,23 @@ export function fixedGateway(e164: string, policy: Policy): Gateway {
 export interface GatewayChoice {
   line: Gateway;
   rate?: Rate;
-  reason: 'fixed' | 'lowest_rate' | 'primary_tie' | 'unpriced_fallback';
+  reason: 'fixed' | 'lowest_rate' | 'primary_tie' | 'unpriced_fallback' | 'any_available' | 'preferred_currency';
 }
+
+export const gatewayCurrency = (line:Gateway, config:GatewayConfig) => line.currency ?? config.currency;
 
 export async function availableGateways(
   e164: string, policy: Policy, ari: Pick<Ari, 'connected' | 'endpoint'>,
 ): Promise<Gateway[]> {
-  if (policy.gateways.mode === 'fixed') return [fixedGateway(e164, policy)];
-
-  const permitted = eligibleGateways(e164, policy);
+  const fixed = policy.gateways.mode === 'fixed';
+  const permitted = fixed ? [fixedGateway(e164, policy)] : eligibleGateways(e164, policy);
+  if (fixed && !policy.gateways.managed) return permitted;
   if (!permitted.length) throw new Error('No enabled gateway permits this destination.');
   if (!ari.connected) throw new Error('Asterisk ARI is not connected.');
   const checks = await Promise.all(permitted.map(async line => {
     try {
       const endpoint = await ari.endpoint('PJSIP', line.endpoint);
-      if (endpoint.state === 'online' && Array.isArray(endpoint.channel_ids) && endpoint.channel_ids.length === 0) return line;
+      if (endpoint.state === 'online' && Array.isArray(endpoint.channel_ids) && endpoint.channel_ids.length < (line.limits?.simultaneous ?? 1)) return line;
     } catch { /* Unverified endpoints are unavailable. */ }
   }));
   if (!ari.connected) throw new Error('Asterisk ARI disconnected during gateway selection.');
@@ -132,12 +165,21 @@ export function chooseGateway(e164: string, gateways: GatewayConfig, available: 
   const { mode, fixed, fallback } = gateways;
   if (!available.length) throw new Error('No permitted gateway is online and idle.');
   if (mode === 'fixed') return { line: available[0], rate: lookupRate(available[0], e164), reason: 'fixed' };
+  if (mode === 'any') {
+    const line = available.find(candidate=>candidate.id === fixed) ?? available[0];
+    return { line,rate:lookupRate(line,e164),reason:'any_available' };
+  }
 
   const priced = available.flatMap(line => {
     const rate = lookupRate(line, e164);
     return rate ? [{ line, rate }] : [];
   });
   if (priced.length) {
+    if (new Set(priced.map(p=>gatewayCurrency(p.line,gateways))).size > 1) {
+      const preferred = priced.find(p=>p.line.id===fixed);
+      if (!preferred) throw new Error('Available prices use different currencies. Choose a preferred gateway or allow any free gateway.');
+      return { ...preferred,reason:'preferred_currency' };
+    }
     const lowest = Math.min(...priced.map(p => p.rate.perMinute));
     const best = priced.filter(p => p.rate.perMinute === lowest);
     const choice = best.find(p => p.line.id === fixed) ?? best[0];

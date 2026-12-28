@@ -88,24 +88,29 @@ after transcription.
 
 ## Real-world dialling
 
-Two paths, both off by default:
+Both calling paths require `ENABLE_REAL_WORLD_DIALLING=true`. An installed profile requires an
+outgoing gateway. The legacy file layout also requires `ANDROID_GW_ENABLED=true`.
 
-- **Bridge (`make_call`)**: needs `confirm=true`, a full `+E.164` number, `ANDROID_GW_ENABLED=true` and
-  `ENABLE_REAL_WORLD_DIALLING=true`. The bridge checks `DENIED_PREFIXES` and the
-  [MCP gateway policy](configuration.md#mcp-gateway-policy) before formatting the number for the chosen endpoint.
-  [Automatic mode](configuration.md#automatic-gateway-selection) checks availability and compares rates first.
-- **Owner devices** in `[from-owner]` (1005, Siperb 1006) dial out through `[owner-dialout]` under the same switches
-  and prefix rules.
+- **Bridge** calls need `confirm=true` and a full `+E.164` number. The bridge checks global blocks,
+  then each gateway's permissions, availability and pricing.
+- **Owner phones** dial through `[owner-dialout]` on the preferred gateway. Other phones can
+  reach internal extensions only.
 
-`[from-internal]` (1001, 1003) can only reach internal extensions.
+The managed dialplan counts incoming, outgoing and redirected calls in the same gateway group.
+The installed SQLite profile supplies the bridge and renderer with the same revision.
+The voice provider opens a new realtime session per call. A separately assigned assistant receives
+events through a compatible webhook. Gateway assignment overrides the unassigned-call recipient.
+Each connection has its own credentials and transcript permission.
 
 ## Data
 
 | Path | Contents |
 |---|---|
 | `data/voice.sqlite` | Settings, private documents, calls with ordered transcripts, Markdown and operator questions |
-| `data/prompts/` | Editable base prompt and operator rules |
-| `prompts/trusted-callers.json` | Local caller list |
+| `data/phone-system.sqlite` | Installed and draft phone accounts, private credentials and gateway policies |
+| `data/dashboard-pending.sqlite` | Replacement host credentials until applied |
+| `data/prompts/` | Initial base prompt and operator rules |
+| `prompts/trusted-callers.json` | Initial trusted list before dashboard adoption |
 | `asterisk/etc/` | Rendered Asterisk config (contains secrets) |
 
 All of these are git-ignored. Transcripts contain real conversations and have no automatic expiry.

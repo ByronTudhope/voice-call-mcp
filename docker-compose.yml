@@ -26,6 +26,7 @@ services:
       TRUSTED_CALLERS_FILE: /prompts/trusted-callers.json
     volumes:
       - ./data:/data          # call records and transcripts
+      - ./asterisk/templates:/asterisk/templates:ro
       - ./prompts:/prompts:ro # trusted callers and shipped examples
 
   mock-grok:

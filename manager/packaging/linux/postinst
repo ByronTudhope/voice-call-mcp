@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ] && [ -n "${2:-}" ]; then
+    /usr/lib/voice-call-mcp/package-lifecycle after-upgrade
+fi

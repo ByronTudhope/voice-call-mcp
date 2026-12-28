@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Voice Call MCP
+Comment=Set up and manage your phone service
+Exec=/usr/bin/voice-call-mcp
+Icon=call-start
+Terminal=false
+Type=Application
+Categories=Network;Telephony;
+StartupNotify=false

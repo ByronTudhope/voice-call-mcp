@@ -1,0 +1,11 @@
+[Unit]
+Description=Voice Call MCP host manager
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/voice-call-mcp/voice-call-manager serve
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

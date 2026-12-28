@@ -30,7 +30,7 @@ const ari = Object.assign(new EventEmitter(), {
   hangup: async (id: string) => { hangups.push(id); },
 });
 const calls: any = new CallManager(ari as any);
-assert.equal(database().prepare('PRAGMA user_version').get()?.user_version, 2);
+assert.ok(database().prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'expected_numbers'").get());
 calls.setInboundContext({ context: 'unrelated inbound context' });
 calls.onAnswered = async (rt: any) => {
   rt.rec.status = 'answered';
@@ -132,5 +132,15 @@ assert.equal(hasActiveCallback(number), false);
 assert.equal(listCallbacks().find(row => row.id === retry.id)?.status, 'completed');
 assert.equal(calls.result(resumed.rec.id).callback_task_id, retry.id);
 assert.doesNotMatch(JSON.stringify(calls.result(resumed.rec.id)), /table for two/);
+const { expectCall } = await import('../src/callbacks.ts');
+const { saveContact } = await import('../src/phone-book.ts');
+const contact = saveContact({ name: 'Synthetic caller', kind: 'person', numbers: [{ number }, { number: '1001' }] });
+expectCall({ contactId: contact.id }, 'Return call', { ...callback, purpose: '' });
+assert.ok(hasActiveCallback(number));
+const edited = saveContact({ ...contact, numbers: [{ number: '1001' }] });
+assert.equal(hasActiveCallback(number), false);
+saveContact({ ...edited, numbers: [...edited.numbers, { number }] });
+assert.equal(hasActiveCallback(number), false);
+assert.ok(hasActiveCallback('1001'));
 closeStore();
 console.log('PASS callback screening, purpose, authority, deadlines, concurrent claims, cancellation and restart');

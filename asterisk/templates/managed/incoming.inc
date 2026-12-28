@@ -1,0 +1,12 @@
+[from-line-${ID}]
+exten => _X.,1,Goto(s,1)
+exten => _+X.,1,Goto(s,1)
+exten => s,1,GotoIf($["${INCOMING}" != "true"]?refuse)
+ same => n,Set(TIMEOUT(absolute)=${DURATION})
+ same => n,Set(SCREENED_TARGET=${SCREENED_TARGET})
+ same => n,Set(GROUP(gateway)=${ID})
+ same => n,GotoIf($[\${GROUP_COUNT(${ID}@gateway)} > ${LIMIT}]?refuse)
+ same => n,ExecIf($["\${CALLERID(num)}" = "${USERNAME}" | "\${CALLERID(num)}" = ""]?Set(CALLERID(num)=anonymous))
+ same => n,Stasis(grok-bridge,inbound,\${CALLERID(num)},line-${ID})
+ same => n,Hangup()
+ same => n(refuse),Busy(5)

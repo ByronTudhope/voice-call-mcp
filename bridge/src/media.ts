@@ -4,7 +4,9 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { createServer, type ServerOptions } from 'node:https';
 import { log } from './config.ts';
+import { probeMediaPassword, routePbxProbe } from './pbx-probe.ts';
 
 const MAX_MSG = 32000; // stay well under chan_websocket's 65500 byte limit
 
@@ -66,14 +68,18 @@ export class MediaConn extends EventEmitter {
   close(): void { try { this.ws.close(); } catch { /* closed */ } }
 }
 
-export function startMediaServer(port: number, user: string, password: string, onConn: (c: MediaConn) => void, host = '0.0.0.0'): WebSocketServer {
-  const expected = Buffer.from('Basic ' + Buffer.from(`${user}:${password}`).toString('base64'));
+export function startMediaServer(port: number, user: string, password: string | (()=>string), onConn: (c: MediaConn) => void, host = '0.0.0.0', tls?: ServerOptions): WebSocketServer {
+
+  const server = tls ? createServer(tls) : undefined;
   const wss = new WebSocketServer({
-    port,
-    host,
+    ...(server ? {server} : {port, host}),
     path: '/media',
     handleProtocols: (protocols) => (protocols.has('media') ? 'media' : false),
     verifyClient: (info: { req: IncomingMessage }, cb: (ok: boolean, code?: number) => void) => {
+      const callId = new URL(info.req.url ?? '/', 'http://bridge').searchParams.get('call_id') ?? '';
+      const credential = probeMediaPassword(callId) ?? (typeof password === 'function' ? password() : password);
+      if (!credential) { cb(false,401); return; }
+      const expected = Buffer.from('Basic ' + Buffer.from(`${user}:${credential}`).toString('base64'));
       const got = Buffer.from(info.req.headers.authorization ?? '');
       const ok = got.length === expected.length && crypto.timingSafeEqual(got, expected);
       if (!ok) log('media', 'rejected media connection with bad/missing credentials');
@@ -84,8 +90,13 @@ export function startMediaServer(port: number, user: string, password: string, o
     const u = new URL(req.url ?? '/', 'http://x');
     const callId = u.searchParams.get('call_id') ?? '';
     log('media', `chan_websocket connected for call ${callId || '(none)'}`);
-    onConn(new MediaConn(ws, callId));
+    const connection = new MediaConn(ws, callId);
+    if (!routePbxProbe(connection)) onConn(connection);
   });
+  if (server) {
+    wss.once('close', () => server.close());
+    server.listen(port,host);
+  }
   log('media', `media WebSocket server listening on ${host}:${port}/media`);
   return wss;
 }

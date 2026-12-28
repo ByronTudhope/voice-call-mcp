@@ -16,6 +16,10 @@ and inbound calls use `HANDOFF_INBOUND_MODE` (both default to `off`). Handoffs a
 
 ## Handoff permissions
 
+Select **Settings → Call transfers → Ring this phone** before enabling transfers, live listening
+or ringing before voicemail. With no phone selected, transfers are unavailable. Existing explicit
+`HANDOFF_TARGET` values are preserved. If you relied on the old fallback, choose an extension before upgrading.
+
 Set `HANDOFF_ALLOWED_MODES` in `.env` to control which modes the Call Operator may request. Leave it unset to allow
 all three modes, or use a comma-separated list such as `warm,monitored`. An explicit mode outside the list is refused.
 If you omit `make_call`'s mode and its default is outside the list, the call goes ahead with handoff mode `off`.
@@ -30,7 +34,7 @@ Run `docker compose up -d bridge` to apply the setting.
 
 ## Live listen
 
-Set `LIVE_LISTEN_ENABLED=true` to ring `HANDOFF_TARGET` when the voice agent starts an incoming or outgoing call.
+Set `LIVE_LISTEN_ENABLED=true` to allow a connected MCP assistant with call-control permission to invite you to an answered call. Ask it to use `listen_call` for that call. The bridge then rings `HANDOFF_TARGET` once.
 Choose a private extension that only you answer. Anyone who answers can listen, and can take over when transfers are enabled.
 Check the consent rules in your jurisdiction before using this feature.
 
@@ -97,7 +101,7 @@ sequenceDiagram
   end
 ```
 
-- `HANDOFF_TARGET` (default `1006`, the Siperb app) is dialled through `from-internal`, so dialplan limits such as the
+- `HANDOFF_TARGET` is dialled through `from-internal`, so dialplan limits such as the
   Siperb call cap apply.
 - When you hear a short tone, you’re connected and can speak. Only your phone gets the tone, after any
   private briefing. To turn it off for all transfer modes, set `HANDOFF_CONNECT_TONE=false` in `.env` and
@@ -108,7 +112,7 @@ sequenceDiagram
 - Monitored stops listening after `HANDOFF_MONITOR_MAX_SECONDS`; the call itself continues. While monitoring, the
   agent's audio is muted, anything it starts saying is cancelled and its tool calls are ignored. After the brief both
   voices are transcribed as one `caller` stream.
-- Once handed off, the call's duration limit no longer applies. The outcome is `handed_off`.
+- After a successful handoff the bridge clears its agent timer. Any PBX or gateway limit can still end the call. The outcome is `handed_off`.
 
 ## Progress
 

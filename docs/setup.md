@@ -1,4 +1,6 @@
-# Setup
+# Setup from source
+
+For the native app, use [Install Voice Call MCP](installation.md). The steps below apply to a development checkout.
 
 For a macOS or Windows bridge and separate Linux PBX, follow [Docker Desktop setup](desktop.md).
 
@@ -26,14 +28,15 @@ when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
    owning service before changing the MCP port. The isolated test does not use host ports.
 2. **Configure.** On Linux, enter the PBX's private LAN IPv4 address. For [Docker Desktop](desktop.md),
    prepare the separate Linux PBX and enter its SSH address and generated ARI and media passwords.
-   Enter names, voice languages, time zone, owner phone extension and voicemail preference.
-   Set a separate [dashboard](dashboard.md) password of at least 16 characters to enable it on stable
-   or override the Linux development and beta default of `admin`.
-   Leave this field empty to keep the existing password or leave the dashboard off on a new install.
+   Enter names, voice languages, time zone, an optional transfer phone and voicemail preference.
+   Set a separate [dashboard](dashboard.md) password of at least 12 characters for local access
+   or 16 for an HTTPS proxy. On native loopback with a configured dashboard port, you can leave
+   this field empty and choose the password in the browser after starting the bridge.
    Save to initialise missing secrets. Reopen to resume. Existing passwords are kept unless
    replaced explicitly. Custom prompts, contacts and unrelated settings are preserved.
    The wizard checks edits against all saved preferences, including language restrictions.
-   Explicit `.env` values take precedence over SQLite. Edits become `.env` overrides.
+   The wizard uses `.env` overrides except for preferences already saved in the dashboard.
+   Edit those preferences in the dashboard.
    Use one literal `KEY=value` assignment per line.
 3. **Run the isolated test.** The wizard builds the production bridge and runs
    [the mock suite](../scripts/ci-mock-calls.sh) on a disposable, offline Docker network.
@@ -41,9 +44,10 @@ when finished. If port 8791 is occupied, use `node scripts/setup.ts --web 8792`.
    hangup. It uses fresh synthetic settings even on a live installation. Allow time to download
    images. Success is remembered in `data/.setup-mock-passed`. Rerun after upgrades.
 4. **Connect.** Follow the platform instructions shown to install the PBX configuration and
-   start the bridge. These actions stay under your control. Register extension 1001 using
-   [the softphone guide](devices.md#softphones). The optional running-bridge check calls
-   `get_system_status` over authenticated MCP to check ARI and SIP registration without dialling.
+   start the bridge. Register your configured extensions using
+   [the softphone guide](devices.md#softphones). The optional running-bridge check verifies ARI.
+   It also checks MCP authentication and registration for the legacy extension when an active
+   installation token is available.
    The isolated test cannot verify your own PBX, passwords or SSH link.
 5. **Optional live services.** After a successful mock test, confirm live voice separately
    and enter your xAI key privately. Only its format is checked locally. Voice audio will
@@ -82,7 +86,7 @@ Run the setup script from the repository root.
 `prompts/trusted-callers.json`. Running it again keeps existing values.
 Run it as the regular Linux account that owns this checkout. Compose uses its numeric `BRIDGE_UID` and
 `BRIDGE_GID` to access the private files. On upgrades verify that this account owns `data/` and can
-read `prompts/trusted-callers.json`. Edit the local copies in `data/prompts/`. The tracked originals
+read `prompts/trusted-callers.json`. Before dashboard adoption, edit the local copies in `data/prompts/`. The tracked originals
 only seed missing copies. Review any owner entries left over from older example files.
 
 Edit `.env` and set at least:
@@ -156,7 +160,7 @@ You can stop the mock container once you're live: `docker compose --profile mock
 
 ## 7. Connect Grok Bot (or another MCP client)
 
-The MCP server is at `http://127.0.0.1:8790/mcp` (Streamable HTTP, `Authorization: Bearer <MCP_TOKEN>`). It only
+The MCP server is at `http://127.0.0.1:8790/mcp` (Streamable HTTP, `Authorization: Bearer <client-token>`). It only
 listens on loopback. To reach it from your agent, publish it on a private network, for example with Tailscale:
 
 ```bash
@@ -173,16 +177,16 @@ The bridge uses a webhook to wake the operator. The operator uses MCP to read th
 1. Create a dedicated **Call Operator** bot. Paste the [operator prompt](../prompts/call-operator.md) into its
    instructions and replace the owner and agent placeholders.
 2. Give the bot [private network access](https://docs.grok.com/grok-bot/private-networks) to the bridge. Add a
-   Streamable HTTP connector with the full HTTPS URL ending in `/mcp`. Use `MCP_TOKEN` as the bearer token in
-   the connector settings. Have the operator run `get_system_status` and check the voice mode and ARI connection.
-3. Ask the bot to create a [webhook routine](https://docs.grok.com/grok-bot/routine-triggers#webhooks). In
-   `.env`, set `CALL_WEBHOOK_URL` to the final HTTPS URL and `CALL_WEBHOOK_AUTH=bearer`. When no calls are active,
-   run `./scripts/set-webhook-secret.sh` and enter the routine key alone at the hidden prompt. The helper stores
-   it as `CALL_WEBHOOK_SECRET` and restarts the bridge. Keep this key separate from `MCP_TOKEN`.
-4. To handle incoming calls, have the routine look for [call starts](mcp.md#call-start) with `direction` equal
-   to `inbound` and no `type` field. The bridge sends these before it answers. Screened gateway calls and voicemail skip this
-   event. Handle outbound starts, `missed_call_screened`, `handoff_unanswered`, [voicemail](mcp.md#voicemail) and optional `call_ended`
-   separately. The same URL receives all enabled events.
+   Streamable HTTP connector with the full HTTPS URL ending in `/mcp`. Issue a client token in
+   **Agent connections** with the permissions the operator needs. Set it as the connector’s bearer
+   token. Grant service status access to check the voice mode and ARI connection using `get_system_status`.
+3. Ask the bot to create a [webhook routine](https://docs.grok.com/grok-bot/routine-triggers#webhooks).
+   In **Agent connections**, enter the final HTTPS notification address, choose bearer authentication,
+   and enter the routine key. Select the events to deliver and assign the connection to a line or assistant.
+4. To handle incoming calls, have the routine look for [call starts](mcp.md#call-start) with
+   `direction: "inbound"` and `type: "call_started"`. The bridge sends these before it answers.
+   Screened gateway calls and voicemail use their own events. Existing environment-based receivers
+   can keep using their current configuration and call-start format.
 5. Use the event's `call_id` for `get_call_context` and `wait_for_call_event`. Loop until the call ends, passing
    each `next_seq` as the next `since_seq`. On an `ask_operator` question, call `answer_question` with the
    `question_id` and just the answer the caller may hear. Use `update_call_context` for changes to the brief.
@@ -205,7 +209,7 @@ bridge's own. It takes these settings from the client process environment. It do
 
 | Variable | Default | |
 |---|---|---|
-| `MCP_TOKEN` | required | The bridge's `MCP_TOKEN` |
+| `MCP_TOKEN` | required | An issued token from Agent connections or an active installation token |
 | `MCP_URL` | `http://127.0.0.1:8790/mcp` | The bridge's MCP URL, e.g. the `tailscale serve` URL when the client is on another machine |
 
 ```bash
@@ -257,7 +261,8 @@ agent knows how to answer (for example, "be brief"). Edit it any time; no restar
 Android and landline calls share one [trusted list](configuration.md#trusted-callers). Screening is on
 by default. Add the numbers you want your agent to answer before testing incoming calls.
 
-Real-world dialling stays off until you set both `ANDROID_GW_ENABLED=true` and `ENABLE_REAL_WORLD_DIALLING=true`.
+External calling requires **Settings → Gateways → External calls** and an outgoing gateway.
+For legacy file-based setups, set both `ANDROID_GW_ENABLED=true` and `ENABLE_REAL_WORLD_DIALLING=true`.
 
 ## Moving from a bundled installation
 

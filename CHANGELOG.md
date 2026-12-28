@@ -5,8 +5,89 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
-- On Linux, the beta and development tracks start the dashboard with the default password `admin`.
-  Set `DASHBOARD_LAN_ENABLED=true` for access at the host’s private IP address.
+- Keep scheduled updates within the selected hours and enforce automatic database migration rules after a manager upgrade.
+- Close the call history entry when an unanswered phone call cannot reach its fallback.
+- Choose Stable, Beta or Development during first-time Linux desktop setup.
+
+- Show Android gateway connectivity separately from SIM and call readiness. Display carrier, voice network, signal strength and roaming when available.
+- Pair Voice Calls MCP Gateway with a one-time QR code or manual key. Finish phone-initiated Android call access setup, view phone health and control incoming and outgoing interception from the dashboard.
+- Add a Voicemails inbox with message previews, an unread count in the sidebar and read status shared across browsers.
+- Play the voicemail beep directly on the caller’s Asterisk channel after the greeting. Fall back to a separate audio cue if the PBX rejects playback.
+- Start listening for voicemail even if a playback notification is missing.
+- Filter call history by voicemail and read the caller’s message at the top of call details.
+- Keep the browser closed during Mac development rebuilds.
+- Show the objective and last matching call time in past expected calls, with call summaries in the request details.
+- Add a bell beside Settings that opens unapplied PBX changes.
+- Add an optional internal voicemail extension that goes straight to the greeting and recording tone.
+
+- Refresh managed phone and gateway registrations within a minute of relay restarts. Show reachability and active calls consistently in Overview and phone settings.
+- Restart the Mac phone relay in place during checkout upgrades and wait for the SIP listener. The dashboard reports the managed phone network as offline if the relay is unavailable.
+
+- Show SIP connection details after adding an extension and when selecting it in Overview or phone settings. Group registered phones and gateways under their own headings.
+- Apply phone changes independently of host settings. Show the published MCP endpoint on managed installations.
+- Measure retained logs and keep available image sizes visible when an older container image is missing.
+
+- Fix saving agent connections with or without webhook notifications.
+- Keep the dashboard setup link valid until the first administrator password is set.
+- Run the managed distribution on a Mac from a checkout with Colima and a separate test database.
+
+- Protect signing jobs with maintainer approval. Verify Linux packages, repository indexes and update metadata. Check the Windows installer and both bundled programs before release.
+
+- Install Voice Call MCP with the native manager. Reuse an existing container engine and set the first dashboard password in the browser.
+- Create a separate Asterisk 22 phone server from Settings, check encrypted two-way audio and recover saved phone settings after a failed change. Existing phone servers stay under their owners’ control.
+- Check signed releases, schedule updates between calls and review storage in the dashboard. Keep data during removal or export it with a passphrase.
+
+- List each token’s permissions separately and keep Revoke on one line. Set reply times per agent, including options under a minute.
+
+- Edit one assistant’s name, voice, languages, greetings, disclosure and instructions on one page.
+- Review saved values, routing rules and individual phone changes before applying them. Credentials remain hidden.
+
+- Apply saved phones and routing from Phone server/PBX, verify the Asterisk revision and retry failed reloads from the dashboard.
+- Link extensions to existing contacts or create a contact while adding a phone. Caller permissions remain separate.
+- Group MCP tokens, service limits and optional notifications by agent. Show connection instructions when issuing a token.
+- Show the saved outgoing gateway policy and play a short beep before accepting a voicemail message.
+
+- Keep active dashboard sessions signed in and show validation errors beside the affected fields.
+- Group instructions, schedules, voicemail and voice settings under Settings. Save PBX changes for setup, accept reachable IPv4 addresses and avoid shared setup usernames.
+- Match inside or outside schedules by priority. Route unknown calls to voicemail or the assistant, select any free eligible gateway and override currency and domestic prefix per gateway.
+- Show Android and landline setup after saving. Allow a one-hour or unlimited system call cap and require a confirmed request for each listening invitation.
+
+- Start the [standard bridge](docs/local-dashboard.md) before adding a phone server. Create the
+  first administrator password in the browser and import a previous installation into an empty
+  data directory with `npm run import`.
+- Create reusable voice presets and named assistants. Assign a shared assistant, choose one per
+  gateway or override it for a scheduled rule. Each call keeps its initial voice and guidance.
+- Inspect gateway setup values, track manual confirmation separately from registration and
+  renumber phones without losing routes. New extensions require explicit calling permissions.
+- Check phone revisions on connection and pause new bridge calls when the phone server
+  has a different configuration. Record failed installation attempts for review and retry.
+- Store phone revisions, contacts, expected numbers and call history as linked SQLite records.
+  Call content and call history have separate retention settings. Both keep records indefinitely
+  until the administrator chooses a limit.
+
+- Issue scoped MCP bearer tokens in Agent connections and revoke each client independently.
+  The dashboard stores an administrator password verifier and lets you rotate it from Dashboard
+  access. Agent notification subscriptions and transcript sharing are independent of MCP access.
+
+- The [dashboard](docs/dashboard.md) now shows live call activity, named phones, searchable
+  history and update checks. Add an expected call, preview routing and manage access per number.
+  **Upgrade note** — starting the dashboard adopts the trusted list and existing prompt files
+  into SQLite. Manage them there from then on. Dashboard preferences override earlier file
+  values and can take effect while idle. Internal caller ID follows the assistant name when blank.
+
+- Save reusable schedules and choose incoming rules and screening per gateway. Filter history by
+  gateway and test outgoing prices without placing calls. Manage several Android or landline
+  gateways, their limits, SIP providers, extensions and assistant notifications in the dashboard.
+  The first equipment edit stages a private SQLite profile. [Apply it on the host](docs/dashboard-settings.md)
+  and install the matching Asterisk configuration. Existing file-based installations keep working.
+- **Upgrade note** — transfers now require a selected phone. If you relied on an implicit
+  extension, choose one in **Settings → Call transfers** before using transfers, live listening
+  or ringing before voicemail.
+- Add or edit an expected call for an entire contact. The phrase is optional for manual requests.
+  The call database now uses schema 8. Automated return calls still require a phrase.
+- Choose the date format, speaking voice and conversation languages in **Settings**.
+  On Linux, private LAN access works on all channels with a password. The local minimum
+  is 12 characters, or 16 with an HTTPS proxy. Every release channel uses the same first-time sign-in.
 - Bridge images built by the updater can read their application files even under a restrictive umask.
 
 - [Set up the bridge in a browser or terminal](docs/setup.md#guided-setup). Both interfaces resume

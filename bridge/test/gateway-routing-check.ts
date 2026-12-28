@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { testDataDir } from './test-data.ts';
 import type { Ari } from '../src/ari.ts';
-import { availableGateways, chooseGateway, readGateways } from '../src/gateways.ts';
+import { availableGateways, chooseGateway, gatewayCurrency, readGateways } from '../src/gateways.ts';
 
 const destination = '+12025550123';
 const defaults = {
@@ -28,6 +28,15 @@ assert.equal(tie.reason, 'primary_tie');
 assert.equal((await preview({ MCP_ANDROID_RATES: '1:0', MCP_LANDLINE_RATES: '' })).rate?.perMinute, 0);
 const unpriced = { MCP_ANDROID_RATES: '', MCP_LANDLINE_RATES: '' };
 await assert.rejects(preview(unpriced), /matching price/);
+const free = await preview({ ...unpriced, MCP_GATEWAY_MODE:'any', MCP_ANDROID_ENABLED:'false' });
+assert.equal(free.line.id,'landline');
+assert.equal(free.reason,'any_available');
+const currencies = readGateways(defaults);
+currencies.lines[1].currency = 'GBP';
+assert.equal(gatewayCurrency(currencies.lines[1],currencies),'GBP');
+assert.equal(gatewayCurrency(currencies.lines[0],currencies),currencies.currency);
+assert.equal(chooseGateway(destination,currencies,currencies.lines).reason,'preferred_currency');
+assert.throws(()=>chooseGateway(destination,{...currencies,fixed:''},currencies.lines),/different currencies/);
 const fallback = { ...unpriced, MCP_GATEWAY_FALLBACK: 'landline' };
 assert.equal((await preview(fallback)).reason, 'unpriced_fallback');
 await assert.rejects(preview({ ...fallback, MCP_LANDLINE_BLOCK_COUNTRIES: '1' }), /fallback/);

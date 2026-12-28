@@ -63,7 +63,9 @@ SQLite recovery files. It checks the exact running image, ARI health and expecte
 calls. Docker Desktop's local mock and tunnel containers restart as needed to share the new bridge network.
 Avoid editing application data or starting Compose from another console while an update is in progress.
 
-A failed health or data check restores the previous image and data, then verifies the restored bridge.
+A failed health or data check restores the previous image and application data, then verifies the
+restored bridge. The private administrator and MCP access database retains password changes
+and revocations through recovery.
 Temporary recovery copies are removed after verification. If recovery cannot finish, the updater reports the
 recovery path and previous image ID and leaves `data/.update-maintenance` in place. The marker also records
 the snapshot and image once a recovery copy is ready. Keep the snapshot until the previous image and data are

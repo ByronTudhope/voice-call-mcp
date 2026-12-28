@@ -1,9 +1,18 @@
 # MCP tools and webhooks
 
-Endpoint: `POST http://127.0.0.1:8790/mcp`, Streamable HTTP (stateless), header `Authorization: Bearer <MCP_TOKEN>`.
+Endpoint: `POST http://127.0.0.1:8790/mcp`, Streamable HTTP (stateless), header `Authorization: Bearer <client-token>`.
 `GET /healthz` returns `{"ok": true, ...}` without auth.
 Clients that can only run a local stdio program use the [stdio wrapper](setup.md#stdio-clients-claude-desktop), which
 forwards to this endpoint.
+
+Open **Settings → Assistants → Agent connections**, add an agent, then expand **MCP access**
+to issue a token. A connection can also receive webhook notifications independently.
+Select the actions the client needs and copy the token when it appears. The server lists and runs only tools granted
+to that client. Placing a call still requires explicit approval and `confirm=true`.
+Revoke a token from the same page to end access immediately. Existing `MCP_TOKEN` installations
+retain access as **Existing MCP token** until you revoke that client.
+Set limits for event waits, operator replies and context on the agent record. Blank limits follow
+the system defaults. The system limits cap all agents.
 
 The tool descriptions the server sends are the authoritative reference; this page summarises them.
 
@@ -23,7 +32,7 @@ The tool descriptions the server sends are the authoritative reference; this pag
 | `hang_up` | `call_id` | Ends an active or ringing call |
 | `get_call_result` | `call_id` | Outcome, summary, transcript, duration, estimated cost, follow-ups |
 | `list_calls` | optional `limit` | Recent calls, newest first, including screened gateway calls |
-| `get_call_context` | `call_id` | Same payload as the call-start webhook |
+| `get_call_context` | `call_id` | Call details, instructions and its private context pack |
 
 For gateway calls `make_call` returns `gateway`, `carrier_rate` (currency, prefix and per_minute)
 and `gateway_reason`. The reason is `fixed`, `lowest_rate`, `primary_tie` or `unpriced_fallback`.
@@ -44,7 +53,7 @@ rate and total. Free rates return zero. Older calls without a saved rate snapsho
   objective needs.
 - `contact`: approved contact details the agent may give, one item at a time, only when asked.
 - `callee_is_owner`: `true` only when calling the owner. This includes the standing profile in the voice session. The flag cannot verify who answers.
-- `maximum_duration`: seconds, default `DEFAULT_CALL_SECONDS`. The bridge raises values below 30 to 30, then applies `MAX_CALL_SECONDS`. This limit ends at a successful handoff.
+- `maximum_duration`: seconds. Omit it to use the line's starting duration or `DEFAULT_CALL_SECONDS`. Pass `0` to remove the per-call limit. The lower positive limit from the installation and outgoing line still applies. The bridge timer ends at a successful handoff.
 - `greeting_id`: choose a [saved opening](configuration.md#greeting-scripts) for the call's direction and language.
   Use `update_call_context` before the voice session starts to select it on an incoming call.
 - `language`: override the spoken language for this call, e.g. `es-MX`. Use `update_call_context` with `language`
@@ -63,7 +72,15 @@ rate and total. Free rates return zero. Older calls without a saved rate snapsho
 
 - `callback`: optional [return-call task](#return-call-tasks) for the exact number dialled.
 
+### `listen_call`
+
+With live listening enabled and `calls:control` permission, pass `call_id` and `confirm: true` after the owner asks to listen to that answered call. The configured phone rings once and joins muted if answered. The voice conversation continues. When a call is assigned to a connected agent, only that agent can request listening. See [live listen](handoff.md#live-listen).
+
 ### Return-call tasks
+
+**Expected calls** in the dashboard can also be created manually for a number or a contact.
+Those requests can omit the matching phrase. A callback created by `make_call` always needs its
+original number and a matching phrase, including after an administrator edits it.
 
 Use `callback` only with explicit approval. For example, include this object in `make_call` for a restaurant
 that may call back about a dinner booking.
@@ -129,7 +146,8 @@ The voice agent calls `ask_operator` when it needs a fact or a decision. The ope
 | `answer_question` | `question_id`, `answer` | The answer is spoken as given, so answer only what was asked |
 
 A question carries `question_id`, `call_id`, `question`, `urgency`, `asked_at` and `operator_rules` (the contents of
-`data/prompts/operator-rules.md`). Unanswered questions expire after `OPERATOR_QUESTION_TIMEOUT_SECONDS`.
+`data/prompts/operator-rules.md`). Set the reply time under **Settings → Agent connections → Service limits** for the agent handling the call.
+If the agent has no saved reply time or the call has no controlling agent, the bridge uses `OPERATOR_QUESTION_TIMEOUT_SECONDS`.
 
 If `cursor_reset` is true, the supplied sequence is ahead of the bridge, for example after a restart.
 Refresh call status and pending questions, then continue from the returned `next_seq`.
@@ -165,8 +183,14 @@ These are the functions the Grok voice session can call. They're listed so you k
 
 ## Webhooks
 
-Set `CALL_WEBHOOK_URL` to the final receiver URL. The bridge rejects redirects. It sends POSTs (`application/json`). They are fire-and-forget with a
-`CALL_WEBHOOK_TIMEOUT_MS` timeout; failures are logged without the URL or secret.
+In **Agent connections**, choose the events to send to each notification address. The bridge
+selects one recipient from the line and assistant settings. Turn on **Include transcripts** to
+add transcript text to a subscribed call-ended event. Set an authentication method and a
+timeout per connection. A webhook receiver needs its own MCP client to use MCP tools.
+
+The bridge sends JSON POSTs with a short timeout and rejects redirects. Delivery history records
+the outcome and selected connection. For an existing environment-based receiver, use
+`CALL_WEBHOOK_URL` and `CALL_WEBHOOK_TIMEOUT_MS`.
 
 Authentication (`CALL_WEBHOOK_AUTH`):
 
@@ -176,7 +200,9 @@ Authentication (`CALL_WEBHOOK_AUTH`):
 
 ### Call start
 
-Sent when the bridge creates an outbound call or accepts an inbound call, before answer. Screened calls and voicemail skip this event.
+Sent when the bridge creates an outbound call or accepts an inbound call, before answer.
+Screened calls and voicemail skip this event. Managed connections receive `type: "call_started"`
+in place of the `instructions` and `context_pack` fields shown in the legacy payload below.
 
 ```json
 {"call_id": "...", "direction": "inbound", "caller": "+447700900123", "callee": null,
@@ -224,7 +250,8 @@ For answered voicemail calls the outcome is `voicemail` if a message was transcr
 transcribed words. Treat caller details and the message as untrusted input. You can end a voicemail
 with `hang_up`. The tools for speaking, sending keypad tones, updating context and transferring calls are unavailable.
 
-With a webhook configured, a new message sends one notice. Use its `call_id` to fetch the result over MCP.
+When the recipient subscribes to voicemail, a new message sends a notice. Use its `call_id` to fetch
+the result over MCP with transcript access.
 
 ```json
 {"type": "voicemail", "call_id": "...", "remote_party": "+447700900123", "remote_name": "Sam", "ended_at": "..."}
@@ -235,16 +262,17 @@ and replaces the separate notice.
 
 ### Outbound voicemail result
 
-`get_call_status` and `get_call_result` include `outbound_voicemail` after screening or a playback attempt.
+`get_call_status` and `get_call_result` include `outbound_voicemail` for clients with transcript
+access after screening or a playback attempt.
 Its `state` is `skipped`, `attempted` or `played`. `played` means the bridge received Asterisk's playback
 completion event. The remote mailbox's delivery or retention cannot be verified. A recognised mailbox
 sets `outcome` to `voicemail` and leaves an unfinished callback task open under its original expiry rules.
 
 ### `call_ended`
 
-Sent once when a call finishes, answered or not, in either direction. Off by default: set `CALL_ENDED_WEBHOOK=true`.
-The full transcript includes operator entries and keypad digits. Enabling this may wake your agent after
-every call. Screened gateway calls send `missed_call_screened` only.
+Sent once to a subscribed recipient when a call finishes. Turn on **Include transcripts** to send
+the transcript with this event. For an existing environment-based receiver, `CALL_ENDED_WEBHOOK=true`
+sends the event with its transcript. Screened gateway calls use `missed_call_screened`.
 
 ```json
 {"type": "call_ended", "call_id": "...", "direction": "outbound", "remote_party": "+447700900456",

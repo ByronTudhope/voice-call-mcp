@@ -9,6 +9,7 @@ import type { MediaConn } from '../src/media.ts';
 import { testDataDir } from './test-data.ts';
 
 process.env.DATA_DIR = testDataDir();
+process.env.HANDOFF_TARGET = '1006';
 process.env.GROK_MODE = 'mock';
 process.env.LIVE_LISTEN_ENABLED = 'true';
 process.env.DISCLOSURE_GREETING = 'true';
@@ -56,12 +57,12 @@ class FakeAri extends EventEmitter {
   async req(method: string, path: string) { this.events.push(method + ' ' + path); }
 }
 
-async function setup(mode: 'warm' | 'cold' | undefined, callback = false) {
+async function setup(mode: 'warm' | 'cold' | undefined, callback = false, maxDurationSec?: number) {
   const before = voiceSessions.length;
   const ari = new FakeAri();
   const manager = new CallManager(ari as unknown as Ari);
   const rec = await manager.makeCall({
-    destination: '1001', objective: 'Synthetic service request', confirm: true, handoffOnHuman: mode,
+    destination: '1001', objective: 'Synthetic service request', confirm: true, handoffOnHuman: mode, maxDurationSec,
     callback: callback ? { purpose: 'service request', permitted_actions: ['confirm'], constraints: 'No charges' } : undefined,
     ...(callback && { outboundVoicemail: { name: 'Synthetic', reason: 'Please call back', callbackNumber: '+447700900004' } }),
   });
@@ -104,7 +105,7 @@ try {
   }
   {
     const f = await setup(undefined);
-    assert.equal(f.ari.originated.length, 2, 'normal live listen is unchanged');
+    assert.equal(f.ari.originated.length, 1, 'enabled listening never rings automatically');
     assert(f.primary.sent.some(event => event.item?.type === 'force_message'));
     await f.manager.shutdown();
   }
@@ -197,6 +198,30 @@ try {
 
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
+    const previous = config.maxCallSeconds;
+    try {
+      config.maxCallSeconds = 0;
+      for (const mode of [undefined, 'warm'] as const) {
+        const f = await setup(mode, false, 0);
+        assert.equal(f.rec.maxDurationSec, 0);
+        mock.timers.tick(3_600_000);
+        assert.equal(f.rec.status, 'answered');
+        assert.equal(f.rec.endReason, undefined);
+        assert.equal(f.ari.originated.length, 1);
+        await f.manager.shutdown();
+      }
+      config.maxCallSeconds = 120;
+      const capped = await setup(undefined, false, 0);
+      assert.equal(capped.rec.maxDurationSec, 120);
+      await capped.manager.shutdown();
+      const short = await setup(undefined, false, 8);
+      assert.equal(short.rec.maxDurationSec, 8);
+      mock.timers.tick(8_000);
+      assert.equal(short.rec.endReason, 'max_duration');
+      await short.manager.shutdown();
+    } finally {
+      config.maxCallSeconds = previous;
+    }
     for (const text of ['', 'Your call is important. Please wait.', 'This mailbox is full.']) {
       const f = await setup('warm');
       if (text) f.transcript(text);

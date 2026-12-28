@@ -28,7 +28,24 @@ RELEASE = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-beta(?:[.-](\d+))?)?")
 MARKER = ".update-maintenance"
 DATABASE = "voice.sqlite"
 SQLITE_FILES = (DATABASE, f"{DATABASE}-wal", f"{DATABASE}-journal", f"{DATABASE}-shm")
+ACCESS_FILES = ("access.sqlite", "access.sqlite-wal", "access.sqlite-journal", "access.sqlite-shm")
+STATUS_SOCKET = ".update-status.sock"
 STATUS_REQUEST = """
+import { createConnection } from 'node:net';
+import { join } from 'node:path';
+const localStatus = await new Promise((resolve,reject) => {
+  const socket = createConnection(join(process.env.DATA_DIR || '/data', '.update-status.sock'));
+  let data = '';
+  socket.setTimeout(3800, () => socket.destroy(new Error('Maintenance status timed out')));
+  socket.setEncoding('utf8');
+  socket.on('data', chunk => data += chunk);
+  socket.on('end', () => resolve(data));
+  socket.on('error', error => error.code === 'ENOENT' ? resolve(null) : reject(error));
+});
+if (localStatus !== null) {
+  console.log(JSON.stringify(JSON.parse(localStatus)));
+  process.exit(0);
+}
 const host = process.env.MCP_LISTEN_HOST || '127.0.0.1';
 const local = ['0.0.0.0', '::'].includes(host) ? '127.0.0.1' : host;
 const address = local.includes(':') ? `[${local}]` : local;
@@ -277,7 +294,8 @@ class Project:
 
 def copy_data(data, saved, migrating):
     if migrating:
-        shutil.copytree(data, saved, symlinks=True, ignore=shutil.ignore_patterns(MARKER))
+        ignored = shutil.ignore_patterns(MARKER, STATUS_SOCKET, *ACCESS_FILES)
+        shutil.copytree(data, saved, symlinks=True, ignore=ignored)
     else:
         saved.mkdir()
         for name in SQLITE_FILES:
@@ -289,7 +307,7 @@ def copy_data(data, saved, migrating):
 def restore_data(data, saved, migrating):
     if migrating:
         for path in data.iterdir():
-            if path.name == MARKER:
+            if path.name == MARKER or path.name in ACCESS_FILES:
                 continue
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)

@@ -48,6 +48,6 @@ services:
       - -R
       - 127.0.0.1:9099:127.0.0.1:9099
       - -l
-      - "${PBX_SSH_USER:-voice-tunnel}"
+      - "${PBX_SSH_USER-voice-tunnel}"
       - --
       - "${PBX_SSH_HOST:?Set PBX_SSH_HOST in .env}"

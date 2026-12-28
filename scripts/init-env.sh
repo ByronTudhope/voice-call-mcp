@@ -9,10 +9,21 @@ if [ "$(id -u)" = 0 ]; then
   echo "Run init-env.sh as the non-root account that will manage the bridge." >&2
   exit 1
 fi
-[ -f .env ] || cp .env.example .env
+fresh=false
+if [ ! -f .env ]; then
+  cp .env.example .env
+  fresh=true
+fi
 chmod 600 .env
 if [ -s .env ] && [ -n "$(tail -c 1 .env)" ]; then printf '\n' >> .env; fi
 gen() { openssl rand -hex 24; }
+if [ "$fresh" = true ] && ! grep -q '^ARI_USER=' .env; then
+  printf '%s\n' 'ARI_USER=' >> .env
+fi
+if grep -qx 'ARI_USER=' .env; then
+  VAL="bridge-$(openssl rand -hex 6)" perl -i -pe 's/^ARI_USER=$/ARI_USER=$ENV{VAL}/' .env
+  echo 'generated ARI_USER'
+fi
 for key in ARI_PASSWORD MEDIA_WS_PASSWORD MCP_TOKEN SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD ANDROID_GW_PASSWORD HT813_GW_PASSWORD; do
   grep -qE "^${key}=" .env || echo "${key}=" >> .env   # key added by a newer .env.example
   if grep -qE "^${key}=$" .env; then

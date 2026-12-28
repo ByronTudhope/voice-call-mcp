@@ -1,6 +1,6 @@
 // Trusted incoming numbers: caller ID -> who it is and whether it is the owner.
-// The file (default prompts/trusted-callers.json, container /prompts/trusted-callers.json) is re-read on
-// every inbound call. It holds personal numbers, so it is gitignored and numbers are only ever logged masked.
+// Each lookup reads current caller access from SQLite once the dashboard has
+// adopted the list. CLI-only installations can still maintain the source file.
 import { editable } from './store.ts';
 import { config } from './config.ts';
 
@@ -28,8 +28,8 @@ export function maskNumber(n: string): string {
   return d.length <= 4 ? '*'.repeat(d.length) : `${d.slice(0, d.startsWith('+') ? 4 : 0)}${'*'.repeat(Math.max(0, d.length - (d.startsWith('+') ? 4 : 0) - 3))}${d.slice(-3)}`;
 }
 
-/** Fresh read each time. Returns null when the file is missing/unreadable/invalid (caller logs a warning). */
-export function loadTrustedCallers(): TrustedCaller[] | null {
+/** Fail closed if the list is missing, unreadable or invalid. */
+export function loadTrustedCallers({ reportFailure = true } = {}): TrustedCaller[] | null {
   try {
     const j = JSON.parse(editable('trusted')?.text ?? '');
     const arr: any[] = Array.isArray(j) ? j : Array.isArray(j?.callers) ? j.callers : [];
@@ -37,7 +37,7 @@ export function loadTrustedCallers(): TrustedCaller[] | null {
       number: String(e.number), name: String(e.name ?? ''), is_owner: e.is_owner === true, note: e.note ? String(e.note) : undefined,
     }));
   } catch {
-    console.warn('[callers] Cannot read trusted callers. No caller is trusted.');
+    if (reportFailure) console.warn('[callers] Cannot read trusted callers. No caller is trusted.');
     return null;
   }
 }

@@ -1,48 +1,443 @@
-# Manual builds use the repository's GHCR path. Enable the push input to publish the image.
 name: Docker image
 
 on:
   workflow_dispatch:
     inputs:
       push:
-        description: Push the image to ghcr.io (otherwise build only)
+        description: Push the bridge image to ghcr.io
         type: boolean
         default: false
-  # push:
-  #   tags: ['v*']
+      publish:
+        description: Publish a versioned release with signed metadata and native installers
+        type: boolean
+        default: false
+      channel:
+        description: Release channel
+        type: choice
+        options: [stable, beta, development]
+        default: development
+      version:
+        description: Bridge release version, without the v prefix
+        type: string
+        default: ''
+      manager_version:
+        description: Native manager version, or blank to use the bridge version
+        type: string
+        default: ''
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: docker-distribution-${{ inputs.publish && inputs.version || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
-  image:
-    runs-on: ubuntu-latest
+  release-policy:
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      manager_version: ${{ steps.release.outputs.manager_version }}
+      signed_native: ${{ steps.release.outputs.signed_native }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: manager/go.mod
+          cache: false
+      - name: Verify release tools
+        working-directory: manager
+        run: go test ./release/...
+      - id: release
+        name: Validate the release version and tested commit
+        shell: bash
+        working-directory: manager
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+          MANAGER_VERSION: ${{ inputs.manager_version || inputs.version }}
+          VOICE_RELEASE_KEY: ${{ vars.VOICE_RELEASE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL:$GITHUB_REF" in
+            stable:refs/heads/main|beta:refs/heads/development|development:refs/heads/development) ;;
+            *) echo "::error::Publish stable from main and beta or development from development."; exit 1 ;;
+          esac
+          go run ./release/cmd/manifest version -channel "$CHANNEL" -version "$VERSION"
+          if [[ "$VERSION" == *+* || ! "$MANAGER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|dev)\.[0-9]+)?$ ]]; then
+            echo "::error::Use package-compatible versions without build metadata."
+            exit 1
+          fi
+          if [[ ! "$VOICE_RELEASE_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+            echo "::error::Set VOICE_RELEASE_KEY to the base64 trusted Ed25519 public key."
+            exit 1
+          fi
+          if [[ "$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch="$GITHUB_REF_NAME" -f event=push -f status=success \
+            --jq '.workflow_runs | any(.conclusion == "success")')" != true ]]; then
+            echo "::error::The selected commit needs a successful CI run."
+            exit 1
+          fi
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::A release already exists for this version."
+            exit 1
+          fi
+          signed_native=1
+          if [[ "$CHANNEL" == development ]]; then signed_native=0; fi
+          {
+            printf 'version=%s\n' "$VERSION"
+            printf 'manager_version=%s\n' "$MANAGER_VERSION"
+            printf 'signed_native=%s\n' "$signed_native"
+          } >> "$GITHUB_OUTPUT"
+
+  packages:
+    if: inputs.publish
+    needs: release-policy
+    permissions:
+      contents: read
+      actions: read
+    environment: ${{ needs.release-policy.outputs.signed_native == '1' && format('signing-{0}', matrix.platform == 'darwin' && 'macos' || matrix.platform) || 'unsigned-build' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux, arch: amd64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { platform: darwin, arch: amd64, runner: macos-15-intel }
+          - { platform: darwin, arch: arm64, runner: macos-15 }
+          - { platform: windows, arch: amd64, runner: windows-2025 }
+          - { platform: windows, arch: arm64, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.release-policy.outputs.manager_version }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      VOICE_RELEASE_KEY: ${{ vars.VOICE_RELEASE_KEY }}
+      VOICE_REQUIRE_SIGNING: ${{ needs.release-policy.outputs.signed_native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: manager/go.mod
+          cache: false
+      - name: Install Linux packaging tools
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm gnupg
+      - name: Build Linux packages
+        if: matrix.platform == 'linux'
+        shell: bash
+        env:
+          LINUX_SIGNING_PRIVATE_KEY: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.LINUX_SIGNING_PRIVATE_KEY || '' }}
+          LINUX_SIGNING_KEY: ${{ vars.LINUX_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          bash manager/release/build-native.sh linux "$VERSION" "$TARGET_ARCH" "$RUNNER_TEMP/packages"
+          stem="$RUNNER_TEMP/packages/voice-call-manager_${VERSION}_linux_${TARGET_ARCH}"
+          test -s "$stem.deb"
+          test -s "$stem.rpm"
+          if [[ "$VOICE_REQUIRE_SIGNING" == 1 ]]; then test -s "$stem.deb.asc"; fi
+      - name: Install the pinned Sparkle framework
+        if: matrix.platform == 'darwin' && needs.release-policy.outputs.signed_native == '1' && vars.SPARKLE_PUBLIC_ED_KEY != ''
+        shell: bash
+        env:
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SPARKLE_PUBLIC_ED_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+            echo "::error::Configure the base64 Sparkle public key."
+            exit 1
+          fi
+          sparkle_dir="$RUNNER_TEMP/voice-sparkle"
+          mkdir "$sparkle_dir"
+          archive="$sparkle_dir/Sparkle.zip"
+          # Digest from the upstream 2.11.1 Package.swift binary target.
+          digest=a2117a9371eae8058cee212525e16c0613b553ab068e66e70642e3b0a3ef9628
+          curl --fail --silent --show-error --location --retry 2 --proto '=https' --proto-redir '=https' \
+            'https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-for-Swift-Package-Manager.zip' \
+            --output "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
+          ditto -x -k "$archive" "$sparkle_dir"
+          rm "$archive"
+          framework=$(find "$sparkle_dir" -type d -name Sparkle.framework -print)
+          test -d "$framework"
+          lipo -verify_arch arm64 x86_64 "$framework/Sparkle"
+          printf 'SPARKLE_FRAMEWORK_PATH=%s\n' "$framework" >> "$GITHUB_ENV"
+      - name: Build macOS packages
+        if: matrix.platform == 'darwin'
+        shell: bash
+        env:
+          MACOS_SIGNING_P12: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.MACOS_SIGNING_P12 || '' }}
+          MACOS_SIGNING_PASSWORD: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.MACOS_SIGNING_PASSWORD || '' }}
+          MACOS_NOTARY_KEY: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.MACOS_NOTARY_KEY || '' }}
+          MACOS_NOTARY_KEY_ID: ${{ vars.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ vars.MACOS_NOTARY_ISSUER }}
+          MACOS_APPLICATION_IDENTITY: ${{ vars.MACOS_APPLICATION_IDENTITY }}
+          MACOS_INSTALLER_IDENTITY: ${{ vars.MACOS_INSTALLER_IDENTITY }}
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ needs.release-policy.outputs.signed_native == '1' && vars.SPARKLE_PUBLIC_ED_KEY != '' && secrets.SPARKLE_PRIVATE_ED_KEY || '' }}
+          RELEASE_VERSION: ${{ needs.release-policy.outputs.version }}
+        run: |
+          set -euo pipefail
+          export VOICE_RELEASE_REPOSITORY="$GITHUB_REPOSITORY" VOICE_RELEASE_TAG="v$RELEASE_VERSION"
+          if [[ -n "${SPARKLE_FRAMEWORK_PATH:-}" ]]; then
+            : "${SPARKLE_PRIVATE_ED_KEY:?Configure the separate Sparkle private signing key}"
+          else
+            unset SPARKLE_PUBLIC_ED_KEY SPARKLE_PRIVATE_ED_KEY
+          fi
+          bash manager/release/build-native.sh darwin "$VERSION" "$TARGET_ARCH" "$RUNNER_TEMP/packages"
+          stem="$RUNNER_TEMP/packages/voice-call-manager_${VERSION}_darwin_${TARGET_ARCH}"
+          test -s "$stem.pkg"
+          test -s "$stem.dmg"
+          if [[ -n "${SPARKLE_FRAMEWORK_PATH:-}" ]]; then test -s "$stem.pkg.sparkle.xml"; fi
+      - name: Install WiX
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          dotnet tool install wix --version 6.0.2 --tool-path "$env:RUNNER_TEMP\voice-wix"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install WiX.' }
+          "$env:RUNNER_TEMP\voice-wix" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build Windows installer
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $stage = $env:VOICE_REQUIRE_SIGNING -eq '1'
+          $folder = if ($stage) { 'signpath-input' } else { 'packages' }
+          & manager/packaging/build-windows.ps1 -Version $env:VERSION -Arch $env:TARGET_ARCH -OutputDir "$env:RUNNER_TEMP\$folder" -StageForSignPath:$stage
+      - name: Stage the unsigned installer for SignPath
+        if: matrix.platform == 'windows' && needs.release-policy.outputs.signed_native == '1'
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signpath-input-${{ matrix.arch }}
+          path: ${{ runner.temp }}/signpath-input/*.msi
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the manager, tray and MSI
+        if: matrix.platform == 'windows' && needs.release-policy.outputs.signed_native == '1'
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(env.VERSION) }}
+            arch: ${{ toJSON(matrix.arch) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: ${{ runner.temp }}/signpath-output
+      - name: Verify the signed Windows installer and both executables
+        if: matrix.platform == 'windows' && needs.release-policy.outputs.signed_native == '1'
+        shell: pwsh
+        run: |
+          $package = "$env:RUNNER_TEMP\signpath-output\voice-call-manager_$($env:VERSION)_windows_$($env:TARGET_ARCH).msi"
+          & manager/release/verify-windows.ps1 -Package $package -Version $env:VERSION
+          $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\packages"
+          Move-Item -LiteralPath $package -Destination $out.FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manager-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages/voice-call-manager_*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  linux-repositories:
+    if: inputs.publish && needs.release-policy.outputs.signed_native == '1'
+    needs: [release-policy, packages]
+    environment: signing-linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: manager-linux-*
+          path: ${{ runner.temp }}/linux-packages
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Install Linux repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils createrepo-c gnupg rpm
+      - name: Build and verify signed APT and RPM repositories
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          LINUX_SIGNING_KEY: ${{ vars.LINUX_SIGNING_KEY }}
+          LINUX_SIGNING_PRIVATE_KEY: ${{ secrets.LINUX_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export GNUPGHOME
+          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/voice-linux-repos.XXXXXX")"
+          trap 'gpgconf --kill all >/dev/null 2>&1 || true; rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s' "$LINUX_SIGNING_PRIVATE_KEY" | base64 --decode | gpg --batch --import
+          unset LINUX_SIGNING_PRIVATE_KEY
+          gpg --batch --list-secret-keys "$LINUX_SIGNING_KEY" >/dev/null
+          bash manager/packaging/build-linux-repos.sh "$CHANNEL" "$RUNNER_TEMP/linux-packages" "$RUNNER_TEMP/linux-repositories"
+          repo="$RUNNER_TEMP/linux-repositories/$CHANNEL"
+          key="$repo/apt/voice-call-mcp.gpg"
+          gpgv --keyring "$key" "$repo/apt/dists/$CHANNEL/InRelease"
+          for arch in amd64 arm64; do test -s "$repo/apt/dists/$CHANNEL/main/binary-$arch/Packages.gz"; done
+          for arch in x86_64 aarch64; do
+            metadata="$repo/rpm/$arch/repodata/repomd.xml"
+            gpgv --keyring "$key" "$metadata.asc" "$metadata"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-package-repositories-${{ inputs.channel }}
+          path: ${{ runner.temp }}/linux-repositories
+          if-no-files-found: error
+          retention-days: 5
+
+  image:
+    needs: [release-policy, packages]
+    if: ${{ always() && !cancelled() && (!inputs.publish || (needs.release-policy.result == 'success' && needs.packages.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'workflow_dispatch' || inputs.push
+        if: inputs.push || inputs.publish
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ github.token }}
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/${{ github.repository }}   # metadata-action lowercases the name
+          images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.push) }}
-            type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+            type=raw,value=${{ needs.release-policy.outputs.version || 'unpublished' }},enable=${{ inputs.publish }}
+            type=semver,pattern={{version}},enable=${{ !inputs.publish }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !inputs.publish }}
+            type=raw,value=latest,enable=${{ !inputs.publish && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.push)) }}
+            type=sha,enable=${{ !inputs.publish }}
+      - id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: bridge
+          context: .
+          file: manager/release/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'workflow_dispatch' || inputs.push }}
+          push: ${{ inputs.push || inputs.publish }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  publish:
+    if: ${{ always() && !cancelled() && inputs.publish && needs.release-policy.result == 'success' && needs.packages.result == 'success' && needs.image.result == 'success' && (inputs.channel == 'development' || needs.linux-repositories.result == 'success') }}
+    needs: [release-policy, packages, linux-repositories, image]
+    environment: signing-manifest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: distribution-${{ needs.release-policy.outputs.version }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: manager/go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: manager-*
+          path: ${{ runner.temp }}/manager-packages
+          digest-mismatch: error
+      - name: Sign and verify the release metadata
+        shell: bash
+        working-directory: manager
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ needs.release-policy.outputs.version }}
+          MANAGER_VERSION: ${{ needs.release-policy.outputs.manager_version }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+          VOICE_RELEASE_KEY: ${{ vars.VOICE_RELEASE_KEY }}
+          VOICE_RELEASE_SIGNING_KEY: ${{ secrets.VOICE_RELEASE_SIGNING_KEY }}
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+        run: |
+          set -euo pipefail
+          go run ./release/cmd/manifest sign \
+            -channel "$CHANNEL" -version "$VERSION" -manager-version "$MANAGER_VERSION" \
+            -repository "$GITHUB_REPOSITORY" -commit "$GITHUB_SHA" \
+            -bridge-image "ghcr.io/${GITHUB_REPOSITORY,,}@$IMAGE_DIGEST" \
+            -compatibility ../bridge/update-compat.json \
+            -packages "$RUNNER_TEMP/manager-packages" -output "$RUNNER_TEMP/metadata"
+          unset VOICE_RELEASE_SIGNING_KEY
+          go run ./release/cmd/manifest verify -channel "$CHANNEL" \
+            -metadata "$RUNNER_TEMP/metadata" -packages "$RUNNER_TEMP/manager-packages"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.channel != 'development'
+        with:
+          name: linux-package-repositories-${{ inputs.channel }}
+          path: ${{ runner.temp }}/linux-repositories
+          digest-mismatch: error
+      - name: Publish the verified release
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ needs.release-policy.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          repository="$GITHUB_REPOSITORY"
+          if gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
+            echo "::error::A release already exists for this version."
+            exit 1
+          fi
+          if ! gh api "repos/$repository/git/ref/tags/$tag" >/dev/null 2>&1; then
+            gh api --method POST "repos/$repository/git/refs" \
+              -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          if [[ "$(gh api "repos/$repository/commits/$tag" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "::error::The version tag points to a different commit."
+            exit 1
+          fi
+          flags=()
+          latest=true
+          if [[ "$CHANNEL" != stable ]]; then flags+=(--prerelease); latest=false; fi
+          packages=()
+          while IFS= read -r -d '' asset; do packages+=("$asset"); done < <(
+            find "$RUNNER_TEMP/manager-packages" -type f -name 'voice-call-manager_*' ! -name '*.sparkle.xml' -print0
+          )
+          test "${#packages[@]}" -gt 0
+          if [[ "$CHANNEL" != development ]]; then
+            repos="$RUNNER_TEMP/voice-call-linux-$CHANNEL.tar.gz"
+            tar -czf "$repos" -C "$RUNNER_TEMP/linux-repositories" "$CHANNEL"
+            packages+=("$repos")
+          fi
+          gh release create "$tag" --repo "$repository" --verify-tag --draft --generate-notes \
+            --notes "[Code signing policy](https://github.com/$repository/blob/$tag/docs/code-signing.md)" \
+            --title "$tag" --latest=false "${flags[@]}" "${packages[@]}" \
+            "$RUNNER_TEMP/metadata/voice-call-manifest.json" "$RUNNER_TEMP/metadata/voice-call-manifest.ed25519"
+          gh release edit "$tag" --repo "$repository" --draft=false --latest="$latest"

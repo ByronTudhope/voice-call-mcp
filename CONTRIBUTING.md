@@ -11,6 +11,31 @@ Thanks for helping. Bug reports, docs fixes and small focused pull requests are 
 
 ## Development
 
+### Managed installation on macOS
+
+With Colima, the Docker CLI, Go, Node.js and the Xcode Command Line Tools installed,
+double-click [dev-mac.command](scripts/dev-mac.command) to build and open Voice Call MCP.
+Choose a password in the browser. For a phone server, use **Settings → Phone server/PBX →
+Create phone server**. Use the Mac’s LAN address for phones on the same network.
+Select the extension in **Overview** to see the address and sign-in details.
+
+The launcher runs the native manager under launchd for this login session. It uses the
+distribution image and stores a separate installation in
+`~/Library/Application Support/Voice Call MCP Development`. It imports no checkout data.
+Opening the launcher again starts the existing installation and opens the dashboard.
+
+Run `./scripts/dev-mac.command rebuild` to apply changes without opening a browser.
+Refresh your existing dashboard tab after the update. The launcher restarts the
+manager in place and checks that it owns the SIP port when a managed PBX is
+installed. If the address has changed, correct it under **Phone server/PBX**.
+Use `status` to see the dashboard address and `stop` to stop the installation.
+The build signs its release manifest with a new in-memory key and passes the signed
+files to the manager with `--release-dir`. This exercises installation and upgrades
+before publishing a release. GitHub downloads, native installer signing and menu bar
+installation require separate release testing.
+
+### Automated checks
+
 For offline checks, use the Node version in the [CI `bridge` job](.github/workflows/ci.yml).
 The isolated call suite uses the production Node version in the [bridge Dockerfile](bridge/Dockerfile).
 

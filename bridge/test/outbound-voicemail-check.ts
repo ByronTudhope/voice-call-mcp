@@ -9,6 +9,7 @@ import type { MediaConn } from '../src/media.ts';
 import { testDataDir } from './test-data.ts';
 
 process.env.DATA_DIR = testDataDir();
+process.env.HANDOFF_TARGET = '1006';
 process.env.GROK_MODE = 'mock';
 process.env.CALL_WEBHOOK_URL = '';
 process.env.LIVE_LISTEN_ENABLED = 'true';
@@ -97,7 +98,8 @@ async function setup(callbackTask = true, number: string | null = '+447700900004
   const ari = new FakeAri();
   const calls = new CallManager(ari as unknown as Ari);
   const rec = await calls.makeCall({ destination: '1001', objective: 'PRIVATE-OBJECTIVE', confirm: true,
-    callback: callbackTask ? { purpose: 'appointment', constraints: 'PRIVATE-LIMITS', permitted_actions: ['confirm'] } : undefined,
+    // Each case leaves its own open callback in the shared test database.
+    callback: callbackTask ? { purpose: 'appointment ' + before, constraints: 'PRIVATE-LIMITS', permitted_actions: ['confirm'] } : undefined,
     contextPack: 'PRIVATE-PACK', outboundVoicemail: { ...message, callbackNumber: number ?? undefined } });
   ari.emit('event', { type: 'StasisStart', args: ['outbound', rec.id], channel: { id: `out-${rec.id}` } });
   await tick();
@@ -208,7 +210,9 @@ try {
     f.transcript('Hello?');
     await sleep(420);
     assert.equal(f.rec.outboundVoicemail?.reason, 'human_answer');
-    assert.equal(f.ari.originated.length, 2, 'owner listen begins only after a likely human answer');
+    assert.equal(f.ari.originated.length, 1, 'a human answer does not ring the listening phone');
+    assert.equal(await f.calls.listen(f.rec.id, true), 'ringing');
+    assert.equal(f.ari.originated.length, 2);
     assert.equal(force(f.speaker())[0]?.item?.content[0].text, config.disclosure);
     await f.calls.shutdown();
   }

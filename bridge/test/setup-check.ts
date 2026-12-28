@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readEnv, updateEnv } from '../../scripts/env-file.ts';
 import { Setup, portFree } from '../../scripts/setup/core.ts';
 import { startWeb } from '../../scripts/setup/web.ts';
+import { provisionDashboardPassword } from '../src/access-store.ts';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-check-'));
 try {
@@ -18,7 +19,11 @@ try {
   const setup = new Setup(root);
   const state = setup.state();
   assert.equal(state.exists, false);
-  const values = { ...state.values, platform: 'Linux', HOST_LAN_IP: '192.168.1.22', OWNER_NAME: "D'Arcy" };
+  assert.equal(state.values.ARI_USER, '');
+  assert.equal(state.values.PBX_SSH_USER, '');
+  const values = { ...state.values, platform: 'Linux', HOST_LAN_IP: '203.0.113.22', ARI_USER:'synthetic-ari-user', OWNER_NAME: "D'Arcy" };
+  assert.throws(() => setup.save({ ...values, ARI_USER:'' }, state.revision), /ARI user/);
+  assert.throws(() => setup.save({ ...values, HOST_LAN_IP:'224.0.0.2' }, state.revision), /IPv4/);
   assert.throws(() => setup.save({ ...values, OWNER_TIMEZONE: 'Bad/Zone' }, state.revision));
   assert.throws(() => setup.save({ ...values, MCP_LISTEN_PORT: '8091' }, state.revision));
   assert.throws(() => setup.save({ ...values, DASHBOARD_PASSWORD: 'short' }, state.revision));
@@ -27,6 +32,8 @@ try {
   setup.save({ ...values, GROK_MODE: 'live', ENABLE_REAL_WORLD_DIALLING: 'true' }, state.revision);
   const original = readEnv(setup.file);
   assert.ok(original.MCP_TOKEN.length >= 32 && original.MEDIA_WS_PASSWORD && original.ARI_PASSWORD);
+  assert.equal(original.ARI_USER,'synthetic-ari-user');
+  assert.equal(original.HOST_LAN_IP,'203.0.113.22');
   assert.equal(original.OWNER_NAME, values.OWNER_NAME);
   assert.equal(original.GROK_MODE, 'mock');
   assert.equal(original.ENABLE_REAL_WORLD_DIALLING, 'false');
@@ -49,7 +56,14 @@ try {
   db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     INSERT INTO settings VALUES ('VOICE_LANGUAGE_POLICY', 'allowlist'), ('VOICE_LANGUAGES', 'fr'),
       ('INBOUND_VOICE_LANGUAGE', 'fr'), ('OUTBOUND_VOICE_LANGUAGE', 'fr');`);
+  db.exec(`CREATE TABLE documents (key TEXT PRIMARY KEY, value TEXT NOT NULL, managed INTEGER NOT NULL);
+    INSERT INTO documents VALUES ('dashboard-keys', '["AGENT_NAME"]', 1);
+    INSERT INTO settings VALUES ('AGENT_NAME', 'Dashboard name');
+    PRAGMA user_version=7;`);
   db.close();
+  const managed = setup.state();
+  assert.equal(managed.values.AGENT_NAME, 'Dashboard name');
+  assert.throws(() => setup.save({ ...managed.values, AGENT_NAME:'Other' }, managed.revision), /dashboard/);
   updateEnv(setup.file, { VOICE_LANGUAGE_POLICY: null, VOICE_LANGUAGES: null,
     INBOUND_VOICE_LANGUAGE: null, OUTBOUND_VOICE_LANGUAGE: 'fr-CA' });
   const resumed = setup.state();
@@ -58,10 +72,17 @@ try {
   assert.throws(() => setup.save({ ...resumed.values, INBOUND_VOICE_LANGUAGE: 'en' }, resumed.revision), /not permitted/);
   assert.equal(readEnv(setup.file).INBOUND_VOICE_LANGUAGE, undefined);
   const admin = 'synthetic-dashboard-test';
-  setup.save({ ...setup.state().values, platform: 'Docker Desktop', PBX_SSH_HOST: '192.168.1.26',
+  setup.save({ ...setup.state().values, platform: 'Docker Desktop', PBX_SSH_HOST: '198.51.100.26', PBX_SSH_USER:'synthetic-ssh',
     DASHBOARD_PASSWORD: admin }, setup.state().revision);
   assert.ok(!JSON.stringify(setup.state()).includes(admin));
   assert.ok(setup.state().guide.some(line => line.includes('compose.desktop-dashboard.yml')));
+  provisionDashboardPassword(path.join(root, 'data'), admin);
+  updateEnv(setup.file, { DASHBOARD_PASSWORD: null });
+  const secured = setup.state();
+  assert.ok(secured.guide.some(line => line.includes('compose.desktop-dashboard.yml')));
+  assert.ok(secured.guide.some(line => line.includes('Sign in to the dashboard')));
+  assert.ok(!secured.fields.some(field => field.key === 'DASHBOARD_PASSWORD'));
+  assert.throws(() => setup.save({ ...secured.values, DASHBOARD_PASSWORD:'synthetic-other-password' }, secured.revision), /Dashboard access/);
   assert.equal(after.EXTRA_SETTING, literal);
   assert.equal(fs.readFileSync(prompt, 'utf8'), 'custom');
   assert.throws(() => setup.enable('live', 'ENABLE LIVE VOICE', 'xai-synthetic-invalid'));

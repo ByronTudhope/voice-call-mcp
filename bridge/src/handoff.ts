@@ -1,4 +1,5 @@
 import type { Ari } from './ari.ts';
+import { playChannelTone } from './playback.ts';
 import type { CallStore } from './call-store.ts';
 import { BUSY_CAUSES, NOANSWER_CAUSES, type CallEvent, type Runtime, type HandoffInfo, type HandoffState } from './call-types.ts';
 import { assertHandoffModeAllowed, config, log, transfersEnabled, type HandoffMode } from './config.ts';
@@ -83,23 +84,33 @@ export class Handoffs {
   }
 
   /** The owner's existing leg can become a handoff. Missing this call never interrupts the agent. */
-  async startListening(rt: Runtime): Promise<void> {
-    if (rt.ended || rt.ending || rt.outboundAnswer?.active || rt.handoff || rt.rec.calleeIsOwner || rt.rec.remoteParty === config.handoffTarget) return;
+  async startListening(rt: Runtime): Promise<'ringing' | 'listening'> {
+    if (!config.liveListen || !config.handoffTarget) throw new Error('Live listening is disabled.');
+    if (maintenanceLocked()) throw new Error('Bridge is paused for an update.');
+    if (!this.host.ari.connected || !rt.bridgeId || !rt.mediaChannelId || rt.rec.status !== 'answered' ||
+        rt.ended || rt.ending || rt.aiDetached || rt.rec.voicemail || rt.rec.humanHandoffMode || rt.outboundAnswer?.active ||
+        rt.handoff || rt.rec.handoff || rt.rec.calleeIsOwner || rt.rec.remoteParty === config.handoffTarget) {
+      throw new Error('Live listening is unavailable for this call.');
+    }
+    if (rt.listenerRequested) throw new Error('A live-listening invitation was already sent for this call.');
+    rt.listenerRequested = true;
     const h: NonNullable<Runtime['handoff']> = { ownerChannelId: `listen-${rt.rec.id}`, listener: 'ringing' };
     rt.handoff = h;
     try {
       await this.dialOwner(rt);
     } catch {
       if (rt.handoff === h && h.listener === 'ringing') await this.dropListener(rt);
-      return;
+      throw new Error('Could not ring the listening phone.');
     }
     if (rt.ended || rt.handoff !== h || h.ownerGone) {
       await this.host.ari.hangup(h.ownerChannelId).catch(() => undefined);
+      throw new Error('The listening phone is no longer available for this call.');
     } else if (h.listener === 'ringing') {
       h.timer = setTimeout(() => {
         if (rt.handoff === h && h.listener === 'ringing') void this.dropListener(rt);
       }, (config.handoffRingSeconds + 5) * 1000);
     }
+    return h.listener === 'listening' ? 'listening' : 'ringing';
   }
 
   private async dropListener(rt: Runtime): Promise<void> {
@@ -324,7 +335,7 @@ export class Handoffs {
     rt.rec.summary ??= `${config.agentName} handed the call to ${config.ownerName} (${info.mode}).${info.brief ? ` Brief: ${info.brief}` : ''}`;
     this.emitHandoff(rt, 'connected');
     if (config.handoffConnectTone) {
-      void this.playConnectTone(h.ownerChannelId).catch(() => log('calls', `${rt.rec.id} handoff tone unavailable`));
+      void playChannelTone(this.host.ari, h.ownerChannelId, 'connect').catch(() => log('calls', `${rt.rec.id} handoff tone unavailable`));
     }
     if (info.mode === 'monitored') {
       this.host.operatorMessage(rt, `${config.ownerName} is now talking to the other person. You are a silent monitor: say nothing at all and call no tools, whatever is said, until the call ends.`);
@@ -334,20 +345,6 @@ export class Handoffs {
       await this.detachAi(rt, `Connected ${config.ownerName} with the other party; ${config.agentName} left the call`);
     }
     this.host.records.save(rt);
-  }
-
-  private async playConnectTone(channelId: string): Promise<void> {
-    const id = encodeURIComponent(channelId);
-    // Play once on the recipient's channel. Bridge playback would also reach the caller.
-    try {
-      await this.host.ari.req('POST', `/channels/${id}/play/connect-${id}`, { media: 'tone:!880/180' });
-      await sleep(200);
-    } finally {
-      // Even a non-repeating tone can leave Asterisk waiting for an explicit playback stop.
-      await this.host.ari.req('DELETE', `/playbacks/connect-${id}`).catch(e => {
-        if (e.status !== 404) throw e;
-      });
-    }
   }
 
   /** Drop the agent's realtime session and media leg; the owner and the remote party stay bridged. */
@@ -455,7 +452,7 @@ export class Handoffs {
       ...(r.callbackTaskId ? { callback_task_id: r.callbackTaskId } : {}),
       time: formatOwnerTime(new Date(info.failedAt ?? Date.now())), timezone: config.timezone, started_at: r.createdAt,
       instruction: `${config.agentName} tried to put a call through to ${config.ownerName} and they didn't answer. Relay it to them in one or two lines: who it was, the message and any callback number. Don't call back unless they ask.`,
-    });
+    },r.gateway);
     this.host.emitEvent({ type: 'handoff', call_id: r.id, handoff_status: 'unanswered_message', handoff_mode: info.mode,
       reason: info.failedReason, message: info.message ?? null, summary: r.summary, callback_task_id: r.callbackTaskId });
     log('calls', `${r.id} handoff_unanswered sent (${info.message ? 'message taken' : 'no message'})`);

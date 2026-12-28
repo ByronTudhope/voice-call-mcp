@@ -1,5 +1,7 @@
 # Docker Desktop with a Linux PBX
 
+For the native app and its optional managed phone server, use [Install Voice Call MCP](installation.md). This guide covers the separate Compose deployment.
+
 Run the bridge and mock voice service on macOS or Windows. Asterisk stays on a private Linux host or VM.
 The [single-host Linux setup](setup.md) is unchanged. Use a disposable PBX without gateways for the checks below.
 
@@ -39,8 +41,8 @@ mkdir -m 700 .pbx-ssh
 ssh-keygen -t ed25519 -N '' -f .pbx-ssh/id_ed25519
 ```
 
-In the desktop `.env`, set `PBX_SSH_HOST` to the PBX private IP reachable from Docker. Set `PBX_SSH_USER`
-if the forwarding account differs from `voice-tunnel`. Copy only `ARI_USER`, `ARI_PASSWORD` and
+In the desktop `.env`, set `PBX_SSH_HOST` to the PBX IPv4 address reachable from Docker and
+`PBX_SSH_USER` to its forwarding account. Copy only `ARI_USER`, `ARI_PASSWORD` and
 `MEDIA_WS_PASSWORD` from the Linux settings via a password manager. Keep the desktop's generated IDs and
 MCP token. Leave `GROK_MODE=mock`, gateways and real dialling off, and keys and webhooks empty.
 The overlay fixes ARI, media and mock addresses as above and uses `MCP_LISTEN_PORT` for the desktop port.
