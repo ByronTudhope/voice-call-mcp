@@ -1,3 +1,20 @@
+# Voice Call MCP 0.2.0-beta.2
+
+Fresh installations on Windows, macOS and Linux now select **Beta** automatically when you use the beta installer. If you kept data from an earlier installation, setup keeps your saved channel. Check that it’s set to **Beta** if you want beta updates.
+
+## Installation and updates
+
+- **Windows** checks hardware virtualisation before Podman setup and offers a manual MSI download if WinGet is missing or fails.
+- **macOS** checks virtualisation before starting or installing Colima. Look for `macos` in the download name. Existing installations still recognise updates.
+- **Rootless Podman** can now set up managed Asterisk without a default registry. The manager resumes containers after a reboot unless you stopped the installation. It also restarts managed Asterisk when a bridge update changes its network address.
+- **Windows and macOS** explain when Start at login takes effect. Quitting the tray or menu bar app leaves the manager running.
+
+Follow the [installation guide](installation.md) for platform requirements, including nested virtualisation in a VM. Check the [GitHub release](https://github.com/ByronTudhope/voice-call-mcp/releases) for installer signing warnings and [verify your download](distribution.md#verify-downloaded-files) before opening it.
+
+[Full changelog](../CHANGELOG.md) · [Code signing policy](code-signing.md)
+
+---
+
 # Voice Call MCP 0.2.0-beta.1
 
 This beta brings setup, call history and voicemail together in a local dashboard. A desktop manager handles the services that keep your phone line running.
