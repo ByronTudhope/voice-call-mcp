@@ -350,7 +350,7 @@ export class CallManager extends EventEmitter {
       // Provider accounts use the same dialplan and concurrency guard as transfers.
       const provider = config.system ? config.system.extensions.find(e => e.number === dest)?.providerId
         : dest === '1006' && config.siperbEnabled;
-      endpoint = provider ? `Local/${dest}@from-internal/n` : `PJSIP/${dest}`;
+      endpoint = provider ? `Local/${dest}@${config.internalContext}/n` : `PJSIP/${dest}`;
     } else if (/^\+?[\d\s\-().]{7,25}$/.test(dest) && dest.replace(/\D/g, '').length >= 7) {
       dest = dest.replace(/[\s\-().]/g, '');
       const policy = config.gateways;
@@ -863,7 +863,7 @@ export class CallManager extends EventEmitter {
     const context = ch.dialplan?.context as string | undefined;
     const directVoicemail = args[0] === 'voicemail';
     if (directVoicemail && (!config.voicemailExtension || ch.dialplan?.exten !== config.voicemailExtension ||
-        (context !== 'from-internal' && context !== 'from-owner'))) {
+        (context !== config.internalContext && context !== config.ownerContext))) {
       await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
       return;
     }

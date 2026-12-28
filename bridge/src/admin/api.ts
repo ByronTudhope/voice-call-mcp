@@ -10,7 +10,7 @@ import { database, saveDocument } from '../store.ts';
 import { readOperatorRules } from '../operator.ts';
 import { listContacts, listSuggestions, saveContact, removeDashboardContact, editDashboardContact, access, reviewSuggestion } from '../phone-book.ts';
 import { expectationSchema, expectCall, listCallbacks } from '../callbacks.ts';
-import { pendingEquipment } from '../system-store.ts';
+import { isPbxExtension, pendingEquipment } from '../system-store.ts';
 import { legacySystem } from '../phone-system.ts';
 import { previewLocal, previewSchedule } from '../schedules.ts';
 import { gatewayCurrency, availableGateways, chooseGateway, permitsNumber, screeningFor } from '../gateways.ts';
@@ -18,7 +18,7 @@ import { carrierEstimate, lookupRate } from '../rates.ts';
 import { libraryEdit, selectedProfile } from '../profiles.ts';
 import { equipmentEdit } from './equipment.ts';
 import { connectExternalPbx, createManagedPbx, pbxStatus, removeManagedPbx, repairManagedPbx, restartManagedPbx, testManagedPbx } from './pbx.ts';
-import { editProfile, pendingPhoneSettings, saveEquipment, activatePreferences, discardDeployment, discardPendingSetting, previewConfig, saveSettings, settingsView } from './settings.ts';
+import { syncExtensions, editProfile, pendingPhoneSettings, saveEquipment, activatePreferences, discardDeployment, discardPendingSetting, previewConfig, saveSettings, settingsView } from './settings.ts';
 
 export class InvalidEdit extends Error {}
 const string = z.string();
@@ -29,10 +29,12 @@ const guidance = z.strictObject({
   operator:string.trim().min(1).max(100000), base:string.min(20).max(100000),
 }).partial();
 const retainedDays = z.int().min(1).max(36500).nullable();
+const endpoints = z.array(z.object({resource:string,state:string,channel_ids:z.array(string).default([])}));
 const deploymentVersion = string.regex(/^[a-f0-9]{64}$/);
 const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal(['status', 'contacts', 'settings', 'prompts', 'tasks', 'checkUpdates', 'activatePreferences', 'discardDeployment']) }),
-  z.object({action:z.literal('applyPhones'),version:string.regex(/^[a-f0-9]{64}$/)}),
+  z.strictObject({action:z.literal('syncExtensions'),version:deploymentVersion}),
+  z.object({action:z.literal('applyPhones'),version:deploymentVersion}),
   z.strictObject({action:z.literal(['pbxStatus','restartManagedPbx','repairManagedPbx','testManagedPbx'])}),
   z.strictObject({action:z.literal('createManagedPbx'),address:string.max(64),confirm:z.boolean().optional(),version:deploymentVersion}),
   z.strictObject({action:z.literal('connectExternalPbx'),url:string.max(2000),address:string.max(64).optional(),
@@ -106,10 +108,19 @@ export function adminApi(calls: CallManager, ari: Ari) {
 
   return async (input: unknown) => {
     const data = request.parse(input);
-    if (maintenanceLocked() && ['applyPhones','saveProfile','activatePreferences', 'discardDeployment', 'discardPendingSetting', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings', 'saveEquipment', 'saveRetentionPolicy', 'saveVoicemailRead'].includes(data.action)) {
+    if (maintenanceLocked() && ['syncExtensions','applyPhones','saveProfile','activatePreferences', 'discardDeployment', 'discardPendingSetting', 'expectCall', 'editContact', 'renameDevice', 'checkUpdates', 'saveContact', 'deleteContact', 'suggestion', 'closeTask', 'savePrompt', 'saveSettings', 'saveEquipment', 'saveRetentionPolicy', 'saveVoicemailRead'].includes(data.action)) {
       throw new InvalidEdit('An update is in progress. Try saving again when it finishes.');
     }
     switch (data.action) {
+      case 'syncExtensions': {
+        if (pbxStatus(ari).mode!=='external' || !ari.connected) throw new InvalidEdit('Connect to an existing Asterisk server first.');
+        const server = ari.base;
+        const list = endpoints.safeParse(await ari.req('GET','/endpoints/PJSIP').catch(()=>null));
+        if (!list.success) throw new InvalidEdit('Could not read extensions from Asterisk. Check the connection and try again.');
+        if (!ari.connected || ari.base!==server || maintenanceLocked() || settingsView().deploymentVersion!==data.version)
+          throw new InvalidEdit('Phone settings changed. Reopen Extensions and try again.');
+        return edit(()=>syncExtensions(list.data.map(e=>e.resource)));
+      }
       case 'pbxStatus': return pbxStatus(ari);
       case 'createManagedPbx':
       case 'connectExternalPbx':
@@ -143,8 +154,7 @@ export function adminApi(calls: CallManager, ari: Ari) {
         let stale = true;
         if (ari.connected) {
           try {
-            const list = z.array(z.object({ resource: string, state: string, channel_ids: z.array(string).default([]) }))
-              .parse(await ari.req('GET', '/endpoints/PJSIP'));
+            const list = endpoints.parse(await ari.req('GET', '/endpoints/PJSIP'));
             devices = list.map(item => ({ id: item.resource, state: item.state, channels: item.channel_ids.length }));
             refreshed = Date.now();
             stale = false;
@@ -168,21 +178,22 @@ export function adminApi(calls: CallManager, ari: Ari) {
           const extension = system.extensions.find(e=> (e.providerId ? e.id : e.number) === device.id ||
             (!config.system && e.providerId === 'siperb' && device.id === 'siperb'));
           const number = extension?.number ?? (/^\d+$/.test(device.id) ? device.id : device.id === 'siperb' ? '1006' : undefined);
-          return { ...device, number, extensionId:config.system && extension?.id,
+          return { ...device, number, extensionId:config.system && extension && !isPbxExtension(extension) ? extension.id : undefined,
             provider:system.providers.find(p=>p.id === extension?.providerId)?.name ?? (device.id === 'siperb' ? 'Siperb' : '') };
         });
         for (const ext of system.extensions) {
           const id = ext.providerId ? ext.id : ext.number;
           if (!phones.some(phone=>phone.id===id || phone.number===ext.number)) {
-            phones.push({id,number:ext.number,extensionId:ext.id,state:'offline',channels:0,
+            phones.push({id,number:ext.number,extensionId:isPbxExtension(ext) ? undefined : ext.id,state:'offline',channels:0,
               provider:system.providers.find(p=>p.id===ext.providerId)?.name || ''});
           }
         }
         const deviceNames = Object.fromEntries(phones.map(({id,number})=>[id,
-          system.extensions.find(e=>e.number === number)?.name || (Object.hasOwn(names,id) && names[id]) ||
+          system.extensions.find(e=>e.number === number && !isPbxExtension(e))?.name || (Object.hasOwn(names,id) && names[id]) ||
           identify(id).name || (number ? 'Extension ' + number : id)]));
         // Keep the extension visible when two phones have similar names.
-        const phoneNames = Object.fromEntries(system.extensions.map(e=>[e.number,e.name+' ('+e.number+')']));
+        const phoneNames = Object.fromEntries(system.extensions.map(e=>[e.number,
+          isPbxExtension(e) && e.name==='Extension '+e.number ? e.name : e.name+' ('+e.number+')']));
         const gateways = system.gateways.map(({id,name,kind,endpoint,incoming,outgoing})=>{
           const device = devices.find(d=>d.id === endpoint);
           return {id,name,kind,incoming,outgoing,state:device?.state,channels:device?.channels};

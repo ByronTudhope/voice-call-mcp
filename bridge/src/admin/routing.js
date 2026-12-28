@@ -1,7 +1,7 @@
 import { html, $, button, link, input, select, check, values, tabs, icon, empty, modal, displayDate, time } from './view.js';
 import { assistantName } from './profiles.js';
 import { scheduleText } from './calendar.js';
-import { durationMenu, extensionChoices, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
+import { extensionLabel, durationMenu, extensionChoices, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
 
 const get = (settings,key) => settings.fields.find(f=>f.key===key).value;
 const routes = { direct:'Ring a phone', 'ring-first':'Ring a phone, then use a backup', agent:'Assistant', voicemail:'Voicemail' };
@@ -9,7 +9,7 @@ const gatewayName = (system,id)=>system.gateways.find(g=>g.id===id)?.name;
 const hours = (plan,id) => plan.schedules.find(s=>s.id===id);
 const condition = rule => rule.scheduleMatch === 'outside' ? 'Outside' : 'During';
 const voicemailEnabled = settings => !settings.fields.some(field=>field.key==='VOICEMAIL_ENABLED' && field.value==='false');
-export const phoneNames = settings => Object.fromEntries(settings.system.extensions.map(e=>[e.number,e.name + ' ('+e.number+')']));
+export const phoneNames = settings => Object.fromEntries(settings.system.extensions.map(e=>[e.number,extensionLabel(e)]));
 export function routeName(p, caller = 'trusted') {
   const action = caller === 'expected' ? p.callback : p.ordinary;
   const ring = (target,seconds) => 'Ring ' + (p.phones?.[target] || target) + ' for ' + lengthText(seconds);

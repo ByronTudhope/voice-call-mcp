@@ -108,6 +108,16 @@ const pbxPage = String(settingsPage({...desktop,system:settings.system},'phones'
   {devices:[{extensionId:phone.id,state:'online'}]}));
 assert.ok(pbxPage.includes('data-id="extensions:'+phone.id+':setup"'));
 assert.match(pbxPage,/Reachable/);
+assert.doesNotMatch(pbxPage+String(settingsPage(desktop,'extensions')),/Sync extensions/);
+const outside = {...settings,pbx:{...desktop.pbx,mode:'external'},system:{...settings.system,
+  extensions:[{id:'pbx-3210',number:'3210',name:'Extension 3210',external:true}]}};
+for (const section of ['extensions','phones']) {
+  const panel = String(settingsPage(outside,section));
+  assert.match(panel,/Sync extensions/);
+  assert.match(panel,/Managed in Asterisk/);
+  assert.doesNotMatch(panel,/extensions:pbx-3210|Connection details/);
+}
+assert.match(String(settingsPage(outside,'transfer')),/value="3210".*Extension 3210/);
 assert.match(String(deviceStatus({state:'offline'})),/signal lost.*Unreachable/);
 const calling = {state:'offline',channels:1};
 assert.ok(reachable(calling));

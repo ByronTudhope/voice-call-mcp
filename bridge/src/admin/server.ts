@@ -240,7 +240,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         } catch(error) { throw new InvalidEdit(error instanceof Error ? error.message : 'Could not reach the manager.'); }
       }
       const result = await api(input);
-      if (/^(applyPhones|activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
+      if (/^(syncExtensions|applyPhones|activate|save|discard|edit|rename|expect|delete|suggestion|closeTask|checkUpdates)/.test(input.action)) invalidate();
       if (!valid(token)) return send(401, { error: 'Session expired.' });
       res.setHeader('X-Session-Remaining', String(until - now()));
       const hasSettings = result && typeof result === 'object' && Object.hasOwn(result, 'fields');

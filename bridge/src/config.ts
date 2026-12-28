@@ -1,4 +1,4 @@
-import { loadPhoneSettings, voicemailExtension } from './system-store.ts';
+import { phoneContexts, loadPhoneSettings, voicemailExtension } from './system-store.ts';
 import { isVoiceProvider } from './voice-catalog.ts';
 import { readSchedule } from './schedules.ts';
 import { installedSystem, managedGateways, type PhoneSystem } from './phone-system.ts';
@@ -58,6 +58,7 @@ function lineCallbackNumber(env: NodeJS.ProcessEnv, key: string): string | undef
 
 export const parseConfig = (env: NodeJS.ProcessEnv, system:PhoneSystem | undefined = installedSystem(env), draft = false) => ({
   system,
+  ...phoneContexts(env.PBX_INSTALLATION_MODE==='external' && !!env.PBX_INCLUDE_REVISION && env.PBX_INCLUDE_REVISION===env.PHONE_SYSTEM_REVISION),
   dateFormat: str(env.DASHBOARD_DATE_FORMAT, 'browser'),
   voiceProvider:str(env.VOICE_PROVIDER,'xai'),
   mode: (str(env.GROK_MODE, 'mock').toLowerCase() === 'live' ? 'live' : 'mock') as 'live' | 'mock',

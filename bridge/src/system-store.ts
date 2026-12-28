@@ -13,6 +13,17 @@ export type SystemApplyResult = {
   revision: string; target: 'host'; attempt: number; state: 'succeeded' | 'failed'; checkedAt: string;
 };
 
+// Older external installs still use the host's contexts until the first include publication.
+export function phoneContexts(includes = false) {
+  return includes ? {internalContext:'voice-call-internal',ownerContext:'voice-call-owner'} :
+    {internalContext:'from-internal',ownerContext:'from-owner'};
+}
+
+// PBX references have stable IDs and no local SIP credentials.
+export function isPbxExtension(phone:{id:string;number:string}) {
+  return phone.id === 'pbx-' + phone.number;
+}
+
 // Let an administrator repair imported accounts one at a time. Never
 // install partial credentials, even if the dashboard is not running.
 export function incompleteAccounts(profile:PhoneSystem) {
@@ -20,7 +31,7 @@ export function incompleteAccounts(profile:PhoneSystem) {
   return [
     ...profile.gateways.filter(g=>missing(g.password)),
     ...profile.providers.filter(p=>!p.host || !p.ip),
-    ...profile.extensions.filter(e=>missing(e.password) || (e.providerId && !e.username)),
+    ...profile.extensions.filter(e=>!isPbxExtension(e) && (missing(e.password) || (e.providerId && !e.username))),
     ...profile.assistants.filter(a=>a.url && a.auth !== 'none' && !a.secret.trim()),
   ].map(row=>row.id);
 }
@@ -107,7 +118,7 @@ export function pendingEquipment(dir:string) {
     const extensions = db.prepare(`SELECT e.id,e.name,e.number,p.name AS provider
       FROM config_versions v JOIN extensions e ON e.version_id=v.id
       LEFT JOIN sip_providers p ON p.version_id=v.id AND p.id=e.provider_id
-      WHERE v.state='draft' AND NOT EXISTS (
+      WHERE v.state='draft' AND e.id <> ('pbx-' || e.number) AND NOT EXISTS (
         SELECT 1 FROM extensions a JOIN config_versions av ON a.version_id=av.id
         WHERE av.state='active' AND a.id=e.id
       ) ORDER BY e.position`).all().map(row=>({
@@ -202,7 +213,7 @@ export const phoneSettings = new Set([
   'HOME_COUNTRY_CODE','SCREENED_RING_EXTENSION','INBOUND_SCREENING','VOICEMAIL_EXTENSION','LIVE_LISTEN_ENABLED',
   'HANDOFF_ALLOWED_MODES','HANDOFF_DEFAULT_MODE','HANDOFF_INBOUND_MODE','ENABLE_REAL_WORLD_DIALLING',
   'DENIED_PREFIXES','PSTN_NATIONAL_PREFIX','PSTN_INTERNATIONAL_PREFIX','PHONE_SYSTEM_REVISION',
-  'PBX_INSTALLATION_MODE','PBX_RENDER_REVISION',
+  'PBX_INSTALLATION_MODE','PBX_RENDER_REVISION','PBX_INCLUDE_REVISION',
 ]);
 
 export type ManagedPbxTransition = {

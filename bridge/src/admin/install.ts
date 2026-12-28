@@ -8,7 +8,7 @@ import { startMediaServer } from '../media.ts';
 import { renderPhones } from '../render-phones.ts';
 import { PhoneSetupError } from '../pbx-generation.ts';
 import { transaction } from '../store.ts';
-import { incompleteAccounts, installSystem, phoneSettings, unlinkedRoutes } from '../system-store.ts';
+import { isPbxExtension, incompleteAccounts, installSystem, phoneSettings, unlinkedRoutes } from '../system-store.ts';
 import { activatePreferences, commitPhonePreferences, finishPhoneCredentials, installationSettings, settingsView } from './settings.ts';
 import { applyManagedPbx, isManagedPbx, managedInstaller } from './pbx.ts';
 
@@ -45,9 +45,9 @@ function publish(directory:string, settings:ReturnType<typeof installationSettin
       ...env, PSTN_NATIONAL_PREFIX:settings.next.pstnNationalPrefix, PSTN_INTERNATIONAL_PREFIX:settings.next.pstnInternationalPrefix,
       ENABLE_REAL_WORLD_DIALLING:String(settings.next.realWorldDialling),
       DENIED_PREFIXES_RE:settings.next.deniedPrefixes.map(n=>n.slice(1)).join('|'),
-    });
+    },{includes:true});
     for (const name of ['pjsip.conf','extensions.conf']) {
-      const file = join(directory,name);
+      const file = join(directory,'voice-call-'+name);
       const stat = fs.lstatSync(file,{throwIfNoEntry:false});
       if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new PhoneSetupError('Check the shared Asterisk configuration folder.');
       originals.set(file,stat ? fs.readFileSync(file) : undefined);
@@ -80,12 +80,13 @@ export async function applyPhones(calls:CallManager, ari:Ari, version:string) {
     if (!system.revision) throw new PhoneSetupError('Add an extension or gateway before applying phone settings.');
     if (incompleteAccounts(system.data).length || unlinkedRoutes(system.data,env).length)
       throw new PhoneSetupError('Finish the incomplete accounts and routing selections below.');
-    if (!env.HOST_LAN_IP) throw new PhoneSetupError('Enter the phone server IP address.');
+    if (!env.HOST_LAN_IP && (system.data.gateways.length || !system.data.extensions.every(isPbxExtension)))
+      throw new PhoneSetupError('Enter the phone server IP address.');
     if (!env.ARI_USER || !next.ariPassword || !next.mediaPassword)
       throw new PhoneSetupError('Enter the phone control username, password and audio password under Advanced.');
     if (next.ariUrl !== config.ariUrl && !draft.changes.ARI_PASSWORD)
       throw new PhoneSetupError('Enter the control password for the new server address.');
-    const runtime:Record<string,string> = {PHONE_SYSTEM_REVISION:system.revision};
+    const runtime:Record<string,string> = {PHONE_SYSTEM_REVISION:system.revision,PBX_INSTALLATION_MODE:'external',PBX_INCLUDE_REVISION:system.revision};
     for (const [key,value] of Object.entries(draft.changes)) {
       if (phoneSettings.has(key)) runtime[key] = value;
     }
@@ -105,7 +106,7 @@ export async function applyPhones(calls:CallManager, ari:Ari, version:string) {
       const loaded = await server.req('GET','/asterisk/variable',{variable:'VOICE_CALL_REVISION'});
       if (loaded?.value!==system.revision) throw new Error();
     } catch {
-      throw new PhoneSetupError('Asterisk did not load the saved settings. Check that it reads the shared configuration folder and allows module reloads.');
+      throw new PhoneSetupError('Asterisk did not load the saved settings. Check the Voice Call includes and module reload permissions.');
     }
     if (version!==settingsView().deploymentVersion) throw new PhoneSetupError('Settings changed. Review and retry.');
     transaction(()=>installSystem(config.dataDir,process.env.PHONE_SYSTEM_REVISION || '',current=>{

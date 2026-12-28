@@ -11,10 +11,11 @@ import { database, transaction } from '../store.ts';
 import { managedPhoneAddress } from '../render-phones.ts';
 import { currentPbxGeneration, PhoneSetupError, removePbxGeneration, renderPbxGeneration, selectPbxGeneration } from '../pbx-generation.ts';
 import { testPbxAudio } from '../pbx-probe.ts';
-import { activateAttachedPhoneSettings, clearManagedPbxTransition, incompleteAccounts, loadPhoneSettings, phoneSettings,
+import { isPbxExtension, activateAttachedPhoneSettings, clearManagedPbxTransition, incompleteAccounts, loadPhoneSettings, phoneSettings,
   markManagedPbxRemoval, pendingManagedPbxRemoval, readDetachedPbxCredentials, readManagedPbxTransition, recordManagedApplyFailure,
   stageSystem, unlinkedRoutes, withPhoneSettings, writeManagedPbxTransition, type ManagedPbxTransition } from '../system-store.ts';
 import { commitPhonePreferences, finishPhoneCredentials, installationSettings, reloadPreferences, settingsView } from './settings.ts';
+import { syncPbxExtensions } from './equipment.ts';
 import { hasManager, managerStatus, requestManager } from './manager.ts';
 
 const controlUrl = 'http://pbx:8088';
@@ -328,6 +329,12 @@ async function deployManaged(calls:CallManager, ari:Ari, address:string, svc:Pbx
     MEDIA_WS_PASSWORD:target.mediaPassword,MEDIA_PORT:mediaPort,MEDIA_LISTEN_HOST:mediaHost,
   };
   let settings = checkedSettings(overrides,useDraft);
+  if (operation==='create' && settings.system.data.extensions.some(isPbxExtension)) {
+    // Existing PBX destinations have no accounts on the new server.
+    try { syncPbxExtensions([],settings.env); }
+    catch { throw new PhoneSetupError('Choose local phones for routing, screening and transfers before switching servers.'); }
+    settings = checkedSettings(overrides,true);
+  }
   if (!settings.system.revision && operation==='create') {
     // A blank installation still needs a version for the generated startup
     // files. Legacy accounts are adopted only if they were already configured.

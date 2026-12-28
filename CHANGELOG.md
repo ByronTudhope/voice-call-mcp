@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Sync existing Asterisk extensions for routing, screening and transfers. Dashboard publishing now uses dedicated includes on existing servers.
+
 ## 0.2.0-beta.2
 
 - macOS setup checks hardware virtualisation before installing or starting Colima and explains when a VM needs nested virtualisation.
