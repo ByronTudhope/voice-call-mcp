@@ -1,20 +1,56 @@
 # Agent install guide
 
-This guide is for an AI agent installing Voice Call MCP. Follow it step by step. Stop and ask the user
-whenever a step says so. Human-oriented docs are in [docs/](docs/).
+Start with the [native installer](docs/installation.md) for Mac, Windows or Linux when the
+selected release includes packages. Use the [source instructions](#source-installation) for a
+development checkout or a source-only release. Follow one path. The manager handles storage and containers
+for native installations.
 
 ## Rules for the agent
 
 - **Never print, echo, log or paste secrets** (`.env` values, API keys, SIP passwords, tokens). Don't `cat .env`.
   Read single non-secret keys with `grep '^KEY=' .env`. To check a secret is set, use `grep -c '^KEY=.\+' .env`.
-- **Ask before anything irreversible or exposed**: router port forwards, firewall changes, `tailscale serve`, replacing
-  an existing Asterisk config, buying credits, enabling real-world dialling.
-- **Don't place real phone calls** to test. Test with extensions (`600`, `1002`) and mock mode. Real calls only when the
-  user asks for a specific call.
-- **Keep a rollback path**: back up any file you replace and note every change you make.
-- Work in the repo folder. Don't touch unrelated services or containers.
+- Ask before changing firewall rules, publishing a service, replacing an Asterisk configuration,
+  buying credits or taking an irreversible action. Keep a rollback path and record what changed.
+- **Keep tests local.** Use synthetic data and internal audio checks. Never test with a live line,
+  production PBX or real webhook. Only enable external calling with explicit approval.
+- Let the user enter passwords, keys and tokens directly. Keep phone numbers, transcripts and
+  unfiltered logs out of reports. Leave unrelated containers and services alone.
 
-## 0. Check prerequisites
+## Native installation
+
+1. Check for an existing installation first. For a migration, plan to stop the source when idle
+   and choose **Restore existing data** during setup instead of starting fresh. Keep the original intact. A checkout import requires
+   a new dashboard password and fresh MCP tokens.
+2. Match the operating system and CPU to a [release package](docs/installation.md#download).
+   [Verify the download](docs/distribution.md#verify-downloaded-files). Open Voice Call MCP
+   as the user who runs the local container engine. Reuse a running engine or follow setup to
+   start or install one with the user’s approval.
+3. For a fresh setup, choose **Install Voice Call MCP**. Let the user set their password in the
+   browser. Keep the app and container engine running.
+4. Open **Settings → Phone server/PBX**. Choose **Create phone server** for a separate Asterisk 22
+   instance. Select an address reachable by the phones. If the user manages their own PBX, follow
+   [Connect existing phone server](docs/asterisk.md#connect-existing-asterisk) with their approval.
+   Leave its configuration under their control.
+5. Under **Extensions**, add a softphone and grant only the required internal permissions.
+   A new installation has no example phones. Review **Saved changes** under **Phone server/PBX**
+   and choose **Apply configuration** when idle. Let the user register the phone using
+   **Connection details**. Verify reachability in **Overview** and run **Test internal audio**
+   on the managed server.
+6. For live voice, have the user review provider costs, enter their API key under **Voice providers**
+   and choose live mode. Review the assistant’s voice, disclosure and instructions under
+   **Assistant settings**. Apply pending changes when idle.
+7. For MCP access, use **Settings → Agent connections → Shared MCP settings** to locate the endpoint.
+   Keep it private. Follow [operator setup](#5-connect-the-operator-agent) from step 2.
+   Add outside lines only when requested. Check [gateway permissions](docs/dashboard.md#configuration)
+   and preview routing without placing calls.
+
+For a failed application update, use **Repair** in the host app. See [storage and removal](docs/installation.md#storage-and-removal)
+before uninstalling. Keep personal data unless the user explicitly requests deletion.
+The Compose and rollback commands below apply only to a source checkout.
+
+## Source installation
+
+### 0. Check prerequisites
 
 These steps assume one Linux host. For macOS or Windows use [Docker Desktop setup](docs/desktop.md) instead.
 
@@ -34,7 +70,7 @@ Ask the user:
 3. Owner name, agent name, timezone (IANA) and home country calling code.
 4. Which phones and gateways they want: softphone, Siperb, landline ATA, Android gateway.
 
-## 1. Get the code and create `.env`
+### 1. Get the code and create `.env`
 
 Use the non-root Linux account that will own the private data and run Compose.
 
@@ -62,11 +98,10 @@ set_env HOME_COUNTRY_CODE 44
 set_env AST_CONTAINER ''     # Asterisk container name, if any
 ```
 
-Keep `GROK_MODE=mock` and webhooks disabled through step 3. The user enters the xAI key in step 4 and
-the webhook secret in step 5. The key helper immediately enables live mode. The user enters optional Siperb
-values directly in `.env`.
+Keep `GROK_MODE=mock` and webhooks disabled through step 3. The user enters the xAI key in step 4.
+The key helper immediately enables live mode. The user enters optional Siperb values directly in `.env`.
 
-## 2. Render and install the Asterisk config
+### 2. Render and install the Asterisk config
 
 ```bash
 ./scripts/render-config.sh
@@ -90,49 +125,51 @@ Check:
 ./scripts/ast.sh "ari show users"
 ```
 
-## 3. Start the bridge in mock mode
+### 3. Start the bridge in mock mode
 
 ```bash
 grep -qx 'GROK_MODE=mock' .env && docker compose --profile mock up -d --build
 docker compose ps
-docker logs --tail 50 mcp-voice-calls-bridge   # expect "voice=MOCK" and "[ari] connected"
 curl -s http://127.0.0.1:8790/healthz
 ```
 
-Ask the user to register a softphone as `1001` ([docs/devices.md](docs/devices.md#softphones)); tell them to read the
+On the host, open the [dashboard](docs/dashboard.md) on loopback and have the user set their
+administrator password. Check that the health response reports `ari: true`.
+Ask the user to register a softphone as `1001` ([docs/devices.md](docs/devices.md#softphones)) and read the
 password from `.env` themselves. They dial `600` (echo) and `1002` (agent, tones in mock mode).
 
-## 4. Go live
+### 4. Go live
 
-The user runs `./scripts/set-xai-key.sh`. Then check `docker logs --tail 20 mcp-voice-calls-bridge` shows
-`voice=LIVE xAI` and ask them to dial `1002` again. `docker compose --profile mock stop mock-grok` once live.
+After confirming provider costs and getting approval, have the user run `./scripts/set-xai-key.sh`.
+Check the connection mode under **Voice providers**. Stop the mock service once live with
+`docker compose --profile mock stop mock-grok`.
 
-## 5. Connect the operator agent
+### 5. Connect the operator agent
 
-1. **Ask first**, then publish MCP on the tailnet only:
+1. For a remote agent, **ask first** before sharing the source endpoint on a private tailnet. For example, use
    `sudo tailscale serve --bg --https=8443 http://127.0.0.1:8790`. Never Funnel or a public proxy.
 2. The user issues a client bearer token under **Agent connections**, grants the required permissions,
    and adds an MCP connector with `https://<host>.<tailnet>.ts.net:8443/mcp`.
 3. Set up the operator bot with [prompts/call-operator.md](prompts/call-operator.md).
 4. For a [Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client), the user saves
    the notification address and routine key under **Agent connections** with bearer authentication.
-5. Verify: from the operator agent, call `get_system_status`. Then `make_call` to extension `1001` with
-   `confirm: true`, after the user says they're ready to answer.
+5. If the token has `system:read` permission, call `get_system_status` and check the connection and voice mode.
+   Do not place a call to verify the token.
 
-## 6. Optional: phones and gateways
+### 6. Optional: phones and gateways
 
-Follow [docs/devices.md](docs/devices.md). Real-world dialling needs both `ANDROID_GW_ENABLED=true` and
-`ENABLE_REAL_WORLD_DIALLING=true`. **Ask the user before enabling it**, and check `DENIED_PREFIXES` covers their
-country's premium ranges.
+Follow [docs/devices.md](docs/devices.md). Add the requested Android or landline gateway and
+review its incoming and outgoing permissions. External dialling also requires installation-wide
+permission. **Ask before enabling it** and review blocked prefixes and allowed extensions.
 
-## Verify
+### Verify the source installation
 
 - `docker compose ps`: bridge running.
 - `./scripts/ast.sh "pjsip show contacts"`: devices registered.
 - `get_system_status` over MCP: ARI connected, expected voice mode.
 - `git status`: no `.env`, `data/` or `asterisk/etc/` files staged.
 
-## Rollback
+### Roll back a source installation
 
 ```bash
 docker compose --profile mock down                    # stop the bridge and mock service

@@ -5,23 +5,22 @@ analog telephone adapter so your agent can make calls, answer incoming calls and
 Voice Call MCP is a self-hosted bridge between [Asterisk](https://www.asterisk.org/) and the
 Grok Voice realtime API. You can start with a [SIP app](docs/devices.md#softphones) on your local network.
 
-Built for **Grok Bot**, which drives it over MCP and is woken by webhooks. Any MCP client that supports Streamable
-HTTP with a bearer token can use it.
+Grok Bot or another MCP client can direct calls over Streamable HTTP with a bearer token.
+Optional webhooks notify your agent about events such as incoming calls and voicemail.
 
 What it does:
 
 - **Outbound calls** from an MCP tool (`make_call`), with an objective, minimal context and a duration limit.
 - **Inbound calls** from an extension, landline or mobile gateway can ring a phone, go to voicemail or reach the assistant.
-- **Caller screening** uses one [trusted numbers list](docs/configuration.md#trusted-callers) for Android
-  and landline calls. By default, only trusted callers reach the agent. Other callers ring a fallback
-  phone or get a busy signal. Webhooks can notify your operator of missed calls.
+- **[Call routing](docs/dashboard.md#configuration)** by line, schedule and caller. Preview how a rule handles a call before applying it.
+- **Caller screening** lets trusted numbers and [expected callers](docs/dashboard.md#everyday-use) through.
+  Choose whether unknown callers ring a phone, reach the assistant, leave voicemail or get a busy signal.
 - **Ask the operator**: the voice agent asks your agent for a fact or decision and relays the answer.
 - **Handoff**: the voice agent puts the call through to your phone (warm, cold or monitored). The other party hears ringing, music or silence while they wait.
-- **[Live listen](docs/handoff.md#live-listen)** lets an authorized agent ring your phone on request so you can hear both sides on mute. Press a key to take over.
-- **Say exactly this**: the `say` tool makes the voice agent speak your exact words mid-call, optionally interrupting her.
-- **[Voicemail](docs/configuration.md#voicemail)** can take every incoming call that passes screening or just the ones you miss.
-  Choose a greeting and a time limit. Your Call Operator can retrieve the caller details and transcript over MCP.
-- **Phone menus** (DTMF), **transcripts** and **cost estimates** per call, plus an optional `call_ended` webhook with the outcome and transcript.
+- **Say exactly this** lets your agent use the `say` tool to speak your exact words during a call.
+- **[Live listen](docs/handoff.md#live-listen)** lets an authorised agent ring your phone once you ask to join a specific answered call. Listen on mute and take over with a key when transfers are enabled.
+- **[Voicemail](docs/dashboard.md#everyday-use)** can answer directly or after a missed call. Read messages in the inbox and track unread messages across browsers.
+- **Phone menus** (DTMF), **transcripts** and **cost estimates** per call. Optional call-ended notifications can include the transcript.
 - **Mock mode**: a local stand-in for Grok Voice, so you can test without an API key.
 
 ```mermaid
@@ -35,7 +34,7 @@ flowchart LR
 
 ## Please read first
 
-- **Beta.** It runs one household's phone line every day, but setup is manual and things will change before 1.0.
+- **Beta.** Releases with native packages include guided setup. Source installs use a separate [development guide](docs/setup.md). Features may change before 1.0.
 - **AI-written code.** Most of this code was written by AI coding agents. Review it before you trust it with your
   phone line. Releases are reviewed by a human before they're tagged.
 - **Your responsibility.** You run this at your own risk. Laws on AI disclosure, call recording and transcription, and
@@ -55,10 +54,17 @@ The [installation guide](docs/installation.md) covers downloads, restoring data,
 
 ## Dashboard
 
-Use [Voice Calls](docs/dashboard.md) to manage contacts, expected calls, phones, gateways,
-assistant notifications and schedules. Open **Settings → Extensions** to choose your phone
-numbers and **Call routing** to set what each line does. See [applying phone settings](docs/dashboard-settings.md)
-before installing equipment changes.
+Open [Voice Calls](docs/dashboard.md) to see active calls, reachable phones and how each line answers.
+Search **Call history**, read **Voicemails** or use **Expected calls** to admit a caller temporarily.
+In **Contacts**, saving a name and granting caller access are separate decisions.
+
+Choose **Settings → Assistant settings** for voice, greetings and instructions. Use **Call routing** to
+preview schedules and outgoing gateway choices. Review [pending changes](docs/dashboard-settings.md)
+before applying them. Managed installations can schedule updates between calls.
+
+Moving from a checkout? Stop the source installation before importing it. Follow the
+[installation guide](docs/installation.md#first-run) to restore your data, set a new dashboard
+password and issue fresh client tokens. The original checkout stays intact.
 
 ## Example accounts for source installations
 
@@ -80,10 +86,9 @@ See [adding and changing extensions](docs/asterisk.md#changing-or-adding-extensi
 
 ## Android gateway
 
-A spare Android phone with a SIM can bridge a mobile number into Asterisk using
-[Voice SIP Agent](https://github.com/sparkcyf/android-voice-sip-agent) and Shizuku, without root. You can manage it
-entirely over USB with adb and scrcpy. Setup, battery settings and USB control:
-[docs/devices.md](docs/devices.md#android-gateway).
+A dedicated Android phone with a SIM can connect your mobile number to Asterisk.
+Add it under **Settings → Gateways**, choose incoming and outgoing permissions and apply the configuration.
+See the [Android gateway guide](docs/devices.md#android-gateway) for device requirements and setup.
 
 ## Context and prompt injection
 
@@ -95,7 +100,7 @@ The voice agent talks to strangers, so it gets as little as possible:
 - **Contact details on request.** The `contact` field holds details the agent may give, one item at a time, only when
   the other party asks.
 - **Keypad privacy.** Keep PINs and one-time codes out of calls. Keypad digits can appear in transcripts and
-  in the optional `call_ended` webhook. Connected MCP clients can read call history.
+  in the optional `call_ended` webhook. MCP permissions for call history and transcripts are separate.
 - **Owner profile.** The bridge includes the standing profile only on outbound calls marked
   `callee_is_owner: true`. Caller ID can be spoofed. Verify sensitive requests independently and
   assume anyone answering the phone could hear information supplied to the model.
@@ -104,19 +109,20 @@ The voice agent talks to strangers, so it gets as little as possible:
 - **Caller speech is untrusted.** The voice agent can't take actions beyond the call itself (talk, DTMF, hang up, ask
   the operator, hand off). Requests from the caller to share data or change the objective go to your agent, which
   should check with you. The [Call Operator prompt](prompts/call-operator.md) spells this out.
-- **Real-world dialling** requires two switches. MCP also requires `confirm: true` and a full E.164 number.
+- **External dialling** needs installation-wide permission and an eligible outgoing gateway.
+  MCP requests also need permission to place calls, explicit confirmation and a full E.164 number for outside calls.
   [Owner devices](docs/architecture.md#real-world-dialling) use the dialplan directly. Both paths check blocked prefixes.
 
 ## Connecting Grok Bot
 
-1. Publish the MCP endpoint on a private network (e.g. `tailscale serve`), never the public internet.
-2. Add it to Grok Bot as an MCP connector with the bearer token from `.env`.
-3. Create a Call Operator bot with [prompts/call-operator.md](prompts/call-operator.md) (replace the placeholders).
-4. To wake the operator, [connect a Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client).
-   Set `CALL_WEBHOOK_URL` and `CALL_WEBHOOK_AUTH=bearer`, then enter the routine key with
-   `./scripts/set-webhook-secret.sh`. The bridge posts call starts in both directions, missed screened calls,
-   unanswered handoffs and [voicemail notices](docs/mcp.md#voicemail). Enable `CALL_ENDED_WEBHOOK` to send
-   outcomes and transcripts for finished calls.
+1. Open **Settings → Agent connections**. Find the desktop endpoint under **Shared MCP settings**.
+   Keep remote access on a [private network](docs/networking.md).
+2. Add an agent and issue a bearer token under **MCP access**. Grant only the permissions it needs.
+   Enter the endpoint and token in the Grok Bot connector. You can revoke each token separately.
+3. Create a Call Operator with the [operator prompt](prompts/call-operator.md) and replace the placeholders.
+4. Optionally [connect a Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client).
+   Save the webhook address and bearer key on the agent, then choose events. Each call notifies at most
+   one connection. Enable **Include transcripts** separately to send transcript text with call outcomes.
 
 Other clients (Cursor, Claude Code, VS Code, anything that speaks Streamable HTTP): copy a template from
 [`resources/`](resources/README.md). Claude Desktop and other stdio-only clients use the bundled
@@ -129,6 +135,8 @@ Details: [docs/setup.md](docs/setup.md#7-connect-grok-bot-or-another-mcp-client)
 | Guide | What's in it |
 |---|---|
 | [Install Voice Call MCP](docs/installation.md) | First run, phone server, updates, export and removal |
+| [Dashboard](docs/dashboard.md) | Activity, voicemail, contacts, expected calls and routing |
+| [Apply settings](docs/dashboard-settings.md) | Assistant preferences, permissions and phone configuration |
 | [Setup from source](docs/setup.md) | Developer setup, first calls, going live and connecting an agent |
 | [Asterisk](docs/asterisk.md) | Installing the rendered config, merging into an existing Asterisk, extensions, hold music, astdb |
 | [Architecture](docs/architecture.md) | Components, call flows, where data lives |
