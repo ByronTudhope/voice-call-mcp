@@ -120,7 +120,8 @@ jobs:
           - { platform: linux, arch: amd64, runner: ubuntu-24.04 }
           - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
           - { platform: darwin, arch: amd64, runner: macos-15-intel }
-          - { platform: darwin, arch: arm64, runner: macos-15 }
+          # Go and Swift target Apple silicon independently of the build host.
+          - { platform: darwin, arch: arm64, runner: macos-15-intel }
           - { platform: windows, arch: amd64, runner: windows-2025 }
           - { platform: windows, arch: arm64, runner: windows-2025 }
     runs-on: ${{ matrix.runner }}
