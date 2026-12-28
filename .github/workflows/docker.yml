@@ -24,6 +24,10 @@ on:
         description: Publish macOS installers without Developer ID or notarization (beta only)
         type: boolean
         default: false
+      local_macos_beta:
+        description: Use the one-job voice-beta-local runner for unsigned macOS beta packages
+        type: boolean
+        default: false
       version:
         description: Bridge release version, without the v prefix
         type: string
@@ -124,7 +128,8 @@ jobs:
           - { platform: darwin, arch: arm64, runner: macos-15-intel }
           - { platform: windows, arch: amd64, runner: windows-2025 }
           - { platform: windows, arch: arm64, runner: windows-2025 }
-    runs-on: ${{ matrix.runner }}
+    # Only unsigned beta Mac builds may leave the GitHub-hosted pool.
+    runs-on: ${{ matrix.platform == 'darwin' && inputs.channel == 'beta' && inputs.local_macos_beta && fromJSON(needs.release-policy.outputs.signing).darwin == '0' && 'voice-beta-local' || matrix.runner }}
     timeout-minutes: 45
     env:
       VERSION: ${{ needs.release-policy.outputs.manager_version }}
