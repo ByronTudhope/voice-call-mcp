@@ -105,6 +105,9 @@ func (m *Manager) status(offline bool) Status {
 			}
 		}
 	}
+	if runtime.GOOS == "darwin" && !offline && !s.Installed {
+		v.checkColimaSetup(macVirtualization)
+	}
 	if runtime.GOOS == "windows" && !offline && !s.Installed {
 		v.checkPodmanSetup(windowsVirtualization())
 	}
@@ -112,6 +115,16 @@ func (m *Manager) status(offline bool) Status {
 		v.Message = s.Pending.Name + ". Choose Repair if interrupted."
 	}
 	return v
+}
+
+func (v *Status) checkColimaSetup(probe func() (uint32, error)) {
+	if v.EngineState != "missing" && (v.Engine != "Colima" || v.EngineState == "ready") {
+		return
+	}
+	if err := colimaPrerequisite(probe()); err != nil {
+		v.EngineState = "unavailable"
+		v.Message = err.Error()
+	}
 }
 
 // Look only at a checkout the launcher was started in or the conventional

@@ -93,7 +93,7 @@ struct ManagerView: View {
             .foregroundStyle(.secondary)
         }
 
-        Toggle("Start at login", isOn: $model.enableLoginAfterSetup).disabled(model.busy != nil)
+        Toggle("Start at login once setup is complete", isOn: $model.enableLoginAfterSetup).disabled(model.busy != nil)
 
         HStack {
             if model.canCancel { Button("Cancel setup", action: model.cancelInstall) }
@@ -286,7 +286,7 @@ struct ManagerView: View {
             add(menu, "Uninstall…", #selector(presentRemoval), enabled: ready)
         }
         menu.addItem(.separator())
-        add(menu, "Quit menu bar app", #selector(quit), enabled: ready || !model.inApplications)
+        add(menu, "Quit menu bar app (keep manager running)", #selector(quit), enabled: ready || !model.inApplications)
     }
 
     @discardableResult private func add(_ menu: NSMenu, _ title: String, _ action: Selector?, enabled: Bool = true) -> NSMenuItem {

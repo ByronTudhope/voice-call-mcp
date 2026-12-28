@@ -102,3 +102,43 @@ func TestWindowsPodmanSetup(t *testing.T) {
 		})
 	}
 }
+
+func TestColimaSetupPrerequisites(t *testing.T) {
+	for _, tc := range []struct {
+		name, engine, state string
+		support             uint32
+		err                 error
+		want                string
+	}{
+		{"supported Mac", "", "missing", 1, nil, ""},
+		{"VM without nested virtualization", "", "missing", 0, nil, "nested virtualization"},
+		{"stopped profile", "Colima", "stopped", 0, nil, "nested virtualization"},
+		{"supported profile", "Colima", "stopped", 1, nil, ""},
+		{"failed probe", "", "missing", 0, errors.New("sysctl failed"), "sysctl kern.hv_support"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := Status{Engine: tc.engine, EngineState: tc.state}
+			status.checkColimaSetup(func() (uint32, error) { return tc.support, tc.err })
+			if tc.want == "" {
+				if status.EngineState != tc.state || status.Message != "" {
+					t.Fatalf("unexpected setup block: %+v", status)
+				}
+			} else if status.EngineState != "unavailable" || !strings.Contains(status.Message, tc.want) {
+				t.Fatalf("expected guidance about %q, got %+v", tc.want, status)
+			}
+		})
+	}
+}
+
+func TestColimaCheckSkipsRunningAndOtherEngines(t *testing.T) {
+	for _, status := range []Status{
+		{Engine: "Colima", EngineState: "ready"},
+		{Engine: "Podman", EngineState: "stopped"},
+		{Engine: "Docker Engine", EngineState: "unavailable"},
+	} {
+		status.checkColimaSetup(func() (uint32, error) {
+			t.Fatalf("unexpected Colima check for %s (%s)", status.Engine, status.EngineState)
+			return 0, nil
+		})
+	}
+}

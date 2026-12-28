@@ -138,7 +138,7 @@ namespace VoiceCallMCP
             importLabel = Note("");
             restore.Controls.Add(importLabel);
             setup.Controls.Add(restore);
-            loginAfterSetup = new CheckBox { Text = "Start at login", AutoSize = true };
+            loginAfterSetup = new CheckBox { Text = "Start at login once setup is complete", AutoSize = true };
             setup.Controls.Add(loginAfterSetup);
             var setupActions = Row();
             install = Action("Install Voice Call MCP", StartInstall);
@@ -306,7 +306,7 @@ namespace VoiceCallMCP
                 MenuAction("Uninstall…", OpenRemoval, !busy);
             }
             menu.Items.Add(new ToolStripSeparator());
-            MenuAction("Quit tray app", ExitThread, !busy);
+            MenuAction("Quit tray app (keep manager running)", ExitThread, !busy);
         }
 
         private void StartInstall()

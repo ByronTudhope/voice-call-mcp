@@ -234,7 +234,23 @@ func discover(ctx context.Context, existing Engine) (Engine, string) {
 	}
 	return Engine{}, "missing"
 }
+
+func colimaPrerequisite(support uint32, err error) error {
+	if err != nil {
+		return errors.New("Could not check hardware virtualization. Run sysctl kern.hv_support on this Mac and try again.")
+	}
+	if support != 1 {
+		return errors.New("Colima needs hardware virtualization. Use a Mac that supports it or enable nested virtualization on the VM host.")
+	}
+	return nil
+}
+
 func engineSetup(ctx context.Context, e Engine, install bool) error {
+	if runtime.GOOS == "darwin" && (install || e.Name == "Colima") {
+		if err := colimaPrerequisite(macVirtualization()); err != nil {
+			return err
+		}
+	}
 	if runtime.GOOS == "windows" && (install || e.Name == "Podman") {
 		if err := podmanPrerequisites(windowsVirtualization(), install); err != nil {
 			return err

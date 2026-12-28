@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- macOS setup checks hardware virtualisation before installing or starting Colima and explains when a VM needs nested virtualisation.
+- macOS and Windows now explain when Start at login takes effect and that quitting the menu bar or tray app leaves the manager running.
 - First-time setup on Windows, macOS and Linux now selects the release channel that matches the installer.
 - Windows setup checks hardware virtualisation and WinGet before installing Podman, offers a manual MSI download and explains which setup step failed.
 

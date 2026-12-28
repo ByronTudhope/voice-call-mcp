@@ -20,9 +20,11 @@ Open the app under the account that runs your container engine. Setup checks for
 
 Fresh installations default to the channel of the downloaded manager on macOS, Windows and Linux. You can change the selection before installing or pass `--channel` on the command line. Reinstalling with retained data keeps the saved channel. With v0.2.0-beta.1, select **Beta** manually.
 
+On macOS, setup checks hardware virtualisation before installing or starting Colima. If you’re using a VM, its host must provide nested virtualisation. Run `sysctl kern.hv_support` to check whether macOS reports support (`1`) or no support (`0`).
+
 On Windows, Podman needs hardware virtualisation and WSL 2 or Hyper-V. A Windows VM needs nested virtualisation. If WinGet is missing or fails, choose **Download Podman manually** or use the [official Podman Windows MSI](https://github.com/containers/podman/releases/latest) for your processor. Run the installer, then quit the tray app and reopen Voice Call MCP so it can find Podman.
 
-Choose **Install Voice Call MCP**. Setup downloads the application, prepares private storage and opens the dashboard. Choose a password. To reopen the dashboard, use **Open dashboard** in the host app. Use **Start at login** if you want the manager to run when you sign in. Keep the engine and manager running for phone service.
+Choose **Install Voice Call MCP**. Setup downloads the application, prepares private storage and opens the dashboard. Choose a password. To reopen the dashboard, use **Open dashboard** in the host app. On macOS and Windows, the **Start at login** choice takes effect after setup succeeds. You can change it later in the menu. Quitting the menu bar or tray app leaves the background manager running so calls can continue. Choose **Stop** to stop the phone service.
 
 The setup link stays valid until you set the first password. After that, opening it takes you to sign-in.
 
