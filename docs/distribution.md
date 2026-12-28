@@ -18,7 +18,7 @@ The existing `docker build ./bridge` command remains available for development a
 | Beta | `vX.Y.Z-beta.N` | Prereleases from `development` |
 | Development | `vX.Y.Z-dev.N` | Selected development commits published as prereleases |
 
-Choose the installer for your operating system and CPU architecture. macOS provides a DMG for a first install and a PKG for native upgrades. Debian-based systems use DEB, RPM-based systems use RPM, and Windows uses MSI. Stable and beta packages must pass their platform signing steps. The Debian signing step produces a detached DEB signature.
+Choose the installer for your operating system and CPU architecture. macOS provides a DMG for a first install and a PKG for native upgrades. Debian-based systems use DEB, RPM-based systems use RPM, and Windows uses MSI. See the [signing policy](code-signing.md) and check the release notes for unsigned beta installers. The Debian signing step produces a detached DEB signature.
 
 Each release includes `voice-call-manifest.json` and `voice-call-manifest.ed25519`. The second file contains a base64 Ed25519 signature over the exact bytes of the first. A trusted manager checks the signature against its configured public key, verifies the requested channel and version, and checks the selected package's signed byte count and SHA-256 before installing it. Bridge and Asterisk pulls use the image digests from that same manifest. GitHub provides release discovery and artifact hosting. [GitHub release assets](https://docs.github.com/en/rest/releases/assets)
 
@@ -42,6 +42,15 @@ Omit `-packages` to verify the metadata alone. With `-packages`, the command che
 
 The **Docker image** workflow still supports manual bridge image builds, with a separate switch to push them to GHCR. Publishing a complete release requires selecting **Publish**, the channel and the plain bridge version without a leading `v`. The native manager version can be set independently. The workflow checks the selected commit's successful CI run, builds the platform packages and bridge image, signs and verifies the resulting metadata, and publishes the verified assets as one release. It creates a draft while uploading assets and publishes it after upload succeeds. [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
 
+### Beta installer exceptions
+
+On `development`, select `beta` and enter a version such as `0.2.0-beta.1`. Leave the manager version blank to match. Both exceptions default to off.
+
+- `unsigned_windows_beta` skips SignPath for both Windows architectures.
+- `unsigned_macos_beta` skips Developer ID signing, notarization and Sparkle for both Mac architectures.
+
+Only beta accepts these switches. The workflow adds a warning for each exception. Linux packages, repository metadata and the release manifest still require signatures. Missing credentials or a failed signing step stop a requested signed build.
+
 ## First-time signing setup
 
 See the [code signing policy](code-signing.md). In GitHub, restrict each signing environment below to the two branches `main` and `development`. Require review by the repository owner, allow that reviewer to approve their own run and disable administrator bypass. The `unsigned-build` environment needs no credentials.
@@ -61,7 +70,7 @@ The Linux entry holds a base64 OpenPGP secret export, including the certificatio
 
 ### Windows
 
-The [SignPath Foundation program](https://signpath.org/terms) requires an existing Windows release. After the release public key is configured, run **Installers** on `development` with a development version in **windows_preview**. The job produces an unsigned x64 MSI for review. It does not publish. After maintainer approval, attach it to a clearly labeled development prerelease with a link to the [code signing policy](code-signing.md).
+The [SignPath Foundation program](https://signpath.org/terms) requires an existing Windows release. Use the URL of an existing beta with an unsigned Windows MSI if available. Otherwise, after the release public key is configured, run **Installers** on `development` with a development version in **windows_preview**. The job produces an unsigned x64 MSI for review. It does not publish. After maintainer approval, attach it to a clearly labeled development prerelease with a link to the [code signing policy](code-signing.md).
 
 [Apply to SignPath](https://signpath.org/apply) with the release URL. Once accepted, connect the [GitHub integration](https://docs.signpath.io/trusted-build-systems/github) to this repository. Import [the artifact configuration](../manager/packaging/windows/signpath.xml) and grant the submitter token access only to the project’s signing policy. Configure manual approval. The job submits a ZIP containing one MSI, requests signatures on both embedded executables and the MSI, then verifies all three signatures and timestamps. Only the verified MSI enters the release.
 
@@ -90,6 +99,6 @@ The Linux runner imports the signing subkey into a temporary GnuPG home. Stable 
 
 Stable and beta releases also include a `voice-call-linux-<channel>.tar.gz` archive with both architectures, signed APT release metadata, and signed RPM repository metadata. The archive contains the packages, indexes and public signing key ready for the operator's package repository. The workflow verifies the repository signatures before publishing the GitHub release.
 
-Set both Sparkle keys to enable the macOS update handoff on stable and beta. The workflow verifies the pinned Sparkle 2.11.1 framework archive digest and embeds one signed appcast per macOS PKG in the signed release manifest. The manager verifies the release and selected package before handing them to the app. Hosts can use the signed PKG directly when Sparkle is unavailable. [Sparkle framework checksum](https://github.com/sparkle-project/Sparkle/blob/2.11.1/Package.swift), [Sparkle publishing guide](https://sparkle-project.org/documentation/publishing/)
+Set both Sparkle keys to enable the macOS update handoff on signed macOS stable and beta builds. The workflow verifies the pinned Sparkle 2.11.1 framework archive digest and embeds one signed appcast per macOS PKG in the signed release manifest. The manager verifies the release and selected package before handing them to the app. Hosts can use the signed PKG directly when Sparkle is unavailable. [Sparkle framework checksum](https://github.com/sparkle-project/Sparkle/blob/2.11.1/Package.swift), [Sparkle publishing guide](https://sparkle-project.org/documentation/publishing/)
 
 See [Native manager packaging](native.md) for the platform build commands and signing inputs.

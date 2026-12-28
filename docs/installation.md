@@ -4,6 +4,8 @@
 
 [Code signing policy](code-signing.md) · [Verify a download](distribution.md#verify-downloaded-files)
 
+Check the release notes before opening an installer. Windows SmartScreen may warn about an unknown publisher for an unsigned beta. Gatekeeper may block a macOS beta without Developer ID signing and notarization. [Verify the download](distribution.md#verify-downloaded-files) with a trusted release key. If you cannot verify it or your system requires a signed installer, wait for a signed build.
+
 Choose a release with native installers on [GitHub Releases](https://github.com/ByronTudhope/voice-call-mcp/releases). The source archives on older releases do not include the installer. The package name starts with `voice-call-manager`. Choose `arm64` for Apple silicon and other Arm computers, or `amd64` for Intel and AMD computers.
 
 | Computer | Download | Open |

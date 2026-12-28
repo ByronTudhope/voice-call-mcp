@@ -42,7 +42,7 @@ function buildServer(calls: CallManager, ari: Ari, disconnected: AbortSignal, al
       }),
     };
   };
-  const s = new McpServer({ name: 'mcp-voice-calls', version: '0.1.0-beta' });
+  const s = new McpServer({ name: 'mcp-voice-calls', version: '0.2.0-beta.1' });
   const handoffDescriptions = {
     warm: `"warm" briefs ${config.ownerName} privately, connects them and leaves.`,
     cold: '"cold" connects them as soon as they answer, with no brief.',

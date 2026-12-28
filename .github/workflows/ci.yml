@@ -36,6 +36,7 @@ jobs:
         with:
           go-version-file: manager/go.mod
           cache: false
+      - run: bash scripts/test-release-signing.sh
       - run: go test ./...
         working-directory: manager
 

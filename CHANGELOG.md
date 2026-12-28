@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+## 0.2.0-beta.1
+
+- Require signed release manifests on every channel and signed Linux packages and repositories on beta and stable. Allow maintainers to explicitly select unsigned Windows or macOS beta installers with warnings in the release notes.
+
 - Keep scheduled updates within the selected hours and enforce automatic database migration rules after a manager upgrade.
 - Close the call history entry when an unanswered phone call cannot reach its fallback.
 - Choose Stable, Beta or Development during first-time Linux desktop setup.
