@@ -16,6 +16,14 @@ on:
         type: choice
         options: [stable, beta, development]
         default: development
+      unsigned_windows_beta:
+        description: Publish unsigned Windows installers (beta only)
+        type: boolean
+        default: false
+      unsigned_macos_beta:
+        description: Publish macOS installers without Developer ID or notarization (beta only)
+        type: boolean
+        default: false
       version:
         description: Bridge release version, without the v prefix
         type: string
@@ -42,7 +50,8 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       manager_version: ${{ steps.release.outputs.manager_version }}
-      signed_native: ${{ steps.release.outputs.signed_native }}
+      signing: ${{ steps.release.outputs.signing }}
+      warning: ${{ steps.release.outputs.warning }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +68,8 @@ jobs:
         shell: bash
         working-directory: manager
         env:
+          UNSIGNED_WINDOWS: ${{ inputs.unsigned_windows_beta }}
+          UNSIGNED_MACOS: ${{ inputs.unsigned_macos_beta }}
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
           MANAGER_VERSION: ${{ inputs.manager_version || inputs.version }}
@@ -89,12 +100,10 @@ jobs:
             echo "::error::A release already exists for this version."
             exit 1
           fi
-          signed_native=1
-          if [[ "$CHANNEL" == development ]]; then signed_native=0; fi
           {
             printf 'version=%s\n' "$VERSION"
             printf 'manager_version=%s\n' "$MANAGER_VERSION"
-            printf 'signed_native=%s\n' "$signed_native"
+            bash ../scripts/release-signing.sh "$CHANNEL" "$UNSIGNED_WINDOWS" "$UNSIGNED_MACOS"
           } >> "$GITHUB_OUTPUT"
 
   packages:
@@ -103,7 +112,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    environment: ${{ needs.release-policy.outputs.signed_native == '1' && format('signing-{0}', matrix.platform == 'darwin' && 'macos' || matrix.platform) || 'unsigned-build' }}
+    environment: ${{ fromJSON(needs.release-policy.outputs.signing)[matrix.platform] == '1' && format('signing-{0}', matrix.platform == 'darwin' && 'macos' || matrix.platform) || 'unsigned-build' }}
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +129,7 @@ jobs:
       VERSION: ${{ needs.release-policy.outputs.manager_version }}
       TARGET_ARCH: ${{ matrix.arch }}
       VOICE_RELEASE_KEY: ${{ vars.VOICE_RELEASE_KEY }}
-      VOICE_REQUIRE_SIGNING: ${{ needs.release-policy.outputs.signed_native }}
+      VOICE_REQUIRE_SIGNING: ${{ fromJSON(needs.release-policy.outputs.signing)[matrix.platform] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,7 +147,7 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         env:
-          LINUX_SIGNING_PRIVATE_KEY: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.LINUX_SIGNING_PRIVATE_KEY || '' }}
+          LINUX_SIGNING_PRIVATE_KEY: ${{ env.VOICE_REQUIRE_SIGNING == '1' && secrets.LINUX_SIGNING_PRIVATE_KEY || '' }}
           LINUX_SIGNING_KEY: ${{ vars.LINUX_SIGNING_KEY }}
         run: |
           set -euo pipefail
@@ -148,7 +157,7 @@ jobs:
           test -s "$stem.rpm"
           if [[ "$VOICE_REQUIRE_SIGNING" == 1 ]]; then test -s "$stem.deb.asc"; fi
       - name: Install the pinned Sparkle framework
-        if: matrix.platform == 'darwin' && needs.release-policy.outputs.signed_native == '1' && vars.SPARKLE_PUBLIC_ED_KEY != ''
+        if: matrix.platform == 'darwin' && env.VOICE_REQUIRE_SIGNING == '1' && vars.SPARKLE_PUBLIC_ED_KEY != ''
         shell: bash
         env:
           SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
@@ -177,15 +186,15 @@ jobs:
         if: matrix.platform == 'darwin'
         shell: bash
         env:
-          MACOS_SIGNING_P12: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.MACOS_SIGNING_P12 || '' }}
-          MACOS_SIGNING_PASSWORD: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.MACOS_SIGNING_PASSWORD || '' }}
-          MACOS_NOTARY_KEY: ${{ needs.release-policy.outputs.signed_native == '1' && secrets.MACOS_NOTARY_KEY || '' }}
+          MACOS_SIGNING_P12: ${{ env.VOICE_REQUIRE_SIGNING == '1' && secrets.MACOS_SIGNING_P12 || '' }}
+          MACOS_SIGNING_PASSWORD: ${{ env.VOICE_REQUIRE_SIGNING == '1' && secrets.MACOS_SIGNING_PASSWORD || '' }}
+          MACOS_NOTARY_KEY: ${{ env.VOICE_REQUIRE_SIGNING == '1' && secrets.MACOS_NOTARY_KEY || '' }}
           MACOS_NOTARY_KEY_ID: ${{ vars.MACOS_NOTARY_KEY_ID }}
           MACOS_NOTARY_ISSUER: ${{ vars.MACOS_NOTARY_ISSUER }}
           MACOS_APPLICATION_IDENTITY: ${{ vars.MACOS_APPLICATION_IDENTITY }}
           MACOS_INSTALLER_IDENTITY: ${{ vars.MACOS_INSTALLER_IDENTITY }}
           SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
-          SPARKLE_PRIVATE_ED_KEY: ${{ needs.release-policy.outputs.signed_native == '1' && vars.SPARKLE_PUBLIC_ED_KEY != '' && secrets.SPARKLE_PRIVATE_ED_KEY || '' }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ env.VOICE_REQUIRE_SIGNING == '1' && vars.SPARKLE_PUBLIC_ED_KEY != '' && secrets.SPARKLE_PRIVATE_ED_KEY || '' }}
           RELEASE_VERSION: ${{ needs.release-policy.outputs.version }}
         run: |
           set -euo pipefail
@@ -215,7 +224,7 @@ jobs:
           $folder = if ($stage) { 'signpath-input' } else { 'packages' }
           & manager/packaging/build-windows.ps1 -Version $env:VERSION -Arch $env:TARGET_ARCH -OutputDir "$env:RUNNER_TEMP\$folder" -StageForSignPath:$stage
       - name: Stage the unsigned installer for SignPath
-        if: matrix.platform == 'windows' && needs.release-policy.outputs.signed_native == '1'
+        if: matrix.platform == 'windows' && env.VOICE_REQUIRE_SIGNING == '1'
         id: unsigned
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -224,7 +233,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Sign the manager, tray and MSI
-        if: matrix.platform == 'windows' && needs.release-policy.outputs.signed_native == '1'
+        if: matrix.platform == 'windows' && env.VOICE_REQUIRE_SIGNING == '1'
         uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -240,7 +249,7 @@ jobs:
           wait-for-completion-timeout-in-seconds: 1800
           output-artifact-directory: ${{ runner.temp }}/signpath-output
       - name: Verify the signed Windows installer and both executables
-        if: matrix.platform == 'windows' && needs.release-policy.outputs.signed_native == '1'
+        if: matrix.platform == 'windows' && env.VOICE_REQUIRE_SIGNING == '1'
         shell: pwsh
         run: |
           $package = "$env:RUNNER_TEMP\signpath-output\voice-call-manager_$($env:VERSION)_windows_$($env:TARGET_ARCH).msi"
@@ -256,7 +265,7 @@ jobs:
           retention-days: 5
 
   linux-repositories:
-    if: inputs.publish && needs.release-policy.outputs.signed_native == '1'
+    if: inputs.publish && inputs.channel != 'development'
     needs: [release-policy, packages]
     environment: signing-linux
     runs-on: ubuntu-24.04
@@ -404,6 +413,9 @@ jobs:
       - name: Publish the verified release
         shell: bash
         env:
+          MANIFEST_PUBLIC_KEY: ${{ vars.VOICE_RELEASE_KEY }}
+          LINUX_FINGERPRINT: ${{ vars.LINUX_SIGNING_KEY }}
+          INSTALLER_WARNING: ${{ needs.release-policy.outputs.warning }}
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ needs.release-policy.outputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -411,6 +423,14 @@ jobs:
           set -euo pipefail
           tag="v$VERSION"
           repository="$GITHUB_REPOSITORY"
+          notes="[Code signing policy](https://github.com/$repository/blob/$tag/docs/code-signing.md)"
+          notes+=$'\n\n'"Manifest public key: $MANIFEST_PUBLIC_KEY"
+          if [[ "$CHANNEL" != development ]]; then
+            notes+=$'\n\n'"Linux signing fingerprint: $LINUX_FINGERPRINT"
+          fi
+          if [[ -n "$INSTALLER_WARNING" ]]; then
+            notes="$INSTALLER_WARNING"$'\n\n'"$notes"
+          fi
           if gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
             echo "::error::A release already exists for this version."
             exit 1
@@ -437,7 +457,7 @@ jobs:
             packages+=("$repos")
           fi
           gh release create "$tag" --repo "$repository" --verify-tag --draft --generate-notes \
-            --notes "[Code signing policy](https://github.com/$repository/blob/$tag/docs/code-signing.md)" \
+            --notes "$notes" \
             --title "$tag" --latest=false "${flags[@]}" "${packages[@]}" \
             "$RUNNER_TEMP/metadata/voice-call-manifest.json" "$RUNNER_TEMP/metadata/voice-call-manifest.ed25519"
           gh release edit "$tag" --repo "$repository" --draft=false --latest="$latest"

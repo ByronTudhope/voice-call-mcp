@@ -1,3 +1,25 @@
+# Voice Call MCP 0.2.0-beta.1
+
+This beta brings setup, call history and voicemail together in a local dashboard. A desktop manager handles the services that keep your phone line running.
+
+## What to try
+
+- Start with a softphone and test audio on your own network. Use a managed Asterisk server or connect one you already run.
+- See which phones are connected, check gateway health and review pending phone changes.
+- Let trusted callers through, make a temporary exception for a call you expect and send unknown callers to voicemail.
+- Catch up in the voicemail inbox, filter call history and listen in before taking over a live conversation.
+- Choose an update channel and schedule updates for quiet hours.
+
+## Before installing
+
+Check [GitHub Releases](https://github.com/ByronTudhope/voice-call-mcp/releases) for the matching tag and installer warnings. This beta is planned with unsigned Windows installers and macOS installers without Developer ID signing or notarization. SmartScreen may warn about the publisher and Gatekeeper may block installation. Linux packages and repository metadata require signatures. The signed manifest covers downloads on every platform.
+
+[Verify your download](distribution.md#verify-downloaded-files) using a trusted release key. Choose **Beta** during [installation](installation.md). If you’re moving from a source checkout, stop the old service before importing your data. Set a new dashboard password and issue new MCP tokens after import.
+
+[Full changelog](../CHANGELOG.md) · [Code signing policy](code-signing.md)
+
+---
+
 # Voice Call MCP 0.1.0-beta
 
 [GitHub prerelease](https://github.com/ByronTudhope/voice-call-mcp/releases/tag/v0.1.0-beta) · 25 December 2026
