@@ -63,7 +63,10 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ("voice-call-windows-" + [Guid]::Ne
 New-Item -ItemType Directory -Path $temp | Out-Null
 $original = @{CGO_ENABLED=$env:CGO_ENABLED;GOOS=$env:GOOS;GOARCH=$env:GOARCH}
 try {
-    $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = $Arch
+    # go-winres runs on the host and emits the requested target's resource object.
+    $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'
+    $env:GOARCH = (& go env GOHOSTARCH)
+    if ($LASTEXITCODE -ne 0 -or !$env:GOARCH) { throw 'Cannot determine the Go host architecture.' }
     $managerExe = Join-Path $temp 'voice-call-manager.exe'
     $trayExe = Join-Path $temp 'VoiceCallMCP.exe'
     $stagedMSI = Join-Path $temp $packageName
@@ -86,6 +89,7 @@ try {
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
     Invoke-Tool 'go' @('run', 'github.com/tc-hib/go-winres@v0.3.3', 'make',
         '--in', $spec, '--arch', $Arch, '--no-suffix', '--out', $object)
+    $env:GOARCH = $Arch
     Push-Location $managerRoot
     try {
         # Go's linker reads native objects directly, outside the build overlay.
