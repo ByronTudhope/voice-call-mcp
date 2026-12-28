@@ -419,5 +419,9 @@ for (const button of directions) {
   })
 }
 </script>
+<!-- Cloudflare updates this beacon in place, so a fixed integrity hash would break future updates. -->
+<!-- nosemgrep: html.security.audit.missing-integrity.missing-integrity -->
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "9ee9a42074b940d59f003b9691224fd9"}'></script>
+<!-- End Cloudflare Web Analytics -->
 </body>
 </html>
