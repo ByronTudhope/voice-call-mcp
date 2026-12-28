@@ -44,7 +44,7 @@ The **Docker image** workflow still supports manual bridge image builds, with a 
 
 ### Beta installer exceptions
 
-On `development`, select `beta` and enter a version such as `0.2.0-beta.1`. Leave the manager version blank to match. Both exceptions default to off.
+On `development`, select `beta` and enter a version such as `0.2.0-beta.2`. Leave the manager version blank to match. Both exceptions default to off.
 
 - `unsigned_windows_beta` skips SignPath for both Windows architectures.
 - `unsigned_macos_beta` skips Developer ID signing, notarization and Sparkle for both Mac architectures.
