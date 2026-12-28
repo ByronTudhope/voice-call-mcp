@@ -30,6 +30,25 @@ func TestSetupChannel(t *testing.T) {
 	}
 }
 
+func TestHyperVPodmanSetup(t *testing.T) {
+	var details hypervisorDetails
+	details[1][0] = 0x31237648 // Hv#1
+	details[3][1] = 2
+	if details.canCreatePartitions() {
+		t.Fatal("guest without CreatePartitions accepted")
+	}
+	details[3][1] |= 1
+	status := Status{EngineState: "stopped", Engine: "Podman"}
+	status.checkPodmanSetup(details.canCreatePartitions())
+	if status.EngineState != "stopped" {
+		t.Fatal("Hyper-V host blocked from starting Podman")
+	}
+	details[1][0] = 0
+	if details.canCreatePartitions() {
+		t.Fatal("unrelated hypervisor flags accepted")
+	}
+}
+
 func TestWindowsPodmanPrerequisites(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	status := Status{EngineState: "missing"}

@@ -11,6 +11,15 @@ import (
 
 const podmanDownload = "https://github.com/containers/podman/releases/latest/download/podman-installer-windows-" + runtime.GOARCH + ".msi"
 
+// SYSTEM_HYPERVISOR_DETAIL_INFORMATION contains seven sets of four registers.
+type hypervisorDetails [7][4]uint32
+
+func (d hypervisorDetails) canCreatePartitions() bool {
+	// Hyper-V TLFS: Hv#1 interface, then CreatePartitions in HvFeatures EBX.
+	// A guest can see the hypervisor without permission to create a VM.
+	return d[1][0] == 0x31237648 && d[3][1]&1 != 0
+}
+
 func (v *Status) checkPodmanSetup(virtualization bool) {
 	missing := v.EngineState == "missing"
 	if !missing && !(v.EngineState == "stopped" && v.Engine == "Podman") {
