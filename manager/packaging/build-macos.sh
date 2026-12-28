@@ -80,7 +80,7 @@ export CLANG_MODULE_CACHE_PATH="$work/swift-cache"
 swiftc "${swift_flags[@]}" "$root/native/macos/Manager.swift" "$root/native/macos/SparkleHandoff.swift" \
     "$root/native/macos/main.swift" -o "$bin/VoiceCallMCP"
 for executable in "$bin/VoiceCallMCP" "$bin/voice-call-manager"; do
-    lipo -verify_arch "$swift_arch" "$executable"
+    lipo "$executable" -verify_arch "$swift_arch"
 done
 swift "$root/packaging/macos/icon.swift" "$resources/AppIcon.icns"
 
