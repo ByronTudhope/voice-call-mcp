@@ -20,9 +20,21 @@ import (
 	"github.com/ByronTudhope/voice-call-mcp/manager/release"
 )
 
+// Use the same release rules for the CLI and all three first-run pickers.
+func defaultChannel(version string) release.Channel {
+	for _, channel := range []release.Channel{release.Beta, release.Development} {
+		if release.ValidateChannelVersion(channel, strings.TrimPrefix(version, "v")) == nil {
+			return channel
+		}
+	}
+	return release.Stable
+}
+
 // The graphical installer and OS package hooks share this command surface.
 // Never print the installation key or the one-time browser claim.
 type Status struct {
+	PodmanDownload  string `json:"podmanDownload,omitempty"`
+	Channel         string `json:"channel"`
 	Installed       bool   `json:"installed"`
 	Running         bool   `json:"running"`
 	State           string `json:"state"`
@@ -45,6 +57,10 @@ func (m *Manager) status(offline bool) Status {
 	s := m.state
 	v := Status{Installed: s.Installed, State: "absent", Engine: s.Engine.Name, EngineState: "unavailable", Version: managerVersion,
 		Startup: native.StartupEnabled(), Message: s.LastResult, UpdateAvailable: m.hasUpdate(), Retained: !s.Installed && m.ownsFiles()}
+	v.Channel = string(s.Policy.Channel)
+	if v.Channel == "" {
+		v.Channel = string(defaultChannel(managerVersion))
+	}
 	if m.ownsFiles() {
 		v.DataPath = m.path("files")
 		v.DataBytes = dirBytes(v.DataPath)
@@ -89,10 +105,26 @@ func (m *Manager) status(offline bool) Status {
 			}
 		}
 	}
+	if runtime.GOOS == "darwin" && !offline && !s.Installed {
+		v.checkColimaSetup(macVirtualization)
+	}
+	if runtime.GOOS == "windows" && !offline && !s.Installed {
+		v.checkPodmanSetup(windowsVirtualization())
+	}
 	if s.Pending != nil {
 		v.Message = s.Pending.Name + ". Choose Repair if interrupted."
 	}
 	return v
+}
+
+func (v *Status) checkColimaSetup(probe func() (uint32, error)) {
+	if v.EngineState != "missing" && (v.Engine != "Colima" || v.EngineState == "ready") {
+		return
+	}
+	if err := colimaPrerequisite(probe()); err != nil {
+		v.EngineState = "unavailable"
+		v.Message = err.Error()
+	}
 }
 
 // Look only at a checkout the launcher was started in or the conventional
@@ -175,7 +207,7 @@ func (m *Manager) command(args []string) (Status, error) {
 	f.SetOutput(io.Discard)
 	f.Bool("json", false, "")
 	offline := f.Bool("offline", false, "")
-	channel := f.String("channel", "stable", "")
+	channel := f.String("channel", string(defaultChannel(managerVersion)), "")
 	switch command {
 	case "install", "check-update", "update":
 		f.StringVar(&m.releaseDir, "release-dir", "", "directory containing signed release metadata")

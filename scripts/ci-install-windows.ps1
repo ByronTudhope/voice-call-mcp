@@ -33,7 +33,7 @@ function Invoke-InstallerCheck([string]$Operation, [string]$Package) {
 
 function Assert-InstalledManager([string]$Version) {
     $status = & $manager status --offline --json | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $status.version -ne $Version -or $status.state -ne 'absent') {
+    if ($LASTEXITCODE -ne 0 -or $status.version -ne $Version -or $status.channel -ne 'development' -or $status.state -ne 'absent') {
         throw "Unexpected installed manager version or first-run state for $Version."
     }
     $record = Get-ItemProperty -LiteralPath $registration

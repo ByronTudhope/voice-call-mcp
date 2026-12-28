@@ -60,7 +60,7 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 sudo systemctl start "user@$(id -u).service"
 sudo dpkg -i "$out/voice-call-manager_0.0.0-dev.1_linux_amd64.deb"
-voice-call-manager status --json | jq -e '.version=="0.0.0-dev.1" and .state=="absent" and .engineState=="ready"'
+voice-call-manager status --json | jq -e '.version=="0.0.0-dev.1" and .channel=="development" and .state=="absent" and .engineState=="ready"'
 test -x /usr/bin/voice-call-mcp
 test -f /usr/share/applications/voice-call-mcp.desktop
 systemctl --user daemon-reload

@@ -82,6 +82,7 @@ namespace VoiceCallMCP
         private readonly Label importLabel;
         private readonly Label installFeedback;
         private readonly ComboBox channel;
+        private readonly LinkLabel downloadPodman;
         private readonly CheckBox loginAfterSetup;
         private readonly Button install;
         private readonly Button cancel;
@@ -129,7 +130,6 @@ namespace VoiceCallMCP
             release.Controls.Add(Note("Release channel"));
             channel = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 135, AccessibleName = "Release channel" };
             channel.Items.AddRange(new object[] { "Stable", "Beta", "Development" });
-            channel.SelectedIndex = 0;
             release.Controls.Add(channel);
             setup.Controls.Add(release);
             var restore = Row();
@@ -138,7 +138,7 @@ namespace VoiceCallMCP
             importLabel = Note("");
             restore.Controls.Add(importLabel);
             setup.Controls.Add(restore);
-            loginAfterSetup = new CheckBox { Text = "Start at login", AutoSize = true };
+            loginAfterSetup = new CheckBox { Text = "Start at login once setup is complete", AutoSize = true };
             setup.Controls.Add(loginAfterSetup);
             var setupActions = Row();
             install = Action("Install Voice Call MCP", StartInstall);
@@ -150,6 +150,13 @@ namespace VoiceCallMCP
             cancel.Visible = false;
             setupActions.Controls.Add(cancel);
             setup.Controls.Add(setupActions);
+            downloadPodman = new LinkLabel { Text = "Download Podman manually", AutoSize = true };
+            downloadPodman.LinkClicked += (sender, args) =>
+            {
+                try { System.Diagnostics.Process.Start(status.PodmanDownload); }
+                catch (System.ComponentModel.Win32Exception) { feedback.Text = "Open " + status.PodmanDownload; }
+            };
+            setup.Controls.Add(downloadPodman);
             installFeedback = Note("");
             setup.Controls.Add(installFeedback);
             body.Controls.Add(setup);
@@ -250,6 +257,8 @@ namespace VoiceCallMCP
                 detail.Text += Environment.NewLine + "Previous installation data is available at " + status.DataPath;
             install.Text = status.EngineState == "missing" ? "Install Podman and continue" : status.EngineState == "stopped" ?
                 "Start engine and continue" : status.EngineState == "unavailable" ? "Check again" : "Install Voice Call MCP";
+            downloadPodman.Visible = status.PodmanDownload.Length > 0;
+            downloadPodman.Enabled = !busy;
             install.Enabled = !busy;
             cancel.Visible = installing;
             cancel.Enabled = installing && !cancelling;
@@ -260,7 +269,9 @@ namespace VoiceCallMCP
             stop.Enabled = status.Running;
             restart.Enabled = status.Running;
             update.Text = status.UpdateAvailable ? "Install update…" : "Check for updates";
-            channel.Enabled = !busy;
+            if (channel.SelectedIndex < 0 || status.Retained)
+                channel.SelectedIndex = status.Channel == "development" ? 2 : status.Channel == "beta" ? 1 : 0;
+            channel.Enabled = !busy && !status.Retained;
             loginAfterSetup.Enabled = !busy;
         }
 
@@ -295,7 +306,7 @@ namespace VoiceCallMCP
                 MenuAction("Uninstall…", OpenRemoval, !busy);
             }
             menu.Items.Add(new ToolStripSeparator());
-            MenuAction("Quit tray app", ExitThread, !busy);
+            MenuAction("Quit tray app (keep manager running)", ExitThread, !busy);
         }
 
         private void StartInstall()
