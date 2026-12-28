@@ -230,6 +230,9 @@ export function saveSettings(changes: Record<string, string>, previousSchedule?:
     for (const rule of readPlan(changes.INBOUND_SCHEDULE).rules) if (rule.profileId) selectedProfile(undefined,undefined,rule.profileId);
   }
   if ('XAI_API_KEY' in changes) attachKeys(database(),config.dataDir);
+  if (hasManager() && Object.keys(changes).some(key=>key.startsWith('ANDROID_GATEWAY_'))) {
+    throw new Error('The installation manager sets the Android pairing address and port.');
+  }
   if (hasManager() && ['MCP_LISTEN_HOST','MCP_LISTEN_PORT','DASHBOARD_PORT','DASHBOARD_ORIGIN','DASHBOARD_LAN_ENABLED'].some(key=>key in changes)) {
     throw new Error('The installation manager sets the dashboard and MCP addresses.');
   }

@@ -56,6 +56,10 @@ Gateways, SIP providers, extensions, assistant connections and outgoing policies
 in `data/phone-system.sqlite`. It contains private account credentials. Keep the file owner-only
 (mode 600) and out of exports. Repair or remove unfinished accounts before installation.
 Save a gateway or select **Device setup** next to it to see the registration and forwarding values.
+During phone-initiated call access setup, leave Android’s pairing window open
+and enter its six digits in **Android app → Finish call access** on your trusted
+local dashboard. You can also reply to the notification directly on the phone.
+
 For Voice Calls MCP Gateway, apply the phone profile, then open **Android app** beside
 the gateway and generate a pairing code. You can also enter details by hand in Voice SIP
 Agent on Android or in **FXO Port** on a landline adapter.

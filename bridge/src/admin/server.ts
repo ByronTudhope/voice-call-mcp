@@ -206,7 +206,7 @@ export function startDashboard(calls: CallManager, ari: Ari, env = process.env, 
         res.setHeader('Set-Cookie', cookie(''));
         return send(200, {});
       }
-      if (['androidGateway','startAndroidPairing','revokeAndroidGateway','saveAndroidInterception'].includes(input?.action)) {
+      if (['androidGateway','startAndroidPairing','revokeAndroidGateway','saveAndroidInterception','submitAndroidCode'].includes(input?.action)) {
         const request = androidGatewayRequest.parse(input);
         if (!android) {
           if (request.action === 'androidGateway') return send(200, { ready:false, paired:false });

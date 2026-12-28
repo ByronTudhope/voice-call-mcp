@@ -8,7 +8,7 @@ import { dashboardPasswordMeets, readDashboardPassword } from '../access-store.t
 const groups = {
   Dashboard: 'DASHBOARD_DATE_FORMAT DASHBOARD_PASSWORD DASHBOARD_PORT DASHBOARD_LAN_ENABLED DASHBOARD_ORIGIN',
   Installation: 'COMPOSE_PROJECT_NAME AST_CONTAINER PBX_SSH_HOST PBX_SSH_USER UPDATE_TRACK UPDATE_AUTO_INSTALL UPDATE_MAINTENANCE_WINDOW',
-  Asterisk: 'PBX_TYPE HOST_LAN_IP ARI_URL ARI_USER ARI_PASSWORD MEDIA_WS_PASSWORD MEDIA_LISTEN_HOST MEDIA_PORT SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD',
+  Asterisk: 'PBX_TYPE HOST_LAN_IP ANDROID_GATEWAY_HOST ANDROID_GATEWAY_BIND ANDROID_GATEWAY_PORT ARI_URL ARI_USER ARI_PASSWORD MEDIA_WS_PASSWORD MEDIA_LISTEN_HOST MEDIA_PORT SIP_1001_PASSWORD SIP_1003_PASSWORD SIP_1005_PASSWORD',
   Voice: 'VOICE_PROVIDER GROK_MODE XAI_API_KEY GROK_MODEL GROK_VOICE GROK_LANGUAGE_HINT GROK_TOOL_FORMAT XAI_REALTIME_URL MOCK_GROK_URL E2E_ISOLATED BARGE_IN_SEND_CANCEL OUTBOUND_GREET_WAIT_MS',
   Languages: 'INBOUND_VOICE_LANGUAGE OUTBOUND_VOICE_LANGUAGE VOICE_LANGUAGE_POLICY VOICE_LANGUAGES VOICE_GREETINGS',
   Identity: 'OWNER_NAME AGENT_NAME OWNER_TIMEZONE HOME_COUNTRY_CODE AI_CALLER_ID_NAME AI_CALLER_ID_NUM DISCLOSURE_GREETING DISCLOSURE_TEXT INBOUND_DISCLOSURE_TEXT',
@@ -91,6 +91,8 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
     if (key.startsWith('COST_') && (!Number.isFinite(+value) || +value < 0)) throw invalid;
     if (key.endsWith('_CALLBACK_NUMBER') && !/^\+[1-9]\d{7,14}$/.test(value.replace(/[ ().-]/g, ''))) throw invalid;
     if (/^(HOST_LAN_IP|SIPERB_SBC_IP)$/.test(key) && isIP(value) !== 4) throw invalid;
+    if (key === 'ANDROID_GATEWAY_HOST' && !privateAddress(value)) throw invalid;
+    if (key === 'ANDROID_GATEWAY_BIND' && !privateAddress(value) && value !== '127.0.0.1') throw invalid;
     if (key.endsWith('_HOST') && !isIP(value) && !/^[a-z\d][a-z\d.-]*$/i.test(value)) throw invalid;
     if (protocols[key]) {
       const url = URL.parse(value);
@@ -129,8 +131,8 @@ export function validateFields(changes: Record<string, string>, env: NodeJS.Proc
   }
   if (Object.keys(changes).some(key => key.startsWith('SIPERB_')) && enabled('SIPERB_ENABLED') && (!env.SIPERB_HOST || !env.SIPERB_USERNAME || !env.SIPERB_SBC_IP)) throw new Error('Complete Siperb configuration.');
   if (touched('UPDATE_AUTO_INSTALL', 'UPDATE_MAINTENANCE_WINDOW') && enabled('UPDATE_AUTO_INSTALL') && !env.UPDATE_MAINTENANCE_WINDOW) throw new Error('Set UPDATE_MAINTENANCE_WINDOW.');
-  const ports = [env.MCP_LISTEN_PORT || 8790, env.MEDIA_PORT || 9099, env.DASHBOARD_PORT || 8789].map(Number);
-  if (touched('MCP_LISTEN_PORT', 'MEDIA_PORT', 'DASHBOARD_PORT') && new Set(ports).size !== ports.length) throw new Error('Choose distinct dashboard, media and MCP ports.');
+  const ports = [env.MCP_LISTEN_PORT || 8790, env.MEDIA_PORT || 9099, env.DASHBOARD_PORT || 8789, env.ANDROID_GATEWAY_PORT || 8791].map(Number);
+  if (touched('MCP_LISTEN_PORT', 'MEDIA_PORT', 'DASHBOARD_PORT', 'ANDROID_GATEWAY_PORT') && new Set(ports).size !== ports.length) throw new Error('Choose distinct dashboard, Android gateway, media and MCP ports.');
 }
 
 // Keep preferences referencing a staged gateway or extension with that

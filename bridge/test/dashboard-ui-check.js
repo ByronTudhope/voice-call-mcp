@@ -117,8 +117,9 @@ const clientsPage = String(settingsPage(desktop,'clients'));
 assert.ok(clientsPage.includes(desktop.mcpUrl));
 assert.doesNotMatch(clientsPage,/MCP_LISTEN_(HOST|PORT)/);
 const gatewayNodes = new Map();
-const gatewayPanel = {querySelector(key) {
-  if (!gatewayNodes.has(key)) gatewayNodes.set(key,{dataset:{},replaceChildren() { this.innerHTML = ''; }});
+const gatewayPanel = {dataset:{id:'android'},querySelector(key) {
+  if (!gatewayNodes.has(key)) gatewayNodes.set(key,{dataset:{},removeAttribute(){ delete this.dataset.requestId; },
+    querySelector(){ return null; },replaceChildren() { this.innerHTML = ''; }});
   return gatewayNodes.get(key);
 }};
 const gatewayPairing = gatewayPanel.querySelector('[data-android-pairing]');
@@ -126,6 +127,10 @@ updateAndroidGateway(gatewayPanel,{ready:true,pairing:{
   endpoint:'https://192.168.10.9:8791',key:'fixture-manual-key',expiresAt:Date.now()+300_000,size:41,path:'M4 4h1v1h-1z',
 }});
 assert.match(gatewayPairing.innerHTML,/<svg[\s\S]+Enter the code manually[\s\S]+fixture-manual-key/);
+updateAndroidGateway(gatewayPanel,{ready:true,paired:true,online:true,localSetup:{
+  requestId:'fixture',expiresAt:Date.now()+90000,portFound:true,submitted:false,
+}});
+assert.match(gatewayPanel.querySelector('[data-android-access]').innerHTML,/Android pairing code[\s\S]+Pair on phone/);
 updateAndroidGateway(gatewayPanel,{ready:true,paired:true,online:true,model:'Fixture <Phone>',incoming:true,outgoing:false,
   health:{version:'1.0',battery:80,charging:true,registered:true,privileged:true,cellular:true,callState:'idle'}});
 assert.equal(gatewayPairing.innerHTML,'');

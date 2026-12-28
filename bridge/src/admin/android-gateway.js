@@ -31,7 +31,42 @@ function pairingCard(pairing) {
   </div>`;
 }
 
+function showCallAccess(panel,state) {
+  const box = panel.querySelector('[data-android-access]');
+  const request = state.localSetup;
+  if (!request || request.expiresAt <= Date.now()) {
+    box.removeAttribute('data-request-id');
+    box.replaceChildren();
+    if (state.online && state.health && !state.health.privileged) {
+      box.innerHTML = String(html`<small>On the phone, tap Open Wireless debugging. Leave Android’s pairing code visible and enter the six digits here when prompted.</small>`);
+    }
+    return;
+  }
+  if (request.submitted) {
+    box.removeAttribute('data-request-id');
+    box.textContent = 'Sent to this phone. Keep the Android pairing window open while it connects.';
+    return;
+  }
+  if (box.dataset.requestId !== request.requestId) {
+    box.dataset.requestId = request.requestId;
+    box.innerHTML = String(html`<form id="androidCode" method="post" autocomplete="off" data-id="${panel.dataset.id}" class="stack compact">
+      <strong>Finish call access</strong>
+      <small>On the phone, tap Wireless debugging → Pair device with pairing code. Leave that window open.</small>
+      <label>Android pairing code<input name="code" type="text" inputmode="numeric" autocomplete="off" required maxlength="6" pattern="[0-9]{6}" placeholder="Six digits"></label>
+      <details><summary>Pairing port (optional)</summary>
+        <label>Port after the colon in Android’s pairing window<input name="port" inputmode="numeric" maxlength="5" pattern="[0-9]{4,5}" autocomplete="off"></label>
+      </details>
+      <small data-android-port></small>
+      <button type="submit" class="primary">Pair on phone</button>
+    </form>`);
+  }
+  const found = box.querySelector('[data-android-port]');
+  if (found) found.textContent = request.portFound ? 'Phone detected its pairing port.' :
+    'The phone will look for the port. If discovery fails, enter the port shown next to the code.';
+}
+
 export function updateAndroidGateway(panel,state) {
+  showCallAccess(panel,state);
   const status = panel.querySelector('[data-android-health]');
   const markup = String(healthDetails(state));
   if (status.innerHTML !== markup) status.innerHTML = markup;
@@ -61,6 +96,7 @@ export function updateAndroidGateway(panel,state) {
 export function androidGatewaySetup(id,name,state) {
   modal('Voice Calls MCP Gateway',html`<div id="androidGatewaySetup" data-id="${id}" class="stack">
     <strong>${name}</strong>
+    <div data-android-access class="stack compact" aria-live="polite"></div>
     <div data-android-health class="stack compact" role="status"></div>
     <p data-android-unavailable class="notice" hidden></p>
     <div data-android-switches class="stack compact" hidden>

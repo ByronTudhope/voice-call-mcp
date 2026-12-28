@@ -165,6 +165,26 @@ try {
   const state = JSON.parse(statusText).androidGateways.android;
   assert.equal(state.online,true);
   assert.deepEqual(state.health,health);
+  const localSetup = {requestId:'aa945f0e-adf1-4558-bbc8-461cc972c473',seconds:120,portFound:true};
+  const codeInput = {id:'android',requestId:localSetup.requestId,code:'002713',port:32456};
+  assert.equal((await post('submitAndroidCode',codeInput)).status,400);
+  assert.equal((await phone('/v1/sync',{...health,localSetup},token)).status,200);
+  assert.equal((await post('submitAndroidCode',{...codeInput,code:'invalid'})).status,400);
+  const submitted = await post('submitAndroidCode',codeInput);
+  assert.equal(submitted.status,200);
+  assert.ok(!(await submitted.text()).includes(codeInput.code));
+  assert.ok(!(await (await post('status')).text()).includes(codeInput.code));
+  assert.equal((await post('submitAndroidCode',codeInput)).status,400);
+  const reply = await phone('/v1/sync',{...health,localSetup},token);
+  assert.deepEqual(reply.value.androidReply,{requestId:localSetup.requestId,code:codeInput.code,port:codeInput.port});
+  assert.equal((await phone('/v1/sync',{...health,localSetup},token)).value.androidReply,undefined);
+  await phone('/v1/sync',health,token);
+  assert.equal((await post('submitAndroidCode',codeInput)).status,400);
+  await phone('/v1/sync',{...health,localSetup},token);
+  assert.equal((await post('submitAndroidCode',codeInput)).status,200);
+  now += 31_000;
+  assert.equal((await phone('/v1/sync',{...health,localSetup},token)).value.androidReply,undefined);
+  await phone('/v1/sync',health,token);
   const settingsText = await (await post('settings')).text();
   for (const secret of [activePassword,draftPassword,token,pin,code]) assert.ok(!settingsText.includes(secret));
 

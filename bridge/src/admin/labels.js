@@ -20,7 +20,7 @@ export const sections = {
   provider: ['Voice service','activity','VOICE_PROVIDER GROK_MODE XAI_API_KEY','GROK_MODEL GROK_TOOL_FORMAT XAI_REALTIME_URL MOCK_GROK_URL'],
   dashboard: ['Dashboard access','lock','DASHBOARD_DATE_FORMAT DASHBOARD_LAN_ENABLED','DASHBOARD_PORT DASHBOARD_ORIGIN'],
   updates: ['Software updates','refresh','UPDATE_TRACK UPDATE_AUTO_INSTALL UPDATE_MAINTENANCE_WINDOW',''],
-  phones: ['Phone server/PBX','link','PBX_TYPE HOST_LAN_IP','ARI_URL ARI_USER ARI_PASSWORD MEDIA_WS_PASSWORD MEDIA_LISTEN_HOST MEDIA_PORT AST_CONTAINER PBX_SSH_HOST PBX_SSH_USER'],
+  phones: ['Phone server/PBX','link','PBX_TYPE HOST_LAN_IP','ARI_URL ARI_USER ARI_PASSWORD MEDIA_WS_PASSWORD MEDIA_LISTEN_HOST MEDIA_PORT AST_CONTAINER PBX_SSH_HOST PBX_SSH_USER ANDROID_GATEWAY_HOST ANDROID_GATEWAY_BIND ANDROID_GATEWAY_PORT'],
 };
 export const groups = [
   ['General',['identity','dashboard']],
@@ -65,6 +65,7 @@ export const names = {
   MCP_TOKEN: 'Assistant access token', MCP_LISTEN_HOST: 'MCP server address', MCP_LISTEN_PORT: 'MCP server port',
   WAIT_DEFAULT_SECONDS: 'Wait for an event', WAIT_MAX_SECONDS: 'Maximum wait for an event',
   MAX_CONTEXT_PACK_CHARS: 'Information limit per call (characters)', OPERATOR_QUESTION_TIMEOUT_SECONDS: 'Time to answer a question',
+  ANDROID_GATEWAY_HOST:'Android pairing address', ANDROID_GATEWAY_BIND:'Android listener address', ANDROID_GATEWAY_PORT:'Android pairing port',
   PBX_TYPE:'Phone server', HOST_LAN_IP: 'IP address', SIP_1001_PASSWORD: 'Softphone password · 1001',
   SIP_1003_PASSWORD: 'Test phone password · 1003', SIP_1005_PASSWORD: 'Owner phone password · 1005',
   ARI_URL: 'Phone control service address', ARI_USER: 'Phone control username', ARI_PASSWORD: 'Phone control password',
@@ -92,6 +93,9 @@ export const hints = {
   AI_CALLER_ID_NAME: 'Leave blank to use the assistant name.',
   AI_CALLER_ID_NUM: 'Shown to other extensions on internal calls.',
   HOST_LAN_IP:'The address phones and gateways use to reach Asterisk. A device can use a different address in Device setup.',
+  ANDROID_GATEWAY_HOST:'Private IPv4 address reachable by the phone. Defaults to the phone server address.',
+  ANDROID_GATEWAY_BIND:'Local IPv4 address used by the gateway listener. Leave blank to use the pairing address.',
+  ANDROID_GATEWAY_PORT:'Keep the default TCP port 8791 unless your deployment uses a different port.',
   ARI_URL:'The control address this app uses to reach Asterisk, including the port. Leave blank for http://127.0.0.1:8088.',
   ARI_USER:'The username configured for this app in Asterisk’s control interface (ARI).',
   ARI_PASSWORD:'The password for that control account.',

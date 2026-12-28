@@ -28,16 +28,25 @@ const telemetry = z.strictObject({
   charging: z.boolean(), registered: z.boolean(), privileged: z.boolean(), cellular: z.boolean(),
   callState: z.enum(['idle', 'ringing', 'dialling', 'active', 'busy']),
 });
-const syncRequest = telemetry.extend({ changes: changes.optional() });
+const localSetup = z.strictObject({
+  requestId:z.uuid(), seconds:z.int().min(1).max(180), portFound:z.boolean(),
+});
+const syncRequest = telemetry.extend({ changes:changes.optional(), localSetup:localSetup.optional() });
 export const androidGatewayRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal(['androidGateway','startAndroidPairing','revokeAndroidGateway']), id }),
   z.strictObject({ action: z.literal('saveAndroidInterception'), id, changes }),
+  z.strictObject({ action:z.literal('submitAndroidCode'), id, requestId:z.uuid(),
+    code:z.string().regex(/^[0-9]{6}$/), port:z.int().min(1024).max(65535).optional() }),
 ]);
 type GatewayRequest = z.infer<typeof androidGatewayRequest>;
 type Health = z.infer<typeof telemetry>;
 type Changes = z.infer<typeof changes>;
 type Device = { gateway_id: string; token_hash: string; expires_at: number; model: string; incoming: number; outgoing: number };
 type Pairing = { hash: string; expiresAt: number };
+type LocalSetup = {
+  token:string; requestId:string; expiresAt:number; portFound:boolean; submitted:boolean;
+  reply?:{ code:string; port?:number; expiresAt:number };
+};
 
 export class AndroidGatewayError extends Error {
   readonly status: number;
@@ -105,6 +114,36 @@ export function startAndroidGateway(env = process.env, now = Date.now) {
   const pin = sha256(new X509Certificate(identity.cert).raw).subarray(0, 16).toString('base64url');
   const events = new EventEmitter();
   const pending = new Map<string, Pairing>();
+  // Only a phone can open a setup window. Never persist, log or echo its reply.
+  const windows = new Map<string,LocalSetup>();
+  function setupFor(row:Device) {
+    const setup = windows.get(row.gateway_id);
+    if (setup && setup.token === row.token_hash && setup.expiresAt > now()) return setup;
+    windows.delete(row.gateway_id);
+  }
+  function localReply(row:Device, request?:z.infer<typeof localSetup>) {
+    const key = row.gateway_id;
+    let setup = setupFor(row);
+    if (!request) {
+      if (windows.delete(key)) events.emit('change');
+      return;
+    }
+    if (!setup || setup.requestId !== request.requestId) {
+      setup = { token:row.token_hash, requestId:request.requestId, expiresAt:now() + request.seconds * 1000,
+        portFound:request.portFound, submitted:false };
+      windows.set(key,setup);
+      const active = setup;
+      setTimeout(() => { if (windows.get(key) === active) { windows.delete(key); events.emit('change'); } },
+        request.seconds * 1000).unref();
+      events.emit('change');
+    } else if (request.portFound !== setup.portFound) {
+      setup.portFound = request.portFound;
+      events.emit('change');
+    }
+    const reply = setup.reply;
+    delete setup.reply;
+    if (reply && reply.expiresAt > now()) return { requestId:setup.requestId, code:reply.code, port:reply.port };
+  }
   const observed = new Map<string, { token: string; at: number; health: Health }>();
   const currentSystem = () => config.system ?? legacySystem(env, {});
 
@@ -139,10 +178,14 @@ export function startAndroidGateway(env = process.env, now = Date.now) {
     if (!row) return { paired:false, online:false, incoming:false, outgoing:false };
     const sample = observed.get(row.gateway_id);
     const seen = sample?.token === row.token_hash ? sample : undefined;
+    const setup = setupFor(row);
     return {
       paired:true, model:row.model, lastSeen:seen?.at, health:seen?.health,
       online: !!seen && now() - seen.at < onlineWindow,
       incoming:!!row.incoming, outgoing:!!row.outgoing,
+      localSetup:setup && seen && now()-seen.at < 20_000 ? {
+        requestId:setup.requestId, expiresAt:setup.expiresAt, portFound:setup.portFound, submitted:setup.submitted,
+      } : undefined,
     };
   }
 
@@ -168,6 +211,7 @@ export function startAndroidGateway(env = process.env, now = Date.now) {
     ).run(gatewayId, token ?? null, token ?? null));
     if (token && !deleted.changes) throw new AndroidGatewayError('Pair the phone again.', 401);
     pending.delete(gatewayId);
+    windows.delete(gatewayId);
     observed.delete(gatewayId);
     events.emit('change');
   }
@@ -191,6 +235,26 @@ export function startAndroidGateway(env = process.env, now = Date.now) {
         return { ...current, pairing:{ endpoint, key, expiresAt, size:qr.size, path } };
       }
       case 'revokeAndroidGateway': revoke(gatewayId); return view(line(gatewayId));
+      case 'submitAndroidCode': {
+        const current = device(gatewayId);
+        const setup = current && setupFor(current);
+        if (!current || !line(gatewayId) || !setup || setup.requestId !== input.requestId ||
+            setup.submitted || !status(current).localSetup) {
+          throw new AndroidGatewayError('Start a new call access setup on the paired phone.');
+        }
+        const expiresAt = Math.min(now()+30_000,setup.expiresAt);
+        setup.reply = { code:input.code, port:input.port, expiresAt };
+        setup.submitted = true;
+        setTimeout(() => {
+          if (setup.reply?.expiresAt === expiresAt) {
+            delete setup.reply;
+            setup.submitted = false;
+            events.emit('change');
+          }
+        },expiresAt-now()).unref();
+        events.emit('change');
+        return view(line(gatewayId),current);
+      }
       case 'saveAndroidInterception': {
         const current = device(gatewayId);
         if (!current || !line(gatewayId)) throw new AndroidGatewayError('This phone is no longer paired.');
@@ -272,14 +336,15 @@ export function startAndroidGateway(env = process.env, now = Date.now) {
           return send(200, {});
         }
         case '/v1/sync': {
-          const { changes, ...health } = syncRequest.parse(await readJson(req));
+          const { changes, localSetup, ...health } = syncRequest.parse(await readJson(req));
           const row = authenticate(req);
           const settings = deviceConfig(row.gateway_id, row);
           const updated = updateDevice(row, changes, health.model);
           const previous = observed.get(row.gateway_id);
           observed.set(row.gateway_id, { token:row.token_hash, at:now(), health });
           if (!previous || now()-previous.at >= onlineWindow || JSON.stringify(previous.health) !== JSON.stringify(health) || changes) events.emit('change');
-          return send(200, { config:{ ...settings, incoming:!!updated.incoming, outgoing:!!updated.outgoing } });
+          const androidReply = localReply(row,localSetup);
+          return send(200, { config:{ ...settings, incoming:!!updated.incoming, outgoing:!!updated.outgoing }, androidReply });
         }
         default: return send(404, {});
       }

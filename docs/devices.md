@@ -150,10 +150,16 @@ before enabling call access. Asterisk accepts one registration per gateway.
    switch on **Wireless debugging** for your trusted Wi-Fi network, then tap
    the words **Wireless debugging** to open that page. Select **Pair device
    with pairing code**. Leave the Android pairing window open.
-5. Swipe down from the top, expand **Pair this phone**, tap **Enter code** and
-   send the six digits. The app discovers the port and starts its bundled helper.
-   If discovery fails, include the pairing port, a space and the six digits.
-   Keep the code on the phone. Once **Call access started** appears you can
+5. With Android’s pairing dialog still open, enter the six digits in your
+   trusted local dashboard under **Android app → Finish call access** and
+   select **Pair on phone**. This field appears only during the three-minute
+   setup started on the paired phone. The bridge holds the code in memory
+   until the device collects it or 30 seconds pass. The phone connects to
+   its own debugging service. The dashboard cannot execute ADB commands.
+   To keep the code entirely on the phone, expand the **Pair this phone**
+   notification and tap **Enter code** instead. If automatic discovery
+   fails, include the pairing port from the same window.
+   Once **Call access started** appears you can
    turn Wireless debugging off. After a reboot you may need to turn it on again.
    No computer or separate app is needed. Root and an existing Shizuku service
    are optional launch methods under **Gateway settings → Advanced call access**.

@@ -962,6 +962,14 @@ async function submit(form) {
   const data = values(form);
   const id = form.dataset.id;
   switch (form.getAttribute('id')) {
+    case 'androidCode': {
+      const panel = form.closest('#androidGatewaySetup');
+      const requestId = form.closest('[data-android-access]').dataset.requestId;
+      form.reset();
+      const state = await api('submitAndroidCode',{id,requestId,code:data.code,...(data.port ? {port:Number(data.port)} : {})});
+      if (details.open && panel.isConnected) updateAndroidGateway(panel,state);
+      return;
+    }
     case 'login':
       await api(firstSignIn ? 'setupPassword' : 'login',firstSignIn ? {...data,claim:setupClaim} : data);
       firstSignIn = false;
@@ -1172,7 +1180,10 @@ document.addEventListener('change', ({target}) => {
     }
   });
 });
-details.addEventListener('close', () => $('#androidGatewaySetup [data-android-pairing]')?.replaceChildren());
+details.addEventListener('close', () => {
+  $('#androidGatewaySetup [data-android-pairing]')?.replaceChildren();
+  $('#androidGatewaySetup [data-android-access]')?.replaceChildren();
+});
 document.addEventListener('submit', event => {
   event.preventDefault();
   void run(event.submitter, () => submit(event.target));
