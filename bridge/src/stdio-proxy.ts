@@ -39,14 +39,14 @@ export async function startStdioProxy(opts: StdioProxyOptions): Promise<StdioPro
   if (target.protocol !== 'http:' && target.protocol !== 'https:') throw new Error('MCP_URL must start with http:// or https://');
   const timeout = opts.requestTimeoutMs ?? 120_000;
 
-  const upstream = new Client({ name: 'mcp-voice-calls-stdio', version: '0.2.0-beta.1' });
+  const upstream = new Client({ name: 'mcp-voice-calls-stdio', version: '0.2.0-beta.2' });
   const http = new StreamableHTTPClientTransport(target, { requestInit: { redirect: 'error', headers: { Authorization: `Bearer ${opts.token}` } } });
   try { await upstream.connect(http); }
   catch (e) { await upstream.close().catch(() => undefined); throw new Error(explain(e, opts.url)); }
 
   const info = upstream.getServerVersion();
   const server = new Server(
-    { name: info?.name ?? 'mcp-voice-calls', version: info?.version ?? '0.2.0-beta.1' },
+    { name: info?.name ?? 'mcp-voice-calls', version: info?.version ?? '0.2.0-beta.2' },
     { capabilities: { tools: {} }, instructions: upstream.getInstructions() },
   );
 
