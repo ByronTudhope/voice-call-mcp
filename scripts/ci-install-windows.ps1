@@ -4,6 +4,11 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'This check requires a hosted Windows runner.'
 }
 $out = Join-Path $env:RUNNER_TEMP 'packages'
+# Exercise the cross-build on the x64 runner without installing an ARM64 MSI.
+& "$PSScriptRoot/../manager/packaging/build-windows.ps1" -Version '0.0.0-beta.1' -Arch arm64 -OutputDir $out
+if (!(Test-Path -LiteralPath (Join-Path $out 'voice-call-manager_0.0.0-beta.1_windows_arm64.msi'))) {
+    throw 'Missing ARM64 installer.'
+}
 $install = Join-Path $env:LOCALAPPDATA 'Programs\Voice Call MCP'
 $manager = Join-Path $install 'voice-call-manager.exe'
 $tray = Join-Path $install 'VoiceCallMCP.exe'
