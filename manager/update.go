@@ -381,8 +381,11 @@ func (m *Manager) switchImages(next Images) error {
 func (m *Manager) replace(next Images) error {
 	app := next.App != m.state.Current.App
 	pbx := m.state.Address != "" && next.PBX != m.state.Current.PBX
-	if pbx {
-		if err := m.stopContainer("pbx", true); err != nil {
+	// Podman assigns a new bridge address on replacement. Refresh
+	// Asterisk's media connection while calls are paused.
+	refreshPBX := app && !pbx && m.state.Address != "" && m.state.Engine.Binary == "podman"
+	if pbx || refreshPBX {
+		if err := m.stopContainer("pbx", pbx); err != nil {
 			return err
 		}
 	}
@@ -407,6 +410,10 @@ func (m *Manager) replace(next Images) error {
 	}
 	if pbx {
 		if err := m.createPBX(); err != nil {
+			return err
+		}
+	} else if refreshPBX {
+		if err := m.startContainer("pbx"); err != nil {
 			return err
 		}
 	}

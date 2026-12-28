@@ -298,7 +298,7 @@ func (m *Manager) clean(rollback bool) error {
 			skipped++
 			continue
 		}
-		if _, err = m.engine("image", "rm", a.Ref); err != nil {
+		if _, err = m.engine("image", "rm", m.imageRef(a.Ref)); err != nil {
 			return errors.New("some images are still in use. Retry cleanup when the engine is ready")
 		}
 	}
