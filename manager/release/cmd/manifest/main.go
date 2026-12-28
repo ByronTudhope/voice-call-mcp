@@ -176,6 +176,10 @@ func describePackages(dir, repository, version, managerVersion string) ([]releas
 		if !ok || !separated {
 			return errors.New("invalid native package filename")
 		}
+		// Managers select packages by Go's GOOS, independently of the download name.
+		if hostOS == "macos" {
+			hostOS = "darwin"
+		}
 		address, err := release.AssetURL(repository, version, name)
 		if err != nil {
 			return err

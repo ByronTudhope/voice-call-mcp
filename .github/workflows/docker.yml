@@ -211,7 +211,7 @@ jobs:
             unset SPARKLE_PUBLIC_ED_KEY SPARKLE_PRIVATE_ED_KEY
           fi
           bash manager/release/build-native.sh darwin "$VERSION" "$TARGET_ARCH" "$RUNNER_TEMP/packages"
-          stem="$RUNNER_TEMP/packages/voice-call-manager_${VERSION}_darwin_${TARGET_ARCH}"
+          stem="$RUNNER_TEMP/packages/voice-call-manager_${VERSION}_macos_${TARGET_ARCH}"
           test -s "$stem.pkg"
           test -s "$stem.dmg"
           if [[ -n "${SPARKLE_FRAMEWORK_PATH:-}" ]]; then test -s "$stem.pkg.sparkle.xml"; fi
@@ -264,7 +264,7 @@ jobs:
           Move-Item -LiteralPath $package -Destination $out.FullName
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: manager-${{ matrix.platform }}-${{ matrix.arch }}
+          name: manager-${{ matrix.platform == 'darwin' && 'macos' || matrix.platform }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/packages/voice-call-manager_*
           if-no-files-found: error
           compression-level: 0
