@@ -1,7 +1,8 @@
-# Manual only. Select the branch containing the public release.
 name: Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
