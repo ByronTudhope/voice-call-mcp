@@ -60,6 +60,8 @@ namespace VoiceCallMCP
         public bool Startup { get { return Flag("startup"); } }
         public bool UpdateAvailable { get { return Flag("updateAvailable"); } }
         public string EngineState { get { return Text("engineState"); } }
+        public string PodmanDownload { get { return Text("podmanDownload"); } }
+        public string Channel { get { return Text("channel"); } }
         public string Version { get { return Text("version"); } }
         public string Dashboard { get { return Text("dashboard"); } }
         public string Message { get { return Text("message"); } }

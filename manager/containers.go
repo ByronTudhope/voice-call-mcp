@@ -33,6 +33,13 @@ func (m *Manager) ensureNetwork() error {
 		if err != nil {
 			return errors.New("could not create the private phone network")
 		}
+		// Podman prints the network name. Store the immutable ID as on Docker.
+		if m.state.Engine.Binary == "podman" && id == name {
+			id, err = m.engine("network", "inspect", "--format", "{{.ID}}", name)
+			if err != nil || !containerID.MatchString(id) {
+				return errors.New("could not identify the private phone network")
+			}
+		}
 		m.state.NetworkID = id
 		if err = m.save(); err != nil {
 			return err
@@ -59,7 +66,15 @@ func (m *Manager) asset(ref string) Asset {
 	}
 	return Asset{}
 }
+func (m *Manager) imageRef(ref string) string {
+	// Ubuntu's Podman has no default registry for short names.
+	if m.state.Engine.Binary == "podman" && strings.HasPrefix(ref, "andrius/asterisk:") {
+		return "docker.io/" + ref
+	}
+	return ref
+}
 func (m *Manager) image(ref string) (string, error) {
+	ref = m.imageRef(ref)
 	id, err := m.engine("image", "inspect", "--format", "{{.Id}}", ref)
 	// Podman reports the raw digest while Docker includes the algorithm.
 	if containerID.MatchString(id) {
@@ -82,7 +97,7 @@ func (m *Manager) pull(ref string) error {
 	id, err := m.image(ref)
 	pulled := err != nil
 	if pulled {
-		if _, err = m.engine("pull", ref); err != nil {
+		if _, err = m.engine("pull", m.imageRef(ref)); err != nil {
 			return errors.New("download failed. Check your connection and free space, then retry")
 		}
 		if id, err = m.image(ref); err != nil {
@@ -165,6 +180,11 @@ func (m *Manager) baseArgs(role string) []string {
 	args := []string{"create", "--name", m.name(role), "--label", m.label(), "--network", m.name("private"), "--restart", "unless-stopped"}
 	if m.state.Engine.Binary == "podman" {
 		args = append(args, "--log-driver", "k8s-file", "--log-opt", "max-size=50mb", "--userns=keep-id")
+		if role == "pbx" {
+			// keep-id overrides the image user. Bootstrap inside the namespace
+			// before Asterisk drops privileges to the mapped account.
+			args = append(args, "--user", "0:0")
+		}
 	} else {
 		args = append(args, "--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=5")
 	}

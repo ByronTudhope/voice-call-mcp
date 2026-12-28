@@ -15,7 +15,13 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+func macVirtualization() (uint32, error) {
+	return unix.SysctlUint32("kern.hv_support")
+}
 
 const (
 	homebrewReleaseAPI  = "https://api.github.com/repos/Homebrew/brew/releases/latest"

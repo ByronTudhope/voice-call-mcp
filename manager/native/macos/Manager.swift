@@ -13,6 +13,7 @@ struct InstallationStatus: Decodable {
     let engine: String
     let engineState: String
     let version: String
+    let channel: String?
     let dashboard: String
     let message: String
     let startup: Bool
@@ -249,6 +250,9 @@ private final class ManagerCommand: @unchecked Sendable {
     private func acceptStatus(_ result: CommandResult) -> Bool {
         guard result.exitCode == 0,
               let decoded = try? JSONDecoder().decode(InstallationStatus.self, from: result.output), !decoded.state.isEmpty else { return false }
+        if status == nil || decoded.retained == true {
+            channel = decoded.channel ?? "stable"
+        }
         status = decoded
         return true
     }

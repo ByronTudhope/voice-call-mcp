@@ -291,6 +291,30 @@ func (m *Manager) serve() error {
 	defer unlock()
 	stopFile := m.path(".stop-manager")
 	os.Remove(stopFile)
+	// Rootless Podman leaves containers in "created" after a reboot.
+	// Resume only this installation's verified containers at service startup.
+	if m.state.Engine.Binary == "podman" {
+		_ = m.withLock(func() error {
+			if !m.state.Installed || m.state.Stopped || m.state.Pending != nil {
+				return nil
+			}
+			if err := m.ensureEngine(); err != nil {
+				return err
+			}
+			for _, role := range []string{"app", "pbx"} {
+				state, err := m.container(role)
+				if err != nil {
+					return err
+				}
+				if state == "created" {
+					if err := m.startContainer(role); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+	}
 	var phones phoneNetwork
 	defer phones.stop()
 	tick := time.NewTicker(time.Second)
