@@ -54,9 +54,31 @@ func TestSignAndVerifySyntheticRelease(t *testing.T) {
 	}
 }
 
+func TestMacDownloadNames(t *testing.T) {
+	for _, platform := range []string{"macos", "darwin"} {
+		dir := t.TempDir()
+		for _, suffix := range []string{"arm64.pkg", "amd64.dmg"} {
+			name := "voice-call-manager_2.0.0_" + platform + "_" + suffix
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		items, err := describePackages(dir, release.DefaultRepo, "2.0.0", "2.0.0")
+		if err != nil || len(items) != 2 {
+			t.Fatalf("reading %s packages: %v (%d found)", platform, err, len(items))
+		}
+		for _, item := range items {
+			want := "voice-call-manager_2.0.0_" + platform + "_" + item.Arch + "." + item.Format
+			if item.OS != "darwin" || item.Name != want || !strings.HasSuffix(item.URL, "/"+want) {
+				t.Fatalf("unexpected Mac package: %+v", item)
+			}
+		}
+	}
+}
+
 func TestSignedSparkleSidecar(t *testing.T) {
 	dir := t.TempDir()
-	const name = "voice-call-manager_2.0.0_darwin_arm64.pkg"
+	const name = "voice-call-manager_2.0.0_macos_arm64.pkg"
 	contents := []byte("synthetic macOS package")
 	if err := os.WriteFile(filepath.Join(dir, name), contents, 0o600); err != nil {
 		t.Fatal(err)

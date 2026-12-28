@@ -5,6 +5,8 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Mac downloads now use `macos` in their filenames. Existing installations can still find updates.
+
 ## 0.2.0-beta.1
 
 - Require signed release manifests on every channel and signed Linux packages and repositories on beta and stable. Allow maintainers to explicitly select unsigned Windows or macOS beta installers with warnings in the release notes.
