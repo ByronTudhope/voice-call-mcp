@@ -235,6 +235,12 @@ func discover(ctx context.Context, existing Engine) (Engine, string) {
 	return Engine{}, "missing"
 }
 func engineSetup(ctx context.Context, e Engine, install bool) error {
+	if runtime.GOOS == "windows" && (install || e.Name == "Podman") {
+		if err := podmanPrerequisites(windowsVirtualization(), install); err != nil {
+			return err
+		}
+		return setupWindowsPodman(ctx, install, e.ID == "", output)
+	}
 	run := func(cmd *exec.Cmd) error {
 		if _, err := output(cmd); err != nil {
 			return fmt.Errorf("could not finish %s setup. Check permissions and retry", filepath.Base(cmd.Path))
@@ -253,14 +259,6 @@ func engineSetup(ctx context.Context, e Engine, install bool) error {
 				return err
 			}
 			return run(exec.CommandContext(ctx, "colima", "start", "--activate=false"))
-		case "windows":
-			if err := run(exec.CommandContext(ctx, "winget", "install", "--id", "RedHat.Podman", "--exact")); err != nil {
-				return err
-			}
-			if err := run(exec.CommandContext(ctx, "podman", "machine", "init")); err != nil {
-				return err
-			}
-			return run(exec.CommandContext(ctx, "podman", "machine", "start"))
 		case "linux":
 			if _, err := exec.LookPath("apt-get"); err == nil {
 				return run(exec.CommandContext(ctx, "pkexec", "apt-get", "install", "-y", "podman"))

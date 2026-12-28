@@ -66,7 +66,7 @@ struct ManagerView: View {
             }
             .padding(.top, 8)
         }
-        .disabled(model.busy != nil)
+        .disabled(model.busy != nil || status.retained == true)
 
         DisclosureGroup("Restore existing data") {
             HStack {
