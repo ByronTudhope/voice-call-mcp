@@ -60,7 +60,7 @@ if [[ $action == rebuild || ! -x $manager || ! -e $home/installation.json ]]; th
         cd manager
         CGO_ENABLED=0 go build -trimpath -ldflags="-X main.managerVersion=$version -X main.releaseKey=$public" -o "$work/voice-call-manager" .
         codesign --force --sign - --identifier com.voicecallmcp.embedded-manager "$work/voice-call-manager"
-        zip -qj "$work/voice-call-manager_${version}_darwin_$(go env GOARCH).zip" "$work/voice-call-manager"
+        zip -qj "$work/voice-call-manager_${version}_macos_$(go env GOARCH).zip" "$work/voice-call-manager"
         VOICE_RELEASE_KEY="$public" VOICE_RELEASE_SIGNING_KEY="$seed" go run ./release/cmd/manifest sign \
             -channel development -version "$version" -manager-version "$version" -commit "$commit" \
             -bridge-image "$ref" -compatibility ../bridge/update-compat.json -packages "$work" -output "$work"
