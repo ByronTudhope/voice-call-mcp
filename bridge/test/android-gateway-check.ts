@@ -165,6 +165,13 @@ try {
   const state = JSON.parse(statusText).androidGateways.android;
   assert.equal(state.online,true);
   assert.deepEqual(state.health,health);
+  const mobile = {state:'ready',carrier:'Test Carrier',network:'4G LTE',level:3,dbm:-94,roaming:false};
+  assert.equal((await phone('/v1/sync',{...health,mobile},token)).value.mobileStats,true);
+  assert.deepEqual((await (await post('status')).json()).androidGateways.android.health.mobile,mobile);
+  assert.equal((await phone('/v1/sync',{...health,mobile:{...mobile,level:5}},token)).status,400);
+  const absent = {...health,cellular:false,registered:false,mobile:{state:'absent'}};
+  assert.equal((await phone('/v1/sync',absent,token)).status,200);
+  assert.deepEqual((await (await post('status')).json()).androidGateways.android.health,absent);
   const localSetup = {requestId:'aa945f0e-adf1-4558-bbc8-461cc972c473',seconds:120,portFound:true};
   const codeInput = {id:'android',requestId:localSetup.requestId,code:'002713',port:32456};
   assert.equal((await post('submitAndroidCode',codeInput)).status,400);

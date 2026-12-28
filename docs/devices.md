@@ -164,7 +164,9 @@ before enabling call access. Asterisk accepts one registration per gateway.
    No computer or separate app is needed. Root and an existing Shizuku service
    are optional launch methods under **Gateway settings → Advanced call access**.
 6. Keep the app running with unrestricted battery use. **Android app online**
-   means the phone is checking in. Check **Call access**, **Cellular** and
+   means the phone is checking in, even when it has no SIM. Overview shows
+   the carrier, voice network, signal strength and roaming when reported by
+   the phone. Select the app status for details. Check **Call access**, **Cellular** and
    **SIP** before relying on the line. Actual call audio depends on device firmware.
 
 The two interception switches sync in both directions. Turn both off to use

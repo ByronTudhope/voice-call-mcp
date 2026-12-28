@@ -5,6 +5,7 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Show Android gateway connectivity separately from SIM and call readiness. Display carrier, voice network, signal strength and roaming when available.
 - Pair Voice Calls MCP Gateway with a one-time QR code or manual key. Finish phone-initiated Android call access setup, view phone health and control incoming and outgoing interception from the dashboard.
 - Add a Voicemails inbox with message previews, an unread count in the sidebar and read status shared across browsers.
 - Play the voicemail beep directly on the caller’s Asterisk channel after the greeting. Fall back to a separate audio cue if the PBX rejects playback.

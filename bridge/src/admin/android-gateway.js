@@ -1,8 +1,44 @@
-import { $, button, html, human, modal, pill, stamp } from './view.js';
+import { $, button, html, human, icon, link, modal, pill, stamp } from './view.js';
 import { switchRow } from './controls.js';
 
+function cellularStatus(health) {
+  if (health.cellular) return 'In service';
+  return ({absent:'No SIM detected', locked:'SIM locked', no_service:'No mobile service',
+    permission:'Phone permissions needed', unknown:'SIM unavailable'})[health.mobile?.state] || 'Cellular unavailable';
+}
+
+function signalBars(level) {
+  if (level == null) return '';
+  return html`<svg class="mobile-signal" role="img" aria-label="Signal strength ${level} of 4" viewBox="0 0 18 14">
+    ${[0,1,2,3].map(i=>html`<rect x="${i*5}" y="${10-i*3}" width="3" height="${4+i*3}" rx="1" fill="currentColor" opacity="${i<level?1:0.2}"/>`)}
+  </svg>`;
+}
+
+export function androidOverview(g,state,reachable) {
+  const { online,health } = state;
+  const mobile = online && health?.cellular ? health.mobile : undefined;
+  const network = [mobile?.carrier, mobile?.network, mobile?.dbm != null && mobile.dbm+' dBm',
+    mobile?.roaming && 'Roaming'].filter(Boolean).join(' · ');
+  const incoming = g.incoming && state.incoming, outgoing = g.outgoing && state.outgoing;
+  const direction = incoming && outgoing ? 'Incoming & outgoing' : incoming ? 'Incoming only' : outgoing ? 'Outgoing only' : 'Paused';
+  const calls = !online || !health?.cellular || (!incoming && !outgoing) ? '' :
+    !health.privileged ? 'Call access needed' : g.channels ? 'In use' : !health.registered ? 'SIP unregistered' :
+    reachable == null ? 'SIP status unknown' : reachable ? 'Ready for calls' : 'SIP unreachable';
+  return html`<div class="line device android-device">
+    <div class="row wrap">${link(g.name,'gatewayRouting',g.id)}
+      <button type="button" class="link state" data-do="androidSetup" data-id="${g.id}">
+        <i class="signal ${online?'':'lost'}"></i>Android app ${online?'online':'offline'}${icon('next')}
+      </button>
+    </div>
+    ${online && health ? html`<small class="${health.cellular?'':'mobile-warning'}">${signalBars(mobile?.level)}${network || cellularStatus(health)}</small>` :
+      state.lastSeen ? html`<small>Last check-in ${stamp(state.lastSeen)}</small>` : ''}
+    <small>${[direction,calls].filter(Boolean).join(' · ')}</small>
+  </div>`;
+}
+
 function healthDetails(state) {
-  const { health } = state;
+  const health = state.online && state.health;
+  const mobile = health?.cellular && health.mobile;
   return html`<div class="line">
     <div><strong>${state.model || 'Android phone'}</strong>
       ${state.lastSeen ? html`<small>Last check-in ${stamp(state.lastSeen)}</small>` : ''}</div>
@@ -13,7 +49,12 @@ function healthDetails(state) {
     <div><dt>Battery</dt><dd>${health.battery == null ? 'Unknown' : health.battery + '%'}${health.charging ? ' · Charging' : ''}</dd></div>
     <div><dt>SIP</dt><dd>${health.registered ? 'Registered' : 'Unregistered'}</dd></div>
     <div><dt>Call access</dt><dd>${health.privileged ? 'Available' : 'Unavailable'}</dd></div>
-    <div><dt>Cellular</dt><dd>${health.cellular ? 'Available' : 'Unavailable'}</dd></div>
+    <div><dt>Cellular</dt><dd>${cellularStatus(health)}</dd></div>
+    ${mobile?.carrier ? html`<div><dt>Carrier</dt><dd>${mobile.carrier}</dd></div>` : ''}
+    ${mobile?.network ? html`<div><dt>Voice network</dt><dd>${mobile.network}</dd></div>` : ''}
+    ${mobile?.level != null || mobile?.dbm != null ? html`<div><dt>Signal strength</dt><dd>${signalBars(mobile.level)}${[
+      mobile.level != null && mobile.level+' of 4', mobile.dbm != null && mobile.dbm+' dBm'].filter(Boolean).join(' · ')}</dd></div>` : ''}
+    ${mobile?.roaming != null ? html`<div><dt>Roaming</dt><dd>${mobile.roaming?'Yes':'No'}</dd></div>` : ''}
     <div><dt>Call state</dt><dd>${human(health.callState)}</dd></div>
   </dl>` : ''}`;
 }

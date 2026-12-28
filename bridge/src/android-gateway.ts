@@ -23,10 +23,16 @@ const id = z.string().min(1).max(51).regex(/^[a-z][a-z0-9-]*$/);
 const model = z.string().trim().min(1).max(100).regex(/^[^\p{C}]+$/u);
 const pairRequest = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{22}$/), model });
 const changes = z.strictObject({ incoming: z.boolean().optional(), outgoing: z.boolean().optional() });
+const mobile = z.strictObject({
+  state: z.enum(['ready','no_service','absent','locked','permission','unknown']),
+  carrier: model.optional(), network: z.enum(['2G','3G','4G LTE','5G NR','Wi-Fi calling']).optional(),
+  level: z.int().min(0).max(4).optional(), dbm: z.int().min(-160).max(-1).optional(),
+  roaming: z.boolean().optional(),
+});
 const telemetry = z.strictObject({
   model, version: z.string().trim().max(64).regex(/^[^\p{C}]*$/u), battery: z.int().min(0).max(100).nullable(),
   charging: z.boolean(), registered: z.boolean(), privileged: z.boolean(), cellular: z.boolean(),
-  callState: z.enum(['idle', 'ringing', 'dialling', 'active', 'busy']),
+  callState: z.enum(['idle', 'ringing', 'dialling', 'active', 'busy']), mobile: mobile.optional(),
 });
 const localSetup = z.strictObject({
   requestId:z.uuid(), seconds:z.int().min(1).max(180), portFound:z.boolean(),
@@ -344,7 +350,7 @@ export function startAndroidGateway(env = process.env, now = Date.now) {
           observed.set(row.gateway_id, { token:row.token_hash, at:now(), health });
           if (!previous || now()-previous.at >= onlineWindow || JSON.stringify(previous.health) !== JSON.stringify(health) || changes) events.emit('change');
           const androidReply = localReply(row,localSetup);
-          return send(200, { config:{ ...settings, incoming:!!updated.incoming, outgoing:!!updated.outgoing }, androidReply });
+          return send(200, { config:{ ...settings, incoming:!!updated.incoming, outgoing:!!updated.outgoing }, androidReply, mobileStats:true });
         }
         default: return send(404, {});
       }

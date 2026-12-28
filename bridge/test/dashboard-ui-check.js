@@ -11,7 +11,7 @@ import { questionTimeout } from '../src/admin/clients.js';
 import { equipmentData, extensionSetup } from '../src/admin/equipment.js';
 import { storagePanel } from '../src/admin/manager.js';
 import { deviceStatus, reachable } from '../src/admin/pbx.js';
-import { updateAndroidGateway } from '../src/admin/android-gateway.js';
+import { androidOverview, updateAndroidGateway } from '../src/admin/android-gateway.js';
 import { callTable, tasks, voicemailList } from '../src/admin/directory.js';
 
 const dir = testDataDir();
@@ -137,6 +137,18 @@ assert.equal(gatewayPairing.innerHTML,'');
 assert.equal(gatewayPanel.querySelector('[name=incoming]').checked,true);
 assert.equal(gatewayPanel.querySelector('[name=outgoing]').checked,false);
 assert.match(gatewayPanel.querySelector('[data-android-health]').innerHTML,/Fixture &lt;Phone&gt;[\s\S]+Call access/);
+const line = {id:'android',name:'Desk',incoming:true,outgoing:true};
+const paired = {online:true,paired:true,incoming:true,outgoing:false};
+const missing = {...paired,health:{cellular:false,mobile:{state:'absent'}}};
+const noSim = String(androidOverview(line,missing,false));
+assert.match(noSim,/Android app online.*No SIM detected.*Incoming only/s);
+assert.doesNotMatch(noSim,/Unreachable|Ready for calls/i);
+const connected = {...paired,health:{cellular:true,privileged:true,registered:true,
+  mobile:{state:'ready',carrier:'Test & Co',network:'4G LTE',level:3,dbm:-94,roaming:true}}};
+assert.match(String(androidOverview(line,connected,true)),/Signal strength 3 of 4.*Test &amp; Co · 4G LTE · -94 dBm · Roaming.*Ready for calls/s);
+assert.doesNotMatch(String(androidOverview(line,{...connected,online:false},true)),/4G LTE|dBm|Ready for calls/);
+updateAndroidGateway(gatewayPanel,connected);
+assert.match(gatewayPanel.querySelector('[data-android-health]').innerHTML,/Test &amp; Co.*4G LTE.*-94 dBm.*Roaming.*Yes/s);
 const storage = String(storagePanel({connected:true,pbx:{state:'running'},storage:{measured:false,
   unmeasured:['previous'],images:123000000,phone:400000000,previous:0,data:0,history:0,logs:2000,obsolete:0,temporary:0,checkedAt:new Date().toISOString()}}));
 assert.match(storage,/123 MB.*400 MB.*Previous versions.*Unavailable.*Container logs.*2 KB/s);

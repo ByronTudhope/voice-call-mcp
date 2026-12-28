@@ -127,6 +127,12 @@ header { display:none }
 .spark { position:absolute; bottom:5px; right:8%; width:min(45%,140px); color:#886fe9 }
 .device { border:0; border-radius:0; width:100%; text-align:left; font-size:14px }
 .device .row { gap:10px }
+.line.android-device { display:block }
+.android-device .row { justify-content:space-between; gap:4px 10px }
+.android-device .link.state { font-size:12.5px; font-weight:450; color:#5a5b6b; gap:7px }
+.android-device .state .glyph { width:14px; height:14px; margin-left:-4px }
+.android-device .mobile-warning { color:#996009; font-weight:550 }
+.mobile-signal { width:16px; height:13px; margin-right:6px; color:var(--ink); vertical-align:-1px }
 .device-name .glyph { width:13px; height:13px; margin-left:6px; color:var(--muted); vertical-align:-1px }
 .device:hover .device-name { color:var(--accent) }
 .phone-icon { display:grid; place-items:center; width:34px; height:38px; background:var(--soft); border-radius:9px; color:#626475; flex:none }
