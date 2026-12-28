@@ -61,6 +61,7 @@ type Installation struct {
 	TargetManager  string
 	ManagerHandoff string
 	ResumeUpdate   bool
+	ResumeManual   bool // Older handoffs default to the stricter automatic policy.
 	ResumeStartup  bool
 	HandoffAt      time.Time
 	NextAttempt    time.Time

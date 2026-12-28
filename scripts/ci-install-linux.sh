@@ -2,6 +2,7 @@
 # Run only on a disposable host. These checks use the real package manager.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux ]]
+sh scripts/test-linux-setup.sh
 out="$RUNNER_TEMP/packages"
 unit=voice-call-manager.service
 data="$HOME/.config/Voice Call MCP"

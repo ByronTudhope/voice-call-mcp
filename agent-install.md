@@ -40,7 +40,7 @@ for native installations.
    and choose live mode. Review the assistant’s voice, disclosure and instructions under
    **Assistant settings**. Apply pending changes when idle.
 7. For MCP access, use **Settings → Agent connections → Shared MCP settings** to locate the endpoint.
-   Keep it private. Follow [operator setup](#5-connect-the-operator-agent) from step 2.
+   Use that address for the [operator connection](#connect-the-operator). Keep the endpoint private.
    Add outside lines only when requested. Check [gateway permissions](docs/dashboard.md#configuration)
    and preview routing without placing calls.
 
@@ -146,15 +146,12 @@ Check the connection mode under **Voice providers**. Stop the mock service once 
 
 ### 5. Connect the operator agent
 
-1. For a remote agent, **ask first** before sharing the source endpoint on a private tailnet. For example, use
-   `sudo tailscale serve --bg --https=8443 http://127.0.0.1:8790`. Never Funnel or a public proxy.
-2. The user issues a client bearer token under **Agent connections**, grants the required permissions,
-   and adds an MCP connector with `https://<host>.<tailnet>.ts.net:8443/mcp`.
-3. Set up the operator bot with [prompts/call-operator.md](prompts/call-operator.md).
-4. For a [Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client), the user saves
-   the notification address and routine key under **Agent connections** with bearer authentication.
-5. If the token has `system:read` permission, call `get_system_status` and check the connection and voice mode.
-   Do not place a call to verify the token.
+For a local client, use the source bridge endpoint `http://127.0.0.1:8790/mcp` with the default port.
+For a remote client, **ask first** before sharing the endpoint on a private tailnet. For example,
+`sudo tailscale serve --bg --https=8443 http://127.0.0.1:8790` provides
+`https://<host>.<tailnet>.ts.net:8443/mcp`. Never use Funnel or a public proxy.
+
+Follow [Connect the operator](#connect-the-operator) with the chosen endpoint.
 
 ### 6. Optional: phones and gateways
 
@@ -190,3 +187,13 @@ sudo tailscale serve --https=8443 off                 # if you published MCP
 ```
 
 Then remove the MCP connector from the agent. `.env` and `data/` stay in the repo folder until the user deletes them.
+
+## Connect the operator
+
+1. The user issues a client bearer token under **Agent connections**, grants the required permissions,
+   and enters the token and the endpoint from the chosen installation path in the MCP connector.
+2. Set up the operator bot with [prompts/call-operator.md](prompts/call-operator.md).
+3. For a [Grok Bot routine](docs/setup.md#7-connect-grok-bot-or-another-mcp-client), the user saves
+   the notification address and routine key under **Agent connections** with bearer authentication.
+4. If the token has `system:read` permission, call `get_system_status` and check the connection and voice mode.
+   Do not place a call to verify the token.

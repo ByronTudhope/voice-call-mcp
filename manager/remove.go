@@ -57,7 +57,7 @@ func (m *Manager) uninstall(purge bool) error {
 		defer releaseCall()
 		m.state.Pending = &Operation{Name: "Removing"}
 		m.state.ManagerHandoff = ""
-		m.state.ResumeUpdate = false
+		m.clearResume()
 		if err = m.save(); err != nil {
 			return err
 		}

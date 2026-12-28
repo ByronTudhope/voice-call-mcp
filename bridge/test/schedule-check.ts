@@ -82,6 +82,28 @@ async function inbound(context: string, fallback?: string) {
   return actions.splice(0);
 }
 const daily = { ...base, days: [1, 2, 3, 4, 5, 6, 7] };
+// A phone can ring while the assistant is busy. A refused fallback must close
+// the original history entry even if the PBX destroys the channel afterwards.
+config.inboundSchedule = parse({ ...daily, route:'ring-first', fallback:'agent' });
+const activeCount = calls.activeCount;
+try {
+  calls.activeCount = () => config.maxConcurrent;
+  assert.deepEqual(await inbound('from-android-gw'), ['scheduled-ring:1005*30*cellular*agent']);
+  const [ring] = calls.list();
+  assert.equal(ring.status, 'ringing');
+  assert.deepEqual(await inbound('scheduled-ring','agent'), ['hangup']);
+  ari.emit('event', { type:'ChannelDestroyed', channel });
+  await setImmediate();
+  const ended = calls.get(ring.id)!;
+  assert.equal(ended.status, 'rejected');
+  assert.equal(ended.endReason, 'concurrency_limit');
+  assert.ok(ended.endedAt);
+  const leg = database().prepare("SELECT state FROM call_legs WHERE call_id=? AND id='initial-ring'").get(ring.id);
+  assert.equal(leg?.state, 'no_answer');
+  assert.equal(calls.eventLog.filter(e => e.call_id === ring.id && e.type === 'call_ended').length, 1);
+} finally {
+  calls.activeCount = activeCount;
+}
 config.inboundSchedule = parse(daily);
 assert.deepEqual(await inbound('from-android-gw'), ['scheduled-ring:1005*30*cellular*none']);
 assert.equal(calls.calls.size, 0);

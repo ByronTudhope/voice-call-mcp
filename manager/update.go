@@ -65,7 +65,7 @@ func (m *Manager) resetCheck() {
 	m.state.CheckedAt = time.Time{}
 	m.state.Target = Images{}
 	m.state.TargetManager = ""
-	m.state.ResumeUpdate = false
+	m.clearResume()
 	m.state.NextAttempt = time.Time{}
 }
 func (m *Manager) recordCheck(v release.Manifest) error {
@@ -88,7 +88,28 @@ func (m *Manager) checkUpdate() error {
 	}
 	return m.recordCheck(signed.Manifest())
 }
+func (m *Manager) clearResume() {
+	m.state.ResumeUpdate = false
+	m.state.ResumeManual = false
+}
+
+func (m *Manager) automaticMaintenance() bool {
+	return !m.state.ResumeUpdate || !m.state.ResumeManual
+}
+
+func (m *Manager) inUpdateWindow(now time.Time) bool {
+	if !m.state.Policy.Automatic || m.timezone == "" {
+		return false
+	}
+	zone, err := time.LoadLocation(m.timezone)
+	return err == nil && m.state.Policy.contains(now.In(zone))
+}
+
 func (m *Manager) needsMaintenance() bool {
+	return m.needsMaintenanceAt(time.Now())
+}
+
+func (m *Manager) needsMaintenanceAt(now time.Time) bool {
 	s := m.state
 	if s.Stopped || !s.Installed {
 		return false
@@ -99,19 +120,12 @@ func (m *Manager) needsMaintenance() bool {
 		return s.Pending.Name == "Updating"
 	}
 	if s.ManagerHandoff != "" {
-		return managerVersion == s.ManagerHandoff || time.Since(s.HandoffAt) > 30*time.Minute
+		return managerVersion == s.ManagerHandoff || now.Sub(s.HandoffAt) > 30*time.Minute
 	}
-	if time.Now().Before(s.NextAttempt) {
+	if now.Before(s.NextAttempt) {
 		return false
 	}
-	if s.ResumeUpdate {
-		return true
-	}
-	if !s.Policy.Automatic || m.timezone == "" {
-		return false
-	}
-	zone, e := time.LoadLocation(m.timezone)
-	return e == nil && s.Policy.contains(time.Now().In(zone))
+	return !m.automaticMaintenance() || m.inUpdateWindow(now)
 }
 func (m *Manager) scheduled() error {
 	if !m.needsMaintenance() {
@@ -123,7 +137,7 @@ func (m *Manager) scheduled() error {
 	if m.state.ManagerHandoff != "" {
 		if m.state.ManagerHandoff != managerVersion {
 			m.state.ManagerHandoff = ""
-			m.state.ResumeUpdate = false
+			m.clearResume()
 			m.state.NextAttempt = time.Now().Add(24 * time.Hour)
 			m.state.LastResult = "Manager update was not completed. Retry from Software updates."
 			return m.save()
@@ -141,6 +155,8 @@ func (m *Manager) scheduled() error {
 		}
 		m.state.ManagerHandoff = ""
 		m.state.LastResult = "Manager updated."
+		// The pre-handoff retry delay must not hide the next eligible window.
+		m.state.NextAttempt = time.Time{}
 		if err := m.save(); err != nil {
 			return err
 		}
@@ -151,7 +167,10 @@ func (m *Manager) scheduled() error {
 			return nil
 		}
 	}
-	auto := !m.state.ResumeUpdate
+	auto := m.automaticMaintenance()
+	if auto && !m.inUpdateWindow(time.Now()) {
+		return nil
+	}
 	m.state.NextAttempt = time.Now().Add(12 * time.Hour)
 	if err := m.save(); err != nil {
 		return err
@@ -161,7 +180,7 @@ func (m *Manager) scheduled() error {
 		m.state.LastResult = safeMessage(err)
 		m.state.NextAttempt = time.Now().Add(15 * time.Minute)
 		if !auto {
-			m.state.ResumeUpdate = false
+			m.clearResume()
 		}
 		if e := m.save(); e != nil {
 			return e
@@ -181,7 +200,17 @@ func managerFormat() string {
 	}
 	return "rpm"
 }
-func (m *Manager) handoff(signed release.Verified, resume bool) error {
+func (m *Manager) recordHandoff(version string, resume, automatic bool) error {
+	m.state.ManagerHandoff = version
+	m.state.ResumeStartup = native.StartupEnabled()
+	m.state.ResumeUpdate = resume
+	m.state.ResumeManual = resume && !automatic
+	m.state.HandoffAt = time.Now()
+	m.state.LastResult = "Finish the manager update in the system installer."
+	return m.save()
+}
+
+func (m *Manager) handoff(signed release.Verified, resume, automatic bool) error {
 	if err := m.ensureEngine(); err != nil {
 		return err
 	}
@@ -197,23 +226,21 @@ func (m *Manager) handoff(signed release.Verified, resume bool) error {
 	if err = signed.DownloadPackageFormat(m.ctx, nil, runtime.GOOS, runtime.GOARCH, format, path); err != nil {
 		return err
 	}
+	if automatic && !m.inUpdateWindow(time.Now()) {
+		return errors.New("waiting for the next maintenance window")
+	}
 	// Phone media traverses the host relay. Only hand off a replacement when idle.
 	releaseCall, err := m.hold()
 	if err != nil {
 		return err
 	}
 	defer releaseCall()
-	m.state.ManagerHandoff = signed.Manifest().ManagerVersion
-	m.state.ResumeStartup = native.StartupEnabled()
-	m.state.ResumeUpdate = resume
-	m.state.HandoffAt = time.Now()
-	m.state.LastResult = "Finish the manager update in the system installer."
-	if err = m.save(); err != nil {
+	if err = m.recordHandoff(signed.Manifest().ManagerVersion, resume, automatic); err != nil {
 		return err
 	}
 	if err = native.ApplySparkleUpdate(path, item.SparkleFeed); err != nil {
 		m.state.ManagerHandoff = ""
-		m.state.ResumeUpdate = false
+		m.clearResume()
 		m.state.LastResult = "Could not open the installer. Retry the update."
 		if e := m.save(); e != nil {
 			return e
@@ -250,12 +277,12 @@ func (m *Manager) update(component string, automatic bool) error {
 		if component != "all" && component != "manager" {
 			return errors.New("update the manager first")
 		}
-		return m.handoff(signed, component == "all")
+		return m.handoff(signed, component == "all", automatic)
 	}
 	if component == "manager" {
 		return nil
 	}
-	m.state.ResumeUpdate = false
+	m.clearResume()
 	if err = m.save(); err != nil {
 		return err
 	}
@@ -298,11 +325,8 @@ func (m *Manager) updateImages(v release.Manifest, component string, automatic b
 			return err
 		}
 	}
-	if automatic {
-		zone, err := time.LoadLocation(m.timezone)
-		if err != nil || !m.state.Policy.contains(time.Now().In(zone)) {
-			return errors.New("waiting for the next maintenance window")
-		}
+	if automatic && !m.inUpdateWindow(time.Now()) {
+		return errors.New("waiting for the next maintenance window")
 	}
 	return m.switchImages(next)
 }

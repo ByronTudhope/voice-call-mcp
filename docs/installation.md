@@ -16,6 +16,8 @@ Choose a release with native installers on [GitHub Releases](https://github.com/
 
 Open the app under the account that runs your container engine. Setup checks for a running local engine, including Colima on Mac. If it is stopped, choose **Start engine and continue**. If no engine is installed, setup offers Colima with the Docker command line tools on Mac or Podman on Windows and Linux. Approve any system installer it opens. Docker Desktop is optional.
 
+For a fresh installation, select the release channel that matches your download. Stable is the default. Choose **Beta** for a beta package or **Development** for a development build.
+
 Choose **Install Voice Call MCP**. Setup downloads the application, prepares private storage and opens the dashboard. Choose a password. To reopen the dashboard, use **Open dashboard** in the host app. Use **Start at login** if you want the manager to run when you sign in. Keep the engine and manager running for phone service.
 
 The setup link stays valid until you set the first password. After that, opening it takes you to sign-in.
@@ -37,7 +39,7 @@ The managed phone server uses SIP on 5060 and 5070 and UDP audio on 10000–1009
 
 Use **Settings → Software updates → Check for updates** to see the installed and available versions. **Update all** checks compatibility and waits for an idle phone system. Finish any native package approval in the operating system. The manager resumes the remaining updates after restarting.
 
-Stable is the initial release channel. Automatic updates are off initially. When enabled, they use the hours shown in the dashboard in the configured time zone. An active call postpones the change. If an application update fails its checks, the manager attempts to restore the previous version. If the dashboard is unavailable, open the host app, check the engine and choose **Repair**. **Logs** shows installation diagnostics.
+Automatic updates are off initially. When enabled, they use the hours shown in the dashboard in the configured time zone. An active call postpones the change. If an application update fails its checks, the manager attempts to restore the previous version. If the dashboard is unavailable, open the host app, check the engine and choose **Repair**. **Logs** shows installation diagnostics.
 
 ## Storage and removal
 
@@ -58,7 +60,7 @@ The dashboard can stay closed while calls run. **Stop** in the host app pauses t
 ## Headless Linux
 
 With a running local engine, run `voice-call-manager install` as the account that owns the installation.
-The command prints the dashboard address. Start the host manager with
+Use `voice-call-manager install --channel beta` for a beta release or `--channel development` for a development build. The command prints the dashboard address. Start the host manager with
 `systemctl --user enable --now voice-call-manager.service`. To choose the first password without a graphical session, run these commands in Bash.
 
 ```bash

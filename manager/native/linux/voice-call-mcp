@@ -120,6 +120,17 @@ setup() {
         esac
     fi
     set -- install --progress
+    # Reinstalling retained data keeps the installation's saved channel.
+    if [ -z "$retained_path" ]; then
+        channel=$(zenity --list --radiolist --title='Release channel' \
+            --column='Choose' --column='Channel' --column='Value' --hide-column=3 --print-column=3 \
+            TRUE Stable stable FALSE Beta beta FALSE Development development \
+            --ok-label=Continue --height=275 --width=400) || return 1
+        case $channel in
+            stable|beta|development) set -- "$@" --channel "$channel" ;;
+            *) return 1 ;;
+        esac
+    fi
     if [ -n "$file" ]; then set -- "$@" --source "$file"; fi
     case $engine_state in
         missing)

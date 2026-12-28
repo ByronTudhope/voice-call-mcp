@@ -5,6 +5,10 @@ minor versions may include breaking changes.
 
 ## Unreleased
 
+- Keep scheduled updates within the selected hours and enforce automatic database migration rules after a manager upgrade.
+- Close the call history entry when an unanswered phone call cannot reach its fallback.
+- Choose Stable, Beta or Development during first-time Linux desktop setup.
+
 - Show Android gateway connectivity separately from SIM and call readiness. Display carrier, voice network, signal strength and roaming when available.
 - Pair Voice Calls MCP Gateway with a one-time QR code or manual key. Finish phone-initiated Android call access setup, view phone health and control incoming and outgoing interception from the dashboard.
 - Add a Voicemails inbox with message previews, an unread count in the sidebar and read status shared across browsers.

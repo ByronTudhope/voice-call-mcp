@@ -859,10 +859,6 @@ export class CallManager extends EventEmitter {
   }
 
   private async onInbound(ch: any, args: string[]): Promise<void> {
-    if (this.stopping || maintenanceLocked() || this.ari.revisionMismatch || (process.env.PHONE_SYSTEM_REVISION && !this.ari.connected)) {
-      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
-      return;
-    }
     // The PBX context is independent of caller-supplied Stasis argument delimiters.
     const context = ch.dialplan?.context as string | undefined;
     const directVoicemail = args[0] === 'voicemail';
@@ -873,6 +869,22 @@ export class CallManager extends EventEmitter {
     }
     const scheduledReturn = context === 'scheduled-ring';
     const pending = scheduledReturn ? this.takePhoneRing(ch.id) : undefined;
+    if (pending) this.updatePhoneRing(pending.record,args[4] ?? 'NOANSWER');
+    // Once the dialplan returns, ChannelDestroyed no longer owns this record.
+    const reject = async (reason: string) => {
+      if (pending) {
+        const record = pending.record;
+        record.status = 'rejected';
+        record.endReason = reason;
+        record.endedAt = nowIso();
+        this.records.persist(record,true);
+        this.emitEvent({ type:'call_ended',call_id:record.id,status:record.status,end_reason:reason });
+      }
+      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
+    };
+    if (this.stopping || maintenanceLocked() || this.ari.revisionMismatch || (process.env.PHONE_SYSTEM_REVISION && !this.ari.connected)) {
+      return reject('route_unavailable');
+    }
     const afterRing = context === 'voicemail-ring' || scheduledReturn;
     const trunkId = context?.startsWith('from-line-') ? context.slice('from-line-'.length) :
       afterRing && args[2]?.startsWith('line-') ? args[2].slice('line-'.length) : undefined;
@@ -883,15 +895,7 @@ export class CallManager extends EventEmitter {
     // A stale PBX configuration must not turn a retired trunk into an internal caller.
     if ((trunkId !== undefined && (!line?.incoming || this.gatewayBusy(line))) ||
         (config.system && trunk && !line) || (afterRing && !trunk && source !== 'internal')) {
-      if (pending) {
-        this.updatePhoneRing(pending.record,args[4] ?? 'NOANSWER');
-        pending.record.status = 'rejected';
-        pending.record.endedAt = nowIso();
-        pending.record.endReason = 'route_unavailable';
-        this.records.persist(pending.record,true);
-      }
-      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
-      return;
+      return reject('route_unavailable');
     }
     const routeSource = line ? 'line-' + line.id : source;
     const raw = String(ch.caller?.number || args[1] || 'unknown');
@@ -905,13 +909,9 @@ export class CallManager extends EventEmitter {
     if (directVoicemail) {
       route = 'voicemail';
     } else if (scheduledReturn) {
-      if (!trunk || (args[3] !== 'agent' && args[3] !== 'voicemail')) {
-        await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
-        return;
-      }
+      if (!trunk || (args[3] !== 'agent' && args[3] !== 'voicemail')) return reject('route_unavailable');
       route = args[3];
       profileId = pending?.profileId;
-      if (pending) this.updatePhoneRing(pending.record,args[4] ?? 'NOANSWER');
     } else if (trunk && !afterRing && config.inboundSchedule.length) {
       const gateway = line?.id ?? (source === 'cellular' ? 'android' : 'landline');
       const preview = previewSchedule(config.inboundSchedule, gateway, new Date(), config.timezone);
@@ -958,10 +958,7 @@ export class CallManager extends EventEmitter {
       }
       if (action === 'agent' || action === 'voicemail') route = action;
     }
-    if (this.activeCount() >= config.maxConcurrent) {
-      await this.ari.hangup(ch.id, 'busy').catch(() => undefined);
-      return;
-    }
+    if (this.activeCount() >= config.maxConcurrent) return reject('concurrency_limit');
     const {screening,screenedTarget,unknownAction} = screeningFor(config,line);
     const unknown = trunk && !callerInfo.trusted && !expectedCallback;
     if (unknown && screening) {
@@ -969,17 +966,7 @@ export class CallManager extends EventEmitter {
       return;
     }
     if (unknown && unknownAction) route = unknownAction;
-    if (route === 'voicemail' && !config.voicemailEnabled) {
-      if (pending) {
-        pending.record.status = 'rejected';
-        pending.record.endReason = 'voicemail_disabled';
-        pending.record.endedAt = nowIso();
-        this.records.persist(pending.record,true);
-        this.emitEvent({ type:'call_ended',call_id:pending.record.id,status:'rejected',end_reason:'voicemail_disabled' });
-      }
-      await this.ari.hangup(ch.id,'busy').catch(() => undefined);
-      return;
-    }
+    if (route === 'voicemail' && !config.voicemailEnabled) return reject('voicemail_disabled');
     const voicemail = config.voicemailEnabled && (route ? route === 'voicemail' : config.voicemailMode !== 'off');
     if (!route && voicemail && config.voicemailMode === 'unavailable' && !afterRing) {
       // Asterisk rings the owner before we answer or open a voice session.
@@ -991,10 +978,7 @@ export class CallManager extends EventEmitter {
     }
     let speech:Speech|undefined;
     try { speech = pending?.speech ?? resolveSpeech(line?.id,profileId); }
-    catch {
-      await this.ari.hangup(ch.id,'busy').catch(()=>undefined);
-      return;
-    }
+    catch { return reject('assistant_unavailable'); }
     const maxDurationSec = callDurationLimit(voicemail ? config.voicemailMaxSeconds : line?.limits?.defaultSeconds ?? config.defaultCallSeconds,
       line?.limits?.maxSeconds, config.maxCallSeconds);
     const rt = this.newRuntime({
