@@ -144,7 +144,7 @@ Details: [docs/setup.md](docs/setup.md#7-connect-grok-bot-or-another-mcp-client)
 | [Phones and gateways](docs/devices.md) | Softphones, Siperb, landline ATA, Android gateway and USB control |
 | [Networking](docs/networking.md) | Ports, bind addresses, NAT, remote access |
 | [MCP and webhooks](docs/mcp.md) | Tool reference, events, webhook payloads, voice agent tools |
-| [Landing page source](site/index.html) | [Preview and deployment instructions](CONTRIBUTING.md#landing-page). The manual Pages workflow builds the site for the selected repository and branch. |
+| [Landing page source](site/index.html) | [Preview and deployment instructions](CONTRIBUTING.md#landing-page). GitHub Pages deploys automatically when changes land on `main`. |
 | [Client config templates](resources/README.md) | Cursor, Claude Code, Claude Desktop, VS Code, generic HTTP, curl check |
 | [Handoff](docs/handoff.md) | Putting calls through to you |
 | [Security](docs/security.md) | Hardening checklist, secrets, consent notes |

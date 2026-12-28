@@ -11,7 +11,7 @@ case $arch in arm64) swift_arch=arm64;; amd64) swift_arch=x86_64;; *) usage;; es
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 mkdir -p "$3"
 out=$(cd "$3" && pwd -P)
-name="voice-call-manager_${version}_darwin_${arch}"
+name="voice-call-manager_${version}_macos_${arch}"
 if [[ -e "$out/$name.dmg" || -e "$out/$name.pkg" || -e "$out/$name.pkg.sparkle.xml" ]]; then
     echo 'Choose an output directory without these packages.' >&2; exit 1
 fi

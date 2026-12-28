@@ -24,6 +24,10 @@ on:
         description: Publish macOS installers without Developer ID or notarization (beta only)
         type: boolean
         default: false
+      local_macos_beta:
+        description: Use the one-job voice-beta-local runner for unsigned macOS beta packages
+        type: boolean
+        default: false
       version:
         description: Bridge release version, without the v prefix
         type: string
@@ -124,7 +128,8 @@ jobs:
           - { platform: darwin, arch: arm64, runner: macos-15-intel }
           - { platform: windows, arch: amd64, runner: windows-2025 }
           - { platform: windows, arch: arm64, runner: windows-2025 }
-    runs-on: ${{ matrix.runner }}
+    # Only unsigned beta Mac builds may leave the GitHub-hosted pool.
+    runs-on: ${{ matrix.platform == 'darwin' && inputs.channel == 'beta' && inputs.local_macos_beta && fromJSON(needs.release-policy.outputs.signing).darwin == '0' && 'voice-beta-local' || matrix.runner }}
     timeout-minutes: 45
     env:
       VERSION: ${{ needs.release-policy.outputs.manager_version }}
@@ -206,7 +211,7 @@ jobs:
             unset SPARKLE_PUBLIC_ED_KEY SPARKLE_PRIVATE_ED_KEY
           fi
           bash manager/release/build-native.sh darwin "$VERSION" "$TARGET_ARCH" "$RUNNER_TEMP/packages"
-          stem="$RUNNER_TEMP/packages/voice-call-manager_${VERSION}_darwin_${TARGET_ARCH}"
+          stem="$RUNNER_TEMP/packages/voice-call-manager_${VERSION}_macos_${TARGET_ARCH}"
           test -s "$stem.pkg"
           test -s "$stem.dmg"
           if [[ -n "${SPARKLE_FRAMEWORK_PATH:-}" ]]; then test -s "$stem.pkg.sparkle.xml"; fi
@@ -259,7 +264,7 @@ jobs:
           Move-Item -LiteralPath $package -Destination $out.FullName
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: manager-${{ matrix.platform }}-${{ matrix.arch }}
+          name: manager-${{ matrix.platform == 'darwin' && 'macos' || matrix.platform }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/packages/voice-call-manager_*
           if-no-files-found: error
           compression-level: 0

@@ -10,7 +10,7 @@ Choose a release with native installers on [GitHub Releases](https://github.com/
 
 | Computer | Download | Open |
 | --- | --- | --- |
-| Mac | `darwin` disk image (.dmg) | Drag Voice Call MCP to Applications and open it there. |
+| macOS | `macos` disk image (.dmg), labelled `darwin` in v0.2.0-beta.1 | Drag Voice Call MCP to Applications and open it there. |
 | Windows | `windows` installer (.msi) | Run the installer and open Voice Call MCP. |
 | Linux | `linux` package (.deb or .rpm) | Install the package for your distribution and open Voice Call MCP. |
 

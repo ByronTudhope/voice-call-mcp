@@ -85,7 +85,7 @@ func build() error {
 	}
 	name := filepath.Base(filename)
 	arch := architecturePattern.FindStringSubmatch(name)
-	if arch == nil || name != "voice-call-manager_"+version+"_darwin_"+arch[1]+".pkg" {
+	if arch == nil || name != "voice-call-manager_"+version+"_macos_"+arch[1]+".pkg" {
 		return errors.New("package name does not match the selected manager release")
 	}
 	stat, err := os.Lstat(filename)

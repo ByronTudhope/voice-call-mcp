@@ -112,6 +112,7 @@ Open `http://127.0.0.1:4173/`. Stop the server with Ctrl+C and remove the genera
 directory when finished. The HTML in `site/` is a template. The build checks page anchors,
 repository targets and linked headings, then writes only the HTML, stylesheet and handset illustration.
 
-To publish, set the Pages source to GitHub Actions and run the [Pages workflow](https://github.com/ByronTudhope/voice-call-mcp/actions/workflows/pages.yml)
-from `main`. The default project URL after deployment is `https://byrontudhope.github.io/voice-call-mcp/`.
+Set the Pages source to GitHub Actions. The [Pages workflow](https://github.com/ByronTudhope/voice-call-mcp/actions/workflows/pages.yml)
+builds and deploys the site on every push to `main`, including merged pull requests. To redeploy, run it manually from `main`.
+The default project URL after deployment is `https://byrontudhope.github.io/voice-call-mcp/`.
 The build uses the selected repository and branch for GitHub links and the clone command.
