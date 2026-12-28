@@ -567,6 +567,17 @@ async function phoneServerAction(action, data = {}) {
     settings = result.fields ? result : await api('settings');
     if (current!==revision) return;
     details.close();
+    if (action==='connectExternalPbx') {
+      try {
+        const synced = await api('syncExtensions',{version:settings.deploymentVersion});
+        if (current!==revision) return;
+        settings = synced;
+      } catch {
+        if (current!==revision) return;
+        await showSettings();
+        return notify('Connected. Use Sync extensions to try again.');
+      }
+    }
     await showSettings();
     await refresh();
     notify(action==='testManagedPbx'?'Two-way audio verified.':action==='removeManagedPbx'?'Phone server removed.':'Phone server settings verified.');
@@ -726,6 +737,17 @@ async function action(name,id,target) {
     case 'openExternalPbx':
       if (!discard()) return;
       return phoneServerEditor(settings,name==='openManagedPbx');
+    case 'syncExtensions': {
+      if (!discard()) return;
+      const current = revision;
+      const previous = settings.system.revision;
+      const result = await api(name,{version:settings.deploymentVersion});
+      if (current!==revision) return;
+      settings = result;
+      await showSettings();
+      notify(previous===result.system.revision?'Extensions are up to date.':'Extensions synced. Review your saved changes.');
+      return refresh();
+    }
     case 'testManagedPbx':
     case 'restartManagedPbx':
     case 'repairManagedPbx':

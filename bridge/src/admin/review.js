@@ -51,6 +51,8 @@ function equipmentValues(settings,change) {
   const {collection,id,keys,added,removed} = change;
   const {policy,gateways,assistants} = system;
   const type = {gateways:'Gateway',extensions:'Extension',providers:'SIP provider',assistants:'Agent'}[collection];
+  if (change.external) return [removed?'Removed from destinations':added?'Added to destinations':'Destination updated',
+    removed || lookup(system.extensions,id)];
   if (removed) return [type+' removed',removed];
   if (collection==='serviceNumber') return ['Assistant extension',system.serviceNumber];
   if (collection==='policy') {

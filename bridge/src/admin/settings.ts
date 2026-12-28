@@ -6,7 +6,7 @@ import { hasManager } from './manager.ts';
 import { missingRule, phoneSettings, unlinkedRoutes } from '../system-store.ts';
 import { readPlan } from '../schedules.ts';
 import { voiceProviders } from '../voice-catalog.ts';
-import { publicEquipment, equipment, editEquipment, discardEquipment } from './equipment.ts';
+import { syncPbxExtensions, publicEquipment, equipment, editEquipment, discardEquipment } from './equipment.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -211,6 +211,11 @@ export function editProfile(input:Parameters<typeof saveProfile>[0]) {
   const next = {...live,...pendingDraft().changes};
   const profiles = [next,live].flatMap(env=>readPlan(env.INBOUND_SCHEDULE).rules.map(rule=>rule.profileId || ''));
   saveProfile(input,[equipment(next).data,equipment(live,false).data],profiles);
+  return settingsView();
+}
+
+export function syncExtensions(resources:string[]) {
+  syncPbxExtensions(resources,{...effective(preferences()),...pendingDraft().changes});
   return settingsView();
 }
 

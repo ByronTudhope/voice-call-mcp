@@ -30,6 +30,10 @@ function deviceList(settings,status,kind) {
         item.kind==='android' ? 'Android' : 'Landline';
       const state = pending ? 'Pending changes' : !extensions && !item.incoming && !item.outgoing ? 'Off' :
         stale ? 'Unknown' : '';
+      if (extensions && item.external) return html`<div class="line device">
+        <span class="row"><span class="phone-icon">${icon('device')}</span>
+          <span><span class="device-name">${item.name}</span><small>${item.name==='Extension '+item.number?'':label+' · '}Managed in Asterisk</small></span></span>
+        ${deviceStatus(device,stale?'Unknown':'')}</div>`;
       return html`<button type="button" class="line device" data-do="equipment" data-id="${kind}:${item.id}:setup">
         <span class="row"><span class="phone-icon">${icon(extensions || item.kind==='android'?'device':'calls')}</span>
           <span><span class="device-name">${item.name}</span><small>${label}${device?.provider?' · '+device.provider:''}</small></span></span>
@@ -60,6 +64,7 @@ export function phoneServerPanel(settings, status) {
         ${p.address ? html`<small>${p.address}</small>`:''}
         ${existing && p.mediaPort ? html`<small>Audio tunnel · 127.0.0.1:${p.mediaPort}</small>`:''}
       </div>
+      ${existing && !progress ? button('Sync extensions','syncExtensions','','','refresh') : ''}
       ${managed && p.connected && !progress ? button('Test internal audio','testManagedPbx','','','activity') : ''}
       </div>
       ${managed && p.audioCheckedAt ? html`<small>Audio verified ${stamp(p.audioCheckedAt,true)}</small>` : ''}

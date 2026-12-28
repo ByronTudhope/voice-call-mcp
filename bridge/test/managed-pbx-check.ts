@@ -25,6 +25,7 @@ const { managedPbxFiles } = await import('../src/render-phones.ts');
 const { currentPbxGeneration, renderPbxGeneration, selectPbxGeneration } = await import('../src/pbx-generation.ts');
 const { Ari } = await import('../src/ari.ts');
 const { config } = await import('../src/config.ts');
+const { adminApi } = await import('../src/admin/api.ts');
 const { maintenanceStatus } = await import('../src/maintenance.ts');
 const { closeStore,saveDocument } = await import('../src/store.ts');
 const { settingsView, saveEquipment, saveSettings } = await import('../src/admin/settings.ts');
@@ -53,6 +54,7 @@ class SyntheticAri extends Ari {
   override async req(method:string, path:string, query:Record<string,string|number|undefined>={}) {
     const outside = this.base===external;
     if (!outside && state!=='running') throw new Error('Synthetic service offline');
+    if (outside && path==='/endpoints/PJSIP') return [{resource:'4300',state:'offline'}];
     if (path==='/channels') return !outside && directCall ? [{id:'local-direct-call'}] : [];
     if (path==='/asterisk/modules/res_pjsip.so' && method==='PUT') return;
     if (path==='/asterisk/modules/pbx_config.so' && method==='PUT') {boot(); return;}
@@ -113,6 +115,7 @@ try {
   assert.equal(open,true);
   assert.equal(created.apply,false);
   assert.equal(pbxStatus(ari,svc).mode,'managed');
+  await assert.rejects(adminApi(calls,ari)({action:'syncExtensions',version:settingsView().deploymentVersion}),/existing Asterisk/);
   assert.equal(pbxStatus(ari,{...svc,manager:()=>undefined}).connected,false);
   const first = currentPbxGeneration(files)!;
   assert.deepEqual(fs.readdirSync(join(files,first)).sort(),[...managedPbxFiles].sort());
@@ -236,8 +239,14 @@ try {
   assert.equal(operations.length,count);
   assert.equal(pbxStatus(ari,svc).mode,'external');
   assert.equal(config.ariUrl,external);
+  assert.equal(config.internalContext,'from-internal');
   await assert.rejects(removeManagedPbx(calls,ari,true,svc),/Only a managed/);
   assert.equal(operations.length,count);
+  await adminApi(calls,ari)({action:'syncExtensions',version:settingsView().deploymentVersion});
+  assert(settingsView().system.extensions.some(e=>e.number==='4300' && e.external));
+  await createManagedPbx(calls,ari,{address:'192.168.40.47',confirm:true,version:settingsView().deploymentVersion},svc);
+  assert(!settingsView().system.extensions.some(e=>e.external));
+  assert(!read('extensions.conf').includes('PJSIP/4300'));
   assert(!fs.existsSync(join(dir,'.update-maintenance')));
 } finally {
   closeStore();

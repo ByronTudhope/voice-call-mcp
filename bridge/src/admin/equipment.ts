@@ -3,7 +3,7 @@ import { listMcpClients } from '../access-store.ts';
 import { z } from 'zod';
 import { assistantTypes, legacySystem, validateSystem, type PhoneSystem } from '../phone-system.ts';
 import { readPlan } from '../schedules.ts';
-import { readSystemApplyResult, incompleteAccounts, missingRule, readSystem, stageSystem, unlinkedRoutes, voicemailExtension } from '../system-store.ts';
+import { isPbxExtension, readSystemApplyResult, incompleteAccounts, missingRule, readSystem, stageSystem, unlinkedRoutes, voicemailExtension } from '../system-store.ts';
 import { aliases } from './history.ts';
 import { extensionContactEdit, linkExtensionContact, listContacts } from '../phone-book.ts';
 
@@ -46,7 +46,7 @@ function nextExtensionNumber(system:PhoneSystem, mailbox?:string) {
 // Compare the private snapshots here. Only identifiers, field names and the
 // display names of removed items leave this function, never old credentials.
 function equipmentChanges(before:PhoneSystem, after:PhoneSystem) {
-  const changes:{collection:string;id?:string;removed?:string;added?:boolean;keys:string[]}[] = [];
+  const changes:{collection:string;id?:string;removed?:string;added?:boolean;external?:boolean;keys:string[]}[] = [];
   const changed = (a:object, b:object) => {
     const old = new Map(Object.entries(a)), next = new Map(Object.entries(b));
     return [...new Set([...old.keys(),...next.keys()])].filter(key=>
@@ -57,10 +57,13 @@ function equipmentChanges(before:PhoneSystem, after:PhoneSystem) {
     for (const row of current) {
       const prior = previous.find(p=>p.id===row.id);
       const keys = changed(prior ?? {},row);
-      if (keys.length) changes.push({collection,id:row.id,added:!prior,keys});
+      if (keys.length) changes.push({collection,id:row.id,added:!prior,keys,external:'number' in row && isPbxExtension(row)});
     }
     for (const row of previous) {
-      if (!current.some(r=>r.id===row.id)) changes.push({collection,removed:row.name,keys:[]});
+      if (!current.some(r=>r.id===row.id)) {
+        const external = 'number' in row && isPbxExtension(row);
+        changes.push({collection,removed:external?'Extension '+row.number:row.name,keys:[],external});
+      }
     }
   }
   const policy = changed(before.policy,after.policy);
@@ -89,7 +92,7 @@ export function publicEquipment(env:NodeJS.ProcessEnv, installedEnv = env) {
     extensionContacts:contacts.map(({id,name,kind})=>({id,name,kind})),
     extensions:data.extensions.map(({password,...row}) => {
       const contact = contactByNumber.get(row.number);
-      return {...row,hasPassword:!!password && !incomplete.includes(row.id),contactId:contact?.id,contactName:contact?.name};
+      return {...row,external:isPbxExtension(row),hasPassword:!!password && !incomplete.includes(row.id),contactId:contact?.id,contactName:contact?.name};
     }),
     assistants:data.assistants.map(({url,secret,...row}) => ({...row,hasAddress:!!url,hasSecret:!!secret})),
   };
@@ -104,6 +107,29 @@ function verifyReferences(current:PhoneSystem, next:PhoneSystem, env:NodeJS.Proc
   if (rules.some(r => current.gateways.some(g=>g.id === r.line) && !next.gateways.some(g=>g.id === r.line))) {
     throw new Error('Remove the incoming rules for this gateway first.');
   }
+}
+
+export function syncPbxExtensions(resources:string[], env:NodeJS.ProcessEnv) {
+  const {data,revision} = equipment(env);
+  const local = data.extensions.filter(e=>!isPbxExtension(e));
+  const reserved = new Set([data.serviceNumber,env.VOICEMAIL_EXTENSION,'600',...local.map(e=>e.number)]);
+  // A pending deletion may still be advertised until the next reload.
+  for (const phone of equipment(env,false).data.extensions) {
+    if (!isPbxExtension(phone)) reserved.add(phone.number);
+  }
+  const names = aliases();
+  const numbers = [...new Set(resources)].filter(n=>/^[1-9]\d{2,5}$/.test(n) && !reserved.has(n))
+    .sort((a,b)=>Number(a)-Number(b));
+  const external = numbers.map(number=>({
+    id:'pbx-'+number,number,name:names[number] || 'Extension '+number,providerId:'',username:'',password:'',
+    owner:false,callable:false,localOnly:false,dialExternal:false,dialAssistant:false,
+  }));
+  const previous = data.extensions.filter(isPbxExtension);
+  if (previous.length===external.length && previous.every((e,i)=>e.number===external[i].number && e.name===external[i].name)) return;
+  if (local.length+external.length>150) throw new Error('This phone server has more than 150 extensions.');
+  const next = validateSystem({...data,extensions:[...local,...external]},true);
+  verifyReferences(data,next,env);
+  stageSystem(env.DATA_DIR || '/data',env.PHONE_SYSTEM_REVISION ?? '',revision,next);
 }
 
 export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.ProcessEnv) {
@@ -125,6 +151,9 @@ export function editEquipment(input:z.infer<typeof equipmentEdit>, env:NodeJS.Pr
     const rows: {id:string}[] = next[collection];
     const index = rows.findIndex(r=>r.id === input.id);
     if ((input.id || remove) && index === -1) throw new Error('This entry no longer exists.');
+    if (collection==='extensions' && index>=0 && isPbxExtension(data.extensions[index])) {
+      throw new Error('Manage this extension in Asterisk.');
+    }
     const id = input.id || collection[0] + '-' + randomBytes(7).toString('hex');
     if (remove) rows.splice(index,1);
     else {

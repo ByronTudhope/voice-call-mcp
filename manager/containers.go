@@ -266,7 +266,11 @@ func (m *Manager) remember(role, id string) error {
 const bootPBX = `set -eu
 for file in asterisk.conf ari.conf chan_websocket.conf extensions.conf http.conf modules.conf pjsip.conf rtp.conf websocket_client.conf; do
   test -s "/managed/current/$file"
-  ln -sf "/managed/current/$file" "/etc/asterisk/$file"
+  case "$file" in
+    pjsip.conf|extensions.conf)
+      printf '#include "/managed/current/%s"\n' "$file" > "/etc/asterisk/$file" ;;
+    *) ln -sf "/managed/current/$file" "/etc/asterisk/$file" ;;
+  esac
 done
 exec /usr/local/bin/entrypoint.sh /usr/sbin/asterisk -f -U asterisk -p`
 

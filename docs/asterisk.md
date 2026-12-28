@@ -46,6 +46,30 @@ The existing server keeps its own configuration files and maintenance. The dashb
 and any required installed phone revision before switching the bridge connection. The managed restart,
 repair and removal actions apply only to the manager’s own Asterisk container.
 
+### Sync extensions and publish changes
+
+Connecting an existing server looks up numeric PJSIP endpoints through ARI. After adding or removing
+phones in Asterisk, choose **Settings → Extensions → Sync extensions**. You can select these phones
+for routing, screening and transfers. Sync leaves SIP accounts and assistant calling permissions alone.
+It skips numbers already assigned in the dashboard, the echo test (600) and numbers outside the
+supported 3–6 digit range. Change any routes using a removed phone before syncing again.
+
+To publish from the dashboard, share a private folder with the bridge. The default is
+`DATA_DIR/asterisk` (on desktop, `files/data/asterisk` under the installation directory).
+Other hosts can set `PBX_CONFIG_DIR`. Asterisk must be able to read the bridge’s mode-600 files.
+On the Asterisk host run the following once, using the folder path as seen by Asterisk.
+
+```sh
+./scripts/install-pbx-includes.sh /path/to/shared/folder /etc/asterisk
+```
+
+The script appends one include to each of `pjsip.conf` and `extensions.conf`. If you previously
+included the dashboard’s unprefixed files, replace those two directives instead of loading both sets.
+**Apply configuration** writes only `voice-call-pjsip.conf` and `voice-call-extensions.conf` in the shared
+folder and reloads the modules. The existing server supplies SIP transports, including
+`transport-provider-tls` for provider accounts. The dashboard uses `voice-call-internal` for its
+own routes. Existing phones keep their original calling contexts.
+
 The sections below describe manual provisioning for Linux and existing Asterisk installations.
 Use Asterisk 22.8 or later in the 22 series, natively or in a container with host networking.
 

@@ -47,6 +47,10 @@ Under **Extensions**, choose **Contact** to link an existing entry or create a p
 
 Under **Agent connections**, add an agent and optionally enable a notification webhook. Expand **MCP access** to review each token’s permissions, issue a token or revoke one. Choose **Service limits** on the agent to set the question reply time, context size and event wait. Reply times start at five seconds. The default option shows the fallback duration. The one-time token dialog shows the Streamable HTTP endpoint and authentication method. Existing unassigned tokens remain available for revocation.
 
+On an existing Asterisk server, **Sync extensions** under **Extensions** refreshes the list of
+destinations. Use **Apply configuration** to activate the updated routes. See
+[Connect existing Asterisk](asterisk.md#connect-existing-asterisk) for the one-time includes.
+
 The dashboard starts with accounts from the existing installation. It imports their settings
 when you first edit equipment. Review the extensions and their permissions before installing.
 An import includes configured accounts only. Add any extensions from a custom dialplan separately.
@@ -92,7 +96,7 @@ travel with it. Discarding that draft also discards those related changes.
 
 ## Apply from the dashboard
 
-Asterisk needs a working control account with module reload permission, an audio connection and a private folder shared with the bridge. For a managed installation, point Asterisk’s pjsip.conf and extensions.conf includes at the corresponding files in that folder. The default is `DATA_DIR/asterisk`. The bridge host can override it with `PBX_CONFIG_DIR`. Use a dedicated folder writable by the bridge and readable by Asterisk under the same account. The Compose service mounts the templates read-only.
+Asterisk needs a working control account with module reload permission, an audio connection and a private folder shared with the bridge. Managed installations set up the includes automatically. For existing servers, use the [include installer](asterisk.md#connect-existing-asterisk) once. The default is `DATA_DIR/asterisk`. The bridge host can override it with `PBX_CONFIG_DIR`. Use a dedicated folder writable by the bridge and readable by Asterisk under the same account. The Compose service mounts the templates read-only.
 
 The **Voicemail extension** changes the PBX dial plan. The bell next to **Settings** opens
 the saved changes, including an extension added or removed under **Voicemail**.

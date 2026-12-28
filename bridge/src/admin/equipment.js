@@ -1,7 +1,7 @@
 import { $, html, button, icon, input, select, link, modal, check, empty } from './view.js';
 import { sections } from './labels.js';
 import { agentAccess } from './clients.js';
-import { countryOptions, multi, durationMenu, switchRow, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
+import { extensionLabel, countryOptions, multi, durationMenu, switchRow, lengthText, gatewayLabel, unknownCallerAction } from './controls.js';
 
 const titles = {gateways:'gateway',extensions:'extension',providers:'SIP provider',assistants:'agent connection'};
 const kinds = {android:'Android',landline:'Landline',siperb:'Siperb',sip:'SIP over TLS'};
@@ -17,6 +17,11 @@ const assistantChoices = (system,inherit = false)=>[
   ...system.assistants.map(a=>[a.id,a.name,system.assistantTypes[a.kind]])];
 const rowEdit = (kind,id) => button('Edit','equipment',kind+':'+id);
 function equipmentRow(system,kind,item) {
+  if (kind==='extensions' && item.external) return html`<div class="line equipment-row">
+    <div class="row"><span class="phone-icon">${icon('device')}</span>
+      <div><strong>${item.name}</strong>
+        <small>${item.name==='Extension '+item.number?'':item.number+' · '}Managed in Asterisk</small></div>
+    </div></div>`;
   const label = {
     gateways:gatewayLabel(item),extensions:[item.number,lookup(system.providers,item.providerId)?.name || 'Local phone'].join(' · '),
     providers:[kinds[item.kind],item.host].join(' · '),assistants:system.assistantTypes[item.kind],
@@ -45,7 +50,9 @@ export function equipmentPanel(settings,kind) {
   };
   const policy = system.policy;
   return html`<section class="panel">
-    <div class="panelhead"><h2>${sections[kind][0]}</h2>${button('Add '+titles[kind],'equipment',kind,'primary','add')}</div>
+    <div class="panelhead wrap"><h2>${sections[kind][0]}</h2><div class="row wrap">
+      ${kind==='extensions' && settings.pbx?.mode==='external' ? button('Sync extensions','syncExtensions','','','refresh') : ''}
+      ${button('Add '+titles[kind],'equipment',kind,'primary','add')}</div></div>
     ${list.length ? list.map(item=>html`${equipmentRow(system,kind,item)}${kind==='assistants'?agentAccess(settings,item):''}`) : empty(help[kind])}
     ${kind === 'gateways' ? html`<div class="foot">${link('Set up call routing','page','routing')}</div>` : ''}
     ${kind === 'providers' ? html`<div class="foot">${link('Manage extensions','section','extensions')}</div>` : ''}
@@ -101,7 +108,7 @@ function screeningOptions(settings,row) {
   const choices = [
     ['shared','Shared setting · '+unknownCallerAction(settings)],['busy','Busy signal'],['agent','Answer with the assistant'],
     ['voicemail','Send to voicemail'],
-    ...settings.system.extensions.map(e=>[e.number,'Ring '+e.name+' ('+e.number+')']),
+    ...settings.system.extensions.map(e=>[e.number,'Ring '+extensionLabel(e)]),
   ];
   return select('Unknown callers','screening',choices,row.screening || 'shared');
 }

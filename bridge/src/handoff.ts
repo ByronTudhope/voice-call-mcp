@@ -78,7 +78,7 @@ export class Handoffs {
     this.host.trackChannel(h.ownerChannelId, rec.id);
     const num = /^\+?\d{3,15}$/.test(rec.remoteParty) ? rec.remoteParty : config.callerIdNum;
     await this.host.ari.originate({
-      endpoint: `Local/${config.handoffTarget}@from-internal/n`, appArgs: `handoff,${rec.id}`,
+      endpoint: `Local/${config.handoffTarget}@${config.internalContext}/n`, appArgs: `handoff,${rec.id}`,
       callerId: `"${config.agentName}: ${rec.remoteParty.replace(/"/g, '')}" <${num}>`, timeout: config.handoffRingSeconds, channelId: h.ownerChannelId,
     });
   }

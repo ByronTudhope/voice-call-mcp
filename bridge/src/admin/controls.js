@@ -20,8 +20,13 @@ export function gatewayLabel(row) {
   return row.name.toLowerCase() === type.toLowerCase() ? '' : type;
 }
 
+export function extensionLabel(phone, picker = false) {
+  if (phone.external && phone.name==='Extension '+phone.number) return phone.name;
+  return phone.name + (picker ? ' · '+phone.number : ' ('+phone.number+')');
+}
+
 export function extensionChoices(settings,current) {
-  const rows = settings.system.extensions.map(e=>[e.number, e.name + ' · ' + e.number]);
+  const rows = settings.system.extensions.map(e=>[e.number,extensionLabel(e,true)]);
   if (current && !rows.some(([id])=>current===id)) rows.push([current,'Extension ' + current + ' · check setup']);
   return rows;
 }
@@ -36,7 +41,7 @@ export function unknownCallerAction(settings,mode = 'shared') {
   if (choice==='voicemail') return settings.fields.some(f=>f.key==='VOICEMAIL_ENABLED' && f.value==='false') ?
     'Busy signal · Voicemail off' : 'Voicemail';
   const phone = settings.system.extensions.find(e=>e.number===choice);
-  return 'Ring ' + (phone ? phone.name+' ('+choice+')' : 'extension '+choice);
+  return 'Ring ' + (phone ? extensionLabel(phone) : 'extension '+choice);
 }
 
 export const lengthText = value => {
